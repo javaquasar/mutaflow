@@ -8,7 +8,10 @@ import type { ClientTodo } from "./client-store";
 import { createTodoContract, type CreateTodoInput } from "./todo-contract";
 
 export const createTodoFlow = createFlow({
-  action: createServerActionAdapter(createTodoAction, { name: "createTodoAction" }),
+  // A stable name for events, devtools and monitoring. Function names can be
+  // minified in production builds.
+  name: "createTodoAction",
+  action: createServerActionAdapter(createTodoAction),
   // The server action applies this contract; the flow reports the same
   // invalidations in its events and devtools.
   ...createTodoContract,

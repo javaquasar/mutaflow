@@ -44,6 +44,12 @@ It answers questions such as:
 - which tags or paths should be invalidated
 - which events should be emitted to devtools
 
+Give each flow a `name`. It is the `flowName` in events, devtools, OpenTelemetry spans and Sentry tags. Without it, the name comes from the adapter or the action function, and function names can be minified in production builds (an arrow function in `action:` is even named just `action`).
+
+```ts
+export const createTodoFlow = createFlow({ name: "createTodo", action: createTodoAction });
+```
+
 ### 3. Optimistic State
 
 Mutaflow can keep optimistic state in one of two places.
