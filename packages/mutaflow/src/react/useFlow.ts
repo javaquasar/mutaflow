@@ -1,9 +1,10 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { runFlow } from "../core/runFlow.js";
 import type {
   FlowDefinition,
   FlowMeta,
+  FlowRunResult,
   FlowStage,
   UseFlowOptions,
   UseFlowResult,
@@ -19,69 +20,100 @@ export function useFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(
   options: UseFlowOptions<TMeta> = {},
 ): UseFlowResult<TInput, TResult, TMeta> {
   const controllersRef = useRef(new Map<string, AbortController>());
+  // Bumped by reset() so that runs started before the reset cannot write state afterwards.
+  const generationRef = useRef(0);
+  const currentFlowIdRef = useRef<string | null>(null);
   const [stage, setStage] = useState<FlowStage>("idle");
   const [error, setError] = useState<unknown>(null);
   const [lastResult, setLastResult] = useState<TResult | null>(null);
   const [activeFlowIds, setActiveFlowIds] = useState<string[]>([]);
   const [currentFlowId, setCurrentFlowId] = useState<string | null>(null);
 
-  function removeFlow(flowId: string) {
-    controllersRef.current.delete(flowId);
-    setActiveFlowIds((current) => current.filter((id) => id !== flowId));
-  }
+  useEffect(() => {
+    const controllers = controllersRef.current;
 
-  async function run(input: TInput, runOptions: UseFlowRunOptions<TMeta> = {}) {
-    setError(null);
+    return () => {
+      // Abort in-flight runs on unmount: their optimistic state is rolled back
+      // and they no longer try to update this component.
+      for (const controller of controllers.values()) {
+        controller.abort();
+      }
+      controllers.clear();
+    };
+  }, []);
 
+  async function run(
+    input: TInput,
+    runOptions: UseFlowRunOptions<TMeta> = {},
+  ): Promise<FlowRunResult<TResult, TMeta>> {
+    const generation = generationRef.current;
     const flowId = runOptions.flowId ?? options.generateFlowId?.() ?? defaultFlowId();
     const controller = new AbortController();
+    const isCurrentGeneration = () => generationRef.current === generation;
+
     controllersRef.current.set(flowId, controller);
+    currentFlowIdRef.current = flowId;
+    setError(null);
     setActiveFlowIds((current) => [...current, flowId]);
     setCurrentFlowId(flowId);
+    setStage(options.store && flow.config.optimistic?.apply ? "optimistic" : "running");
 
-    if (flow.config.optimistic) {
-      setStage("optimistic");
+    let result: FlowRunResult<TResult, TMeta>;
+
+    try {
+      result = await runFlow(flow, input, {
+        store: options.store,
+        events: options.events,
+        flowId,
+        retries: runOptions.retries ?? options.retries,
+        signal: controller.signal,
+        meta: runOptions.meta ?? options.meta,
+      });
+    } catch (caughtError) {
+      if (isCurrentGeneration()) {
+        setError(caughtError);
+        setStage("error");
+      }
+      throw caughtError;
+    } finally {
+      if (controllersRef.current.get(flowId) === controller) {
+        controllersRef.current.delete(flowId);
+      }
+
+      if (isCurrentGeneration()) {
+        setActiveFlowIds((current) => current.filter((id) => id !== flowId));
+      }
     }
 
-    setStage("running");
-
-    const result = await runFlow(flow, input, {
-      ...options,
-      flowId,
-      retries: runOptions.retries ?? options.retries,
-      signal: controller.signal,
-      meta: runOptions.meta ?? options.meta,
-    });
-
-    removeFlow(flowId);
-
-    if (result.cancelled) {
-      setError(result.error ?? null);
-      setStage("cancelled");
+    if (!isCurrentGeneration()) {
       return result;
     }
 
-    if (result.error) {
-      setError(result.error);
-      setStage(flow.config.optimistic ? "rolled_back" : "error");
-      return result;
+    switch (result.status) {
+      case "cancelled":
+        setError(result.error ?? null);
+        setStage("cancelled");
+        break;
+      case "error":
+        setError(result.error);
+        setStage(result.rolledBack ? "rolled_back" : "error");
+        break;
+      default:
+        setLastResult(result.data ?? null);
+        setStage("success");
     }
-
-    setLastResult(result.data ?? null);
-    setStage("success");
 
     return result;
   }
 
   function cancel(flowId?: string) {
-    const targetFlowId = flowId ?? currentFlowId;
+    const targetFlowId = flowId ?? currentFlowIdRef.current;
 
     if (!targetFlowId) {
       return;
     }
 
-    const controller = controllersRef.current.get(targetFlowId);
-    controller?.abort();
+    controllersRef.current.get(targetFlowId)?.abort();
   }
 
   function cancelAll() {
@@ -91,12 +123,15 @@ export function useFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(
   }
 
   function reset() {
+    generationRef.current += 1;
+    cancelAll();
+    controllersRef.current.clear();
+    currentFlowIdRef.current = null;
     setStage("idle");
     setError(null);
     setLastResult(null);
     setCurrentFlowId(null);
     setActiveFlowIds([]);
-    controllersRef.current.clear();
   }
 
   return {

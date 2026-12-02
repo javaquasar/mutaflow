@@ -24,7 +24,7 @@ export function TodoExperience() {
 
     const result = await mutation.run({ title: nextTitle });
 
-    if (!result.error) {
+    if (result.status === "success") {
       setTitle("");
     }
   }

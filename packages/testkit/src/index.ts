@@ -169,7 +169,7 @@ export function expectRollback(
   target: string,
   expected: unknown,
 ) {
-  assertTruthy(source.result.error, "Expected flow result to include an error for rollback assertion.");
+  assertTruthy(source.result.status === "error", "Expected flow result to have status 'error' for rollback assertion.");
   expectResource(source, target, expected);
 }
 
@@ -178,7 +178,7 @@ export function expectReconciled(
   target: string,
   expected: unknown,
 ) {
-  if (source.result.error) {
+  if (source.result.status !== "success") {
     throw new Error("Expected flow result to be successful for reconcile assertion.");
   }
   expectResource(source, target, expected);
