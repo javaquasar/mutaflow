@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 import { JSDOM } from "jsdom";
-import React, { useEffect } from "react";
+import React, { startTransition, useEffect, useState } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 
@@ -36,6 +36,7 @@ import {
   withFlowContract,
 } from "../packages/mutaflow/dist/next/server.js";
 import { useFlow } from "../packages/mutaflow/dist/react/useFlow.js";
+import { useOptimisticFlow } from "../packages/mutaflow/dist/react/useOptimisticFlow.js";
 import { useFlowState } from "../packages/mutaflow/dist/react/useFlowState.js";
 import { useMutationEvents } from "../packages/mutaflow/dist/react/useMutationEvents.js";
 import { useResource } from "../packages/mutaflow/dist/react/useResource.js";
@@ -1278,6 +1279,134 @@ const tests = [
       const result = await runPromise;
       assert.equal(result.status, "cancelled");
       assert.deepEqual(store.get("todos:list"), []);
+    },
+  },
+  {
+    name: "runFlow hands optimistic updates to applyOptimistic instead of the store",
+    run: async () => {
+      const applied = [];
+      const store = createResourceStore({ "todos:list": [] });
+      const events = createMutationEventStore();
+      const flow = createFlow({
+        action: async () => {
+          throw new Error("boom");
+        },
+        optimistic: optimistic.insert({
+          target: "todos:list",
+          item: (input) => ({ id: "temp", title: input.title }),
+        }),
+      });
+      const result = await runFlow(flow, { title: "A" }, {
+        store,
+        events,
+        applyOptimistic: (input) => applied.push(input),
+      });
+      assert.deepEqual(applied, [{ title: "A" }]);
+      assert.deepEqual(store.get("todos:list"), []);
+      assert.equal(result.status, "error");
+      assert.equal(result.rolledBack, true);
+      assert.deepEqual(events.getEvents().map((event) => event.type), [
+        "flow:start",
+        "flow:optimistic-applied",
+        "flow:rolled-back",
+        "flow:error",
+      ]);
+    },
+  },
+  {
+    name: "useOptimisticFlow shows the optimistic item until revalidated server state arrives",
+    run: async () => {
+      const deferred = createDeferred();
+      const events = createMutationEventStore();
+      let setServerTodos;
+      let mutation;
+      const flow = createFlow({
+        action: async function createTodo(input) {
+          const created = await deferred.promise;
+          // Mimics Next.js applying the revalidated RSC payload inside the action's transition.
+          startTransition(() => setServerTodos((current) => [created, ...current]));
+          return created;
+        },
+        optimistic: optimistic.insert({
+          target: "todos:list",
+          position: "start",
+          item: (input) => ({ id: `temp:${input.title}`, title: input.title }),
+        }),
+      });
+      function List({ todos }) {
+        mutation = useOptimisticFlow(flow, todos, { events });
+        return React.createElement("div", null, `${mutation.stage}|${mutation.state.map((todo) => todo.id).join(",")}`);
+      }
+      function Page() {
+        const [todos, setTodos] = useState([{ id: "todo-0", title: "Existing" }]);
+        setServerTodos = setTodos;
+        return React.createElement(List, { todos });
+      }
+      const rendered = await renderWithRoot(Page);
+      try {
+        let runPromise;
+        await act(async () => {
+          runPromise = mutation.run({ title: "A" });
+          await flush();
+        });
+        assert.equal(rendered.container.textContent, "optimistic|temp:A,todo-0");
+        await act(async () => {
+          deferred.resolve({ id: "todo-1", title: "A" });
+          const result = await runPromise;
+          assert.equal(result.status, "success");
+          await flush();
+        });
+        assert.equal(rendered.container.textContent, "success|todo-1,todo-0");
+        assert.deepEqual(events.getEvents().map((event) => event.type), [
+          "flow:start",
+          "flow:optimistic-applied",
+          "flow:success",
+        ]);
+      } finally {
+        await rendered.cleanup();
+      }
+    },
+  },
+  {
+    name: "useOptimisticFlow drops the optimistic item when the action fails",
+    run: async () => {
+      const deferred = createDeferred();
+      const events = createMutationEventStore();
+      let mutation;
+      const flow = createFlow({
+        action: async function createTodo() {
+          return deferred.promise;
+        },
+        optimistic: optimistic.insert({
+          target: "todos:list",
+          item: (input) => ({ id: `temp:${input.title}`, title: input.title }),
+        }),
+      });
+      const serverTodos = [{ id: "todo-0", title: "Existing" }];
+      function List() {
+        mutation = useOptimisticFlow(flow, serverTodos, { events });
+        return React.createElement("div", null, `${mutation.stage}|${mutation.state.map((todo) => todo.id).join(",")}`);
+      }
+      const rendered = await renderWithRoot(List);
+      try {
+        let runPromise;
+        await act(async () => {
+          runPromise = mutation.run({ title: "B" });
+          await flush();
+        });
+        assert.equal(rendered.container.textContent, "optimistic|todo-0,temp:B");
+        await act(async () => {
+          deferred.reject(new Error("db down"));
+          const result = await runPromise;
+          assert.equal(result.status, "error");
+          assert.equal(result.rolledBack, true);
+          await flush();
+        });
+        assert.equal(rendered.container.textContent, "rolled_back|todo-0");
+        assert.equal(events.getEvents().some((event) => event.type === "flow:rolled-back"), true);
+      } finally {
+        await rendered.cleanup();
+      }
     },
   },
   {

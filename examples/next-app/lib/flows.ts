@@ -12,6 +12,9 @@ export const createTodoFlow = createFlow({
   // The server action applies this contract; the flow reports the same
   // invalidations in its events and devtools.
   ...createTodoContract,
+  // Used as the useOptimistic reducer. No rollback or reconcile is needed:
+  // React drops the optimistic item when the run ends, and the revalidated
+  // server data already contains the real todo.
   optimistic: optimistic.insert<CreateTodoInput, ClientTodo>({
     target: "todos:list",
     position: "start",
@@ -21,14 +24,5 @@ export const createTodoFlow = createFlow({
       pending: true,
     }),
   }),
-  reconcile: {
-    target: "todos:list",
-    onSuccess: (current, result) =>
-      (Array.isArray(current) ? (current as ClientTodo[]) : []).map((todo) =>
-        String(todo.id).startsWith("temp:") && todo.title === result.title
-          ? { ...todo, id: result.id, pending: false }
-          : todo,
-      ),
-  },
   redirect: ({ result }) => `/todos/${result.id}`,
 });

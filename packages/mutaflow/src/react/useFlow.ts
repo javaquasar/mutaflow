@@ -4,6 +4,7 @@ import { runFlow } from "../core/runFlow.js";
 import type {
   FlowDefinition,
   FlowMeta,
+  FlowRunOptions,
   FlowRunResult,
   FlowStage,
   UseFlowOptions,
@@ -15,9 +16,33 @@ function defaultFlowId() {
   return `flow_${Math.random().toString(36).slice(2, 10)}`;
 }
 
+export type FlowExecutor<TInput, TResult, TMeta extends FlowMeta = FlowMeta> = (
+  input: TInput,
+  runOptions: FlowRunOptions<TMeta>,
+) => Promise<FlowRunResult<TResult, TMeta>>;
+
+export type FlowControllerConfig<TInput, TResult, TMeta extends FlowMeta = FlowMeta> = {
+  /** Replaces the default `runFlow(flow, input, runOptions)` call. */
+  execute?: FlowExecutor<TInput, TResult, TMeta>;
+  /** Whether a run starts in the "optimistic" stage. */
+  optimistic?: boolean;
+};
+
 export function useFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(
   flow: FlowDefinition<TInput, TResult, TMeta>,
   options: UseFlowOptions<TMeta> = {},
+): UseFlowResult<TInput, TResult, TMeta> {
+  return useFlowController(flow, options);
+}
+
+/**
+ * Shared state machine behind `useFlow` and `useOptimisticFlow`.
+ * Internal: not exported from `mutaflow/react`.
+ */
+export function useFlowController<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(
+  flow: FlowDefinition<TInput, TResult, TMeta>,
+  options: UseFlowOptions<TMeta>,
+  config: FlowControllerConfig<TInput, TResult, TMeta> = {},
 ): UseFlowResult<TInput, TResult, TMeta> {
   const controllersRef = useRef(new Map<string, AbortController>());
   // Bumped by reset() so that runs started before the reset cannot write state afterwards.
@@ -56,12 +81,16 @@ export function useFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(
     setError(null);
     setActiveFlowIds((current) => [...current, flowId]);
     setCurrentFlowId(flowId);
-    setStage(options.store && flow.config.optimistic?.apply ? "optimistic" : "running");
+    const startsOptimistic = config.optimistic ?? Boolean(options.store && flow.config.optimistic?.apply);
+    setStage(startsOptimistic ? "optimistic" : "running");
 
     let result: FlowRunResult<TResult, TMeta>;
 
     try {
-      result = await runFlow(flow, input, {
+      const execute: FlowExecutor<TInput, TResult, TMeta> = config.execute
+        ?? ((flowInput, flowOptions) => runFlow(flow, flowInput, flowOptions));
+
+      result = await execute(input, {
         store: options.store,
         events: options.events,
         flowId,

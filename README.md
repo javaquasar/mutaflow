@@ -85,9 +85,30 @@ export const createPostFlow = createFlow({
 });
 ```
 
+Render it with `useOptimisticFlow`. The optimistic item is layered on top of the data from your Server Component and replaced by the real post when the revalidated data arrives; there is no client store to hydrate:
+
+```tsx
+"use client";
+import { useOptimisticFlow } from "mutaflow/react";
+
+export function Posts({ posts }: { posts: Post[] }) {
+  const createPost = useOptimisticFlow(createPostFlow, posts);
+
+  return (
+    <>
+      <button disabled={createPost.pending} onClick={() => createPost.run({ title: "Hello" })}>
+        New post
+      </button>
+      {createPost.state.map((post) => <PostRow key={post.id} post={post} />)}
+    </>
+  );
+}
+```
+
 ## What You Get
 
-- `createFlow`, `runFlow`, `useFlow`
+- `createFlow`, `runFlow`, `useFlow`, `useOptimisticFlow`
+- optimistic UI on top of Server Component data through React `useOptimistic`, with no client store to hydrate
 - flow contracts: cache invalidations declared once and applied by the server action via `withFlowContract`
 - optimistic resources with rollback and reconcile
 - lifecycle hooks and middleware

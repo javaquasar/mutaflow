@@ -117,6 +117,8 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
   const meta = mergeMeta(flow.config.meta, options.meta);
   const hookErrors: unknown[] = [];
 
+  const externalOptimistic = Boolean(options.applyOptimistic && optimistic?.apply);
+
   let optimisticApplied = false;
   let optimisticSnapshot: unknown;
 
@@ -170,6 +172,24 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
   }
 
   function rollbackOptimistic(error: unknown, cancelled: boolean, attempt: number): boolean {
+    if (externalOptimistic) {
+      // Nothing to write back: the owner of the optimistic state discards it
+      // when the surrounding transition ends. Only report it.
+      if (!optimisticApplied) {
+        return false;
+      }
+
+      emit({
+        type: "flow:rolled-back",
+        attempt,
+        stage: cancelled ? "cancelled" : "rolled_back",
+        error,
+        target: optimisticTarget,
+      });
+
+      return true;
+    }
+
     if (!store || !optimisticTarget) {
       return false;
     }
@@ -273,7 +293,19 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
         target: optimisticTarget,
       });
 
-      if (store && optimisticTarget && optimistic?.apply) {
+      if (externalOptimistic && options.applyOptimistic) {
+        // The caller owns the optimistic state (e.g. React useOptimistic) and
+        // runs optimistic.apply as its reducer.
+        options.applyOptimistic(input);
+        optimisticApplied = true;
+
+        emit({
+          type: "flow:optimistic-applied",
+          attempt: 1,
+          stage: "optimistic",
+          target: optimisticTarget,
+        });
+      } else if (store && optimisticTarget && optimistic?.apply) {
         optimisticSnapshot = store.get(optimisticTarget);
         const optimisticValue = optimistic.apply(optimisticSnapshot, input);
         store.set(optimisticTarget, optimisticValue);

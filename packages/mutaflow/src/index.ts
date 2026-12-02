@@ -45,4 +45,6 @@ export type {
   UseFlowOptions,
   UseFlowResult,
   UseFlowRunOptions,
+  UseOptimisticFlowOptions,
+  UseOptimisticFlowResult,
 } from "./types.js";

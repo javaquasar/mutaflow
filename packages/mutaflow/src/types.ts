@@ -216,6 +216,14 @@ export type FlowRunOptions<TMeta extends FlowMeta = FlowMeta> = {
   retries?: number;
   signal?: AbortSignal;
   meta?: Partial<TMeta> & FlowMeta;
+  /**
+   * Applies `optimistic.apply` outside the resource store, for example through
+   * React's `useOptimistic`. When set, the store is not used for the optimistic
+   * update and nothing is written back on rollback: the owner of the optimistic
+   * state (React) discards it when the transition ends.
+   * `useOptimisticFlow` from `mutaflow/react` sets this for you.
+   */
+  applyOptimistic?: (input: unknown) => void;
 };
 
 export type FlowRunStatus = "success" | "error" | "cancelled";
@@ -265,6 +273,9 @@ export type UseFlowOptions<TMeta extends FlowMeta = FlowMeta> = {
   meta?: Partial<TMeta> & FlowMeta;
 };
 
+/** Options for `useOptimisticFlow`: the optimistic state lives in React, so there is no `store`. */
+export type UseOptimisticFlowOptions<TMeta extends FlowMeta = FlowMeta> = Omit<UseFlowOptions<TMeta>, "store">;
+
 export type UseFlowResult<TInput, TResult, TMeta extends FlowMeta = FlowMeta> = {
   run: (input: TInput, options?: UseFlowRunOptions<TMeta>) => Promise<FlowRunResult<TResult, TMeta>>;
   cancel: (flowId?: string) => void;
@@ -279,3 +290,9 @@ export type UseFlowResult<TInput, TResult, TMeta extends FlowMeta = FlowMeta> = 
   reset: () => void;
   flow: FlowDefinition<TInput, TResult, TMeta>;
 };
+
+export type UseOptimisticFlowResult<TInput, TResult, TState, TMeta extends FlowMeta = FlowMeta> =
+  UseFlowResult<TInput, TResult, TMeta> & {
+    /** `state` with the optimistic updates of all in-flight runs applied. */
+    state: TState;
+  };
