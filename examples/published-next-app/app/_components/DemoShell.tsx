@@ -1,24 +1,26 @@
 "use client";
 
+import type { ClientTodo } from "../../lib/client-store";
+
 import { DevtoolsPane } from "./DevtoolsPane";
 import { TodoShowcase } from "./TodoShowcase";
 
 const cards = [
   {
     title: "1. Fire a mutation",
-    body: "Pick a scenario and submit. Mutaflow runs the server action through a flow, not ad hoc event handlers.",
+    body: "Pick a scenario and submit the form. Mutaflow runs the server action through a flow, from a plain <form action>.",
   },
   {
     title: "2. Watch optimistic UI",
-    body: "A pending todo appears immediately in the shared resource store so the page reacts before the server responds.",
+    body: "A pending todo appears immediately through React useOptimistic, on top of the list the server rendered.",
   },
   {
     title: "3. Inspect the outcome",
-    body: "Success reconciles the optimistic item. Errors roll it back. Devtools keep the whole story visible.",
+    body: "Success revalidates the server data. Expected failures come back as field and form errors, even in production. Devtools keep the whole story visible.",
   },
 ];
 
-export function DemoShell() {
+export function DemoShell({ todos }: { todos: ClientTodo[] }) {
   return (
     <>
       <section
@@ -41,7 +43,7 @@ export function DemoShell() {
         </h1>
         <p style={{ margin: 0, maxWidth: 860, color: "var(--muted)", fontSize: 18, lineHeight: 1.6 }}>
           This page is meant to make the library legible. You can trigger a successful mutation, a slower mutation
-          for inspection, or an error that rolls back optimistic state. The devtools panel shows the event timeline,
+          for inspection, or a server failure that rolls back optimistic state. The devtools panel shows the event timeline,
           grouped flows, metadata, consistency policy, and invalidations.
         </p>
         <div
@@ -76,7 +78,7 @@ export function DemoShell() {
           gridTemplateColumns: "minmax(0, 1.05fr) minmax(340px, 0.95fr)",
         }}
       >
-        <TodoShowcase />
+        <TodoShowcase todos={todos} />
         <DevtoolsPane />
       </section>
     </>

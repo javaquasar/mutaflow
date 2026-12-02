@@ -4,11 +4,12 @@ This example consumes the published npm packages instead of the local workspace 
 
 ## What It Shows
 
-- `mutaflow` installed from npm
-- `@mutaflow/devtools` installed from npm
-- a real Next.js App Router page
-- a real server action
-- optimistic insert, rollback, reconcile, and consistency metadata
+- `mutaflow` and `@mutaflow/devtools` 0.2 installed from npm
+- a real Next.js App Router page and Server Action
+- `useFlowForm` on a plain `<form action>`, with field errors from the client and the server
+- optimistic insert through React `useOptimistic` over Server Component data
+- a flow contract shared by the server action (`withFlowContract`) and the client flow
+- expected failures returned with `actionFailure`, so their messages survive production builds
 - a visual devtools panel for understanding the mutation lifecycle
 
 ## Best Entry Point
@@ -47,9 +48,20 @@ Then open:
 
 Try these from the page:
 
-- `Fast success`: optimistic item appears and quickly reconciles.
-- `Slow success`: optimistic item stays visible long enough to inspect the devtools timeline.
-- `Server error`: optimistic item rolls back and the error is visible in the event stream.
+- `Fast success`: the optimistic item appears, then the revalidated server list replaces it.
+- `Slow success`: the optimistic item stays visible long enough to inspect the devtools timeline.
+- `Server error`: the action returns `actionFailure`, the optimistic item rolls back and the message is shown under the form.
+- An empty title is rejected on the client; a title that already exists is rejected by the server as a field error.
+
+## Before a Release Is Published
+
+To try unpublished packages, build and pack them from the repository root, then install the tarballs here:
+
+```powershell
+npm run build
+npm pack --workspace mutaflow --workspace @mutaflow/devtools --pack-destination $env:TEMP
+npm install --no-save "$env:TEMP\mutaflow-0.2.0.tgz" "$env:TEMP\mutaflow-devtools-0.2.0.tgz"
+```
 
 ## Why This Example Exists
 

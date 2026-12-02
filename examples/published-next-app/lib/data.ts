@@ -1,10 +1,16 @@
+import { unstable_cache } from "next/cache";
+
 export type TodoRecord = {
   id: string;
   title: string;
   createdAt: string;
 };
 
-const todos: TodoRecord[] = [
+// Kept on globalThis so the page and the server action share one in-memory
+// list: Next.js may load this module separately for each of them.
+const globalStore = globalThis as typeof globalThis & { __mutaflowPublishedDemoTodos?: TodoRecord[] };
+
+const todos: TodoRecord[] = globalStore.__mutaflowPublishedDemoTodos ??= [
   {
     id: "todo-vision",
     title: "See optimistic UI appear instantly",
@@ -17,9 +23,13 @@ const todos: TodoRecord[] = [
   },
 ];
 
-export async function listTodos(): Promise<TodoRecord[]> {
-  return [...todos];
-}
+// Tagged with the tag the create-todo contract invalidates, so the page shows
+// the new todo as soon as the server action finishes.
+export const listTodos = unstable_cache(
+  async (): Promise<TodoRecord[]> => [...todos],
+  ["todos.list"],
+  { tags: ["todos.list"] },
+);
 
 export async function insertTodo(title: string): Promise<TodoRecord> {
   const todo = {
@@ -30,4 +40,9 @@ export async function insertTodo(title: string): Promise<TodoRecord> {
 
   todos.unshift(todo);
   return todo;
+}
+
+export async function titleExists(title: string): Promise<boolean> {
+  const normalized = title.trim().toLowerCase();
+  return todos.some((todo) => todo.title.trim().toLowerCase() === normalized);
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { createMutationEventStore, createResourceStore } from "mutaflow";
+import { createMutationEventStore } from "mutaflow";
 
 export type ClientTodo = {
   id: string;
@@ -8,12 +8,6 @@ export type ClientTodo = {
   pending?: boolean;
 };
 
-export const store = createResourceStore({
-  "todos:list": [] as ClientTodo[],
-});
-
+// Mutation events for the status cards and devtools. Todo data itself comes
+// from the Server Component; optimistic items live in React's useOptimistic.
 export const events = createMutationEventStore();
-
-export function hydrateTodos(todos: ClientTodo[]) {
-  store.set("todos:list", todos);
-}

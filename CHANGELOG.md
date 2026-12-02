@@ -2,74 +2,116 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 0.2.0
 
-Runtime correctness fixes.
+Mutaflow now covers the whole path of a mutation in a Next.js App Router app:
 
-### Fixed
+- **Forms.** A `<form action>` with typed field errors from the client and the server.
+- **Server Actions.** Expected failures still reach the client in production builds.
+- **Optimistic UI.** Built on React `useOptimistic` over Server Component data.
+- **Cache invalidation.** Declared once, in a contract shared by server and client.
+- **Monitoring.** The mutation log goes to OpenTelemetry and Sentry.
 
-- `npm test` now also runs `tests/core.test.mjs` and `tests/next.test.mjs`. They were written for `node:test` but never ran, locally or in CI.
-- `runFlow` no longer re-runs the action or rolls back optimistic state when a post-success step (`invalidate`, `consistency`, `redirect`, `reconcile`, `onSuccess`, `afterSuccess`) throws. Only the action and its middleware are retried. The run settles with `status: "error"` and keeps `data`, because the server-side mutation already happened.
-- `runFlow` no longer rejects when `beforeRun` or `optimistic.apply` throws: the run settles as an error without calling the action, and `onError`, `afterError` and `onSettled` still run.
-- Errors thrown by `onError`, `afterError`, `onSettled`, or `optimistic.rollback` no longer skip the remaining hooks or reject `runFlow`. They are collected in `result.hookErrors`.
-- An action that rejects with a falsy value (`throw undefined`) is now reported as an error instead of a success.
-- `runFlow` removes its `abort` listener from the caller-provided `signal` when it settles.
-- `useFlow` always clears `pending` for a finished run, aborts in-flight runs on unmount and on `reset()`, ignores results of runs started before `reset()`, shows the `optimistic` stage while an optimistic update is applied, and `cancel()` without arguments targets the latest run.
-- `tags` and `paths` builders are no longer thenable (`await tags.todos` used to hang) and serialize to `{ kind, value }` with `JSON.stringify`.
-- `createServerActionAdapter` now calls the action as `action(input)`. It used to forward `{ flowId, attempt, signal }` as a second argument to every Server Action. A Next.js 15.5 run did not fail with it, but the `AbortSignal` cannot be used on the server, so forwarding it was misleading.
+The release also fixes several runtime bugs in `runFlow` and `useFlow`.
+
+### Upgrading from 0.1
+
+These changes can affect existing code:
+
+- **`createServerActionAdapter` no longer passes a second argument.** It used to forward `{ flowId, attempt, signal }` to every Server Action. Use `createServerActionAdapter(action, { forwardContext: true })` if the action reads `flowId` or `attempt`. The `AbortSignal` is no longer passed, because it cannot be used on the server.
+- **`runFlow` resolves instead of rejecting** when `beforeRun` or `optimistic.apply` throws. Check `result.status` instead of catching the error.
+- **A failure after the action succeeded is no longer retried or rolled back.** This covers `invalidate`, `consistency`, `redirect`, `reconcile`, `onSuccess` and `afterSuccess`. The run settles with `status: "error"` and keeps `data`, because the server-side mutation already happened.
+- **The `flow:error` event stage is `"rolled_back"` only when optimistic state was actually rolled back.** It used to be `"rolled_back"` whenever the flow had an `optimistic` config.
+- **`useFlow` aborts in-flight runs on unmount and on `reset()`**, which rolls back their optimistic state. `cancel()` without arguments targets the latest run.
+- **`createMutationEventStore()` keeps the latest 1000 events.** It used to keep every event for the life of the page. Pass `limit` to change this.
+- **Types:**
+  - `resolveFlowAction` and `FlowConfig.action` allow an action to resolve to an `ActionFailure`.
+  - The `optimistic.*` helpers return `OptimisticPatch`, an optimistic config without `onSuccess`.
+  - Callbacks in `optimistic` and `reconcile` configs without a typed target receive `current: any` instead of `unknown`.
+- **Testkit.** `@mutaflow/testkit` `expectRollback` and `expectReconciled` also check `result.status`.
 
 ### Added
 
-- `createFlow({ name })` sets a stable flow name for events, devtools, OpenTelemetry spans and Sentry tags. It takes precedence over the adapter name and the action function name, which minifiers can rename in production builds. The examples set it.
-- A failure protocol for Server Actions, because Next.js hides the message of thrown errors in production:
+#### Forms
+
+- **`useFlowForm`.** `useFlowForm(flow, { parse, state, mapError })` in `mutaflow/react` runs a flow from `<form action>` through React `useActionState`.
+  - **Client validation.** When `parse` throws `FlowFormValidationError`, the flow does not run and `fieldErrors` / `formErrors` are set.
+  - **Server validation.** Failures returned by the action map to the same fields, and so do next-safe-action validation errors in both the flattened and the formatted shape.
+  - **`values`.** The submitted text survives React's automatic form reset.
+  - **Optimistic updates** work on top of `state`.
+  - **Types.** Field names, values and the result are typed from the flow.
+- **`formParser(schema)`** builds a typed `parse` from any Standard Schema (zod, valibot, arktype) without depending on one. `formDataToObject`, `FlowFormValidationError`, `isFlowFormValidationError` and `issuesToFormErrors` are also exported.
+
+#### Server Actions
+
+- **A failure protocol.** In production, Next.js hides the message of thrown errors, so expected failures are returned instead.
   - A Server Action returns `actionFailure({ code, message, fieldErrors, formErrors })`, a plain serializable object whose field names are typed from the input.
   - Or it throws `FlowActionError` inside `withActionFailures` or `withFlowContract`, which return it as a failure.
   - On the client, `runFlow` turns a returned failure into a `FlowActionError` for any action or adapter. The run settles as an error, rolls back, and is not retried.
   - The flow result type excludes `ActionFailure`.
-  - `useFlowForm` maps the failure to `fieldErrors` / `formErrors`.
-  - `unwrapActionResult`, `isActionFailure`, `isFlowActionError` and the `ActionFailure` / `ActionResult` types are exported.
-- `examples/next-app` returns a field error for a duplicate title. In a production build (`next start`), the message reaches the form and nothing is invalidated.
-- `useFlowForm(flow, { parse, state, mapError })` in `mutaflow/react` runs a flow from `<form action>` through React `useActionState`. It covers four things:
-  - Client validation: when `parse` throws `FlowFormValidationError`, the flow does not run and `fieldErrors` / `formErrors` are set.
-  - Server validation: next-safe-action validation errors, flattened or formatted, map to the same fields.
-  - `values` keeps the submitted text across React's automatic form reset.
-  - Optimistic updates work on top of `state`.
+  - Also exported: `unwrapActionResult`, `isActionFailure`, `isFlowActionError`, and the `ActionFailure` / `ActionResult` types.
+- **Flow contracts.** Declare `invalidate` / `consistency` once with `defineFlowContract` in a module shared by server and client.
+  - On the server, `withFlowContract(contract, action, bindings)` (or `createNextServerHelpers(...).withContract`) from `mutaflow/next/server` applies the contract after the action succeeds.
+  - It invalidates nothing when the action fails. It returns `TResult | ActionFailure<TInput>`.
+  - The client flow spreads the same contract into `createFlow`, so events report exactly what the server invalidated. Both sides use the same resolver, `resolveFlowContract`.
+- **`forwardContext`.** `createServerActionAdapter(action, { forwardContext: true })` forwards the serializable `{ flowId, attempt }`. `name` can be set through the options.
 
-  Field names, values and the result are typed from the flow.
-- `formParser(schema)` builds a typed `parse` from any Standard Schema (zod, valibot, arktype) without depending on one. Issues are grouped by field. `formDataToObject`, `FlowFormValidationError`, `isFlowFormValidationError` and `issuesToFormErrors` are exported from `mutaflow`.
-- `examples/next-app` submits its form through `useFlowForm` and shows a field error for an empty title.
-- Event sinks: `createMutationEventStore({ sinks, onSinkError })` forwards every event to sinks as it is emitted. A sink that throws does not affect the flow.
-- `mutaflow/otel`: `createOpenTelemetrySink({ tracer })` records each flow run as one span. Intermediate events become span events, and the span carries status, attempts, duration, invalidations and consistency. A failed run gets the error status and the recorded exception.
-- `mutaflow/sentry`: `createSentrySink({ sentry })` adds a breadcrumb per event and captures `flow:error` as a Sentry issue tagged with the flow name and stage. Cancellations are not captured.
-- Neither sink depends on its SDK: both accept objects shaped like the OpenTelemetry `Tracer` or the Sentry SDK. Type tests check them against `@opentelemetry/api` and `@sentry/core`. Neither sink sends `input` or `result`.
-- `serializeMutationEvent(event, { includeInput, includeResult, includeStack })` returns a JSON-safe event. It keeps error name, message, stack, cause and own fields, and replaces circular references.
-- `MutationEvent.durationMs` on `flow:success`, `flow:error` and `flow:cancelled`.
-- `@mutaflow/devtools` shows run duration and has "Export log" (a JSON download) and "Clear" buttons. `serializeEventLog(events)` is exported.
-- Typed resources: `defineResource<Todo[]>("todos:list")` returns a `ResourceKey<Todo[]>`, which is the same string at runtime. The value type flows into `store.get/set/update/register`, `useResource`, `optimistic.insert/update/remove/replace` (the item type comes from the target), `optimistic` and `reconcile` callbacks (`current` is `Todo[]` instead of `unknown`), testkit `getResource`/`expectResource`/`expectReconciled`, and `useOptimisticFlow`, which rejects state that does not match the flow. Plain string keys keep working.
-- `createFlow`, `FlowConfig`, `FlowDefinition` and `createNextSafeActionFlow` take optional state type parameters that are inferred from typed targets.
-- `target` is optional in the `optimistic.*` helpers: `useOptimisticFlow` does not need it.
-- Type-level tests in `tests/types` run as part of `npm run typecheck` and also typecheck `examples/basic`, which was never compiled before.
-- `useOptimisticFlow(flow, state, options)` in `mutaflow/react` runs a flow on top of React `useOptimistic` and transitions. It takes data from a Server Component as the source of truth and returns `state` with the in-flight optimistic updates applied. React discards optimistic state when the run ends, so there is no client store to hydrate and no `rollback` or `reconcile` to write. `flow.config.optimistic.apply` is reused as the reducer, and events, devtools and testkit keep working.
-- `FlowRunOptions.applyOptimistic` lets the caller own optimistic state. `runFlow` calls it instead of writing to the resource store and still emits `flow:optimistic-applied` and `flow:rolled-back`.
-- `examples/next-app` uses `useOptimisticFlow` instead of a resource store and `StoreHydrator`. The previous setup never refreshed the store after revalidation. Its in-memory data now lives on `globalThis`, because Next.js loaded `lib/data.ts` separately for the page and the server action, so the page never saw new todos.
-- Flow contracts: declare `invalidate` / `consistency` once with `defineFlowContract` in a module shared by server and client. `withFlowContract(contract, action, bindings)` (and `createNextServerHelpers(...).withContract`) from `mutaflow/next/server` applies the contract on the server after the action succeeds. The client flow spreads the same contract into `createFlow`, so events and devtools report exactly what the server invalidated. `resolveFlowContract` is the shared resolver used by both sides.
-- `tags` / `paths` builders are now typed recursively (`tags.todos.byId(id)` no longer errors with `'tags.todos' is of type 'unknown'`).
-- `examples/next-app` uses a flow contract. It also typechecks and builds again on Next.js 15: `updateTag` exists only in Next.js 16. The example also fixes a drift where the server invalidated `/todos/<id>` while the client reported `/todos/byId/<id>`.
-- `FlowRunResult.status` (`"success" | "error" | "cancelled"`), `FlowRunResult.rolledBack`, and `FlowRunResult.hookErrors`.
-- `createServerActionAdapter(action, { forwardContext: true })` forwards the serializable `{ flowId, attempt }` context. `name` can also be set through the options.
+#### Optimistic UI
 
-### Changed
+- **`useOptimisticFlow`.** `useOptimisticFlow(flow, state, options)` in `mutaflow/react` runs a flow on top of React `useOptimistic` and transitions.
+  - It takes Server Component data as the source of truth. React discards the optimistic state when the run ends.
+  - There is no client store to hydrate and no `rollback` or `reconcile` to write.
+- **`FlowRunOptions.applyOptimistic`** lets the caller own optimistic state. Events are still emitted.
 
-- `withFlowContract` returns `TResult | ActionFailure<TInput>`. It returns a thrown `FlowActionError` as a failure and skips invalidation when the action fails.
-- The Sentry sink no longer creates issues for `FlowActionError` (expected failures) by default. They still get a breadcrumb, and `captureError: true` captures them.
-- `resolveFlowAction` and `FlowConfig.action` allow the action to resolve to an `ActionFailure`.
-- `createMutationEventStore()` keeps only the latest 1000 events (`limit`). It used to grow without bound for the life of the page. `limit: 0` keeps none and only forwards events to sinks.
-- The devtools event inspector serializes errors with `serializeMutationEvent`. They used to show as `{}`.
+#### Typed resources
 
-- Callbacks in `optimistic` and `reconcile` configs without a typed target now receive `current: any` instead of `unknown`. This lets typed and untyped flows be passed to the same APIs.
-- The `optimistic.*` helpers return `OptimisticPatch`, an optimistic config without `onSuccess`, so explicit helper type arguments no longer turn the flow result into `unknown`. Their `TResult` type parameter is unused.
-- The `flow:error` event stage is now `"rolled_back"` only when optimistic state was actually rolled back. Previously it was `"rolled_back"` whenever the flow had an `optimistic` config.
-- `@mutaflow/testkit` `expectRollback` and `expectReconciled` check `result.status`.
+- **`defineResource`.** `defineResource<Todo[]>("todos:list")` returns a `ResourceKey<Todo[]>`, which is the same string at runtime.
+  - The value type flows into the store, `useResource`, the `optimistic.*` helpers, `optimistic` / `reconcile` callbacks, `useOptimisticFlow` and the testkit assertions.
+  - Plain string keys keep working.
+- **State type parameters.** `createFlow`, `FlowConfig`, `FlowDefinition` and `createNextSafeActionFlow` take optional state type parameters that are inferred from typed targets.
+- **`target` is optional** in the `optimistic.*` helpers, because `useOptimisticFlow` does not need it.
+- **Builder types.** The `tags` / `paths` builders are typed recursively: `tags.todos.byId(id)` no longer errors.
+
+#### Monitoring and devtools
+
+- **Event sinks.** `createMutationEventStore({ limit, sinks, onSinkError })` forwards every event to sinks as it is emitted. A sink that throws does not affect the flow.
+- **`mutaflow/otel`.** `createOpenTelemetrySink({ tracer })` records each flow run as one span.
+  - Intermediate events become span events.
+  - The span carries status, attempts, duration, invalidations and consistency.
+- **`mutaflow/sentry`.** `createSentrySink({ sentry })` adds a breadcrumb per event and captures failed runs as issues tagged with the flow name and stage. Expected failures (`FlowActionError`) and cancellations are not captured unless `captureError` says so.
+- **No SDK dependencies.** Both sinks accept objects shaped like an OpenTelemetry `Tracer` or the Sentry SDK. Neither sends `input` or `result`.
+- **`createFlow({ name })`** sets a stable flow name for events, devtools, spans and Sentry tags. Function names can be minified in production builds.
+- **`serializeMutationEvent(event, options)`** returns a JSON-safe event that keeps error details.
+- **`MutationEvent.durationMs`** is set on terminal events.
+- **`FlowRunResult`** gains `status` (`"success" | "error" | "cancelled"`), `rolledBack` and `hookErrors`.
+- **`@mutaflow/devtools`:**
+  - shows run duration;
+  - shows errors instead of `{}`;
+  - has "Export log" (a JSON download) and "Clear" buttons;
+  - exports `serializeEventLog(events)`.
+
+### Fixed
+
+- `runFlow` and hooks:
+  - Errors thrown by `onError`, `afterError`, `onSettled` or `optimistic.rollback` no longer skip the remaining hooks or reject `runFlow`. They are collected in `result.hookErrors`.
+  - An action that rejects with a falsy value (`throw undefined`) is reported as an error instead of a success.
+  - `runFlow` removes its `abort` listener from the caller's `signal` when it settles.
+  - `useFlow` always clears `pending` for a finished run and ignores results of runs started before `reset()`.
+- Builders: `tags` and `paths` are no longer thenable (`await tags.todos` used to hang), and they serialize to `{ kind, value }` with `JSON.stringify`.
+
+### Examples and tooling
+
+- `examples/next-app` shows the recommended setup:
+  - `useFlowForm` with field errors from the client and the server;
+  - a flow contract;
+  - `useOptimisticFlow` over cached Server Component data.
+
+  It typechecks and builds on Next.js 15 again.
+- `examples/published-next-app` uses the 0.2 APIs.
+- CI:
+  - builds the Next.js example;
+  - runs type-level tests from `tests/types`;
+  - runs the `node:test` files, which were never run before.
 
 ## 0.1.2
 
