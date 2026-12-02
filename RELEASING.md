@@ -44,6 +44,10 @@ Breaking changes are listed under "Upgrading from 0.1" in [CHANGELOG.md](CHANGEL
 2. Publish `@mutaflow/devtools`
 3. Publish `@mutaflow/testkit`
 
+Check `npm whoami` first. The account must own each package (`npm owner ls <package>`): npm answers `E404 Not Found` on publish, not 403, when it does not. `npm login` reuses the npmjs.com session open in the browser, so sign out there first to switch accounts.
+
+`build` (and so `prepublishOnly`) removes `dist` first, so files from an older build of another branch cannot end up in a package.
+
 Commands:
 
 ```powershell
