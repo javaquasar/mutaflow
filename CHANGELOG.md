@@ -19,6 +19,14 @@ Runtime correctness fixes.
 
 ### Added
 
+- A failure protocol for Server Actions, because Next.js hides the message of thrown errors in production:
+  - A Server Action returns `actionFailure({ code, message, fieldErrors, formErrors })`, a plain serializable object whose field names are typed from the input.
+  - Or it throws `FlowActionError` inside `withActionFailures` or `withFlowContract`, which return it as a failure.
+  - On the client, `runFlow` turns a returned failure into a `FlowActionError` for any action or adapter. The run settles as an error, rolls back, and is not retried.
+  - The flow result type excludes `ActionFailure`.
+  - `useFlowForm` maps the failure to `fieldErrors` / `formErrors`.
+  - `unwrapActionResult`, `isActionFailure`, `isFlowActionError` and the `ActionFailure` / `ActionResult` types are exported.
+- `examples/next-app` returns a field error for a duplicate title. In a production build (`next start`), the message reaches the form and nothing is invalidated.
 - `useFlowForm(flow, { parse, state, mapError })` in `mutaflow/react` runs a flow from `<form action>` through React `useActionState`. It covers four things:
   - Client validation: when `parse` throws `FlowFormValidationError`, the flow does not run and `fieldErrors` / `formErrors` are set.
   - Server validation: next-safe-action validation errors, flattened or formatted, map to the same fields.
@@ -50,6 +58,9 @@ Runtime correctness fixes.
 
 ### Changed
 
+- `withFlowContract` returns `TResult | ActionFailure<TInput>`. It returns a thrown `FlowActionError` as a failure and skips invalidation when the action fails.
+- The Sentry sink no longer creates issues for `FlowActionError` (expected failures) by default. They still get a breadcrumb, and `captureError: true` captures them.
+- `resolveFlowAction` and `FlowConfig.action` allow the action to resolve to an `ActionFailure`.
 - `createMutationEventStore()` keeps only the latest 1000 events (`limit`). It used to grow without bound for the life of the page. `limit: 0` keeps none and only forwards events to sinks.
 - The devtools event inspector serializes errors with `serializeMutationEvent`. They used to show as `{}`.
 

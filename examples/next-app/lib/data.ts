@@ -36,3 +36,8 @@ export async function insertTodo(title: string): Promise<TodoRecord> {
   todos.unshift(todo);
   return todo;
 }
+
+export async function titleExists(title: string): Promise<boolean> {
+  const normalized = title.trim().toLowerCase();
+  return todos.some((todo) => todo.title.trim().toLowerCase() === normalized);
+}

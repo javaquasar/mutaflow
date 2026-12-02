@@ -5,6 +5,14 @@ import React, { startTransition, useEffect, useState } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 
+import {
+  actionFailure,
+  FlowActionError,
+  isActionFailure,
+  isFlowActionError,
+  unwrapActionResult,
+  withActionFailures,
+} from "../packages/mutaflow/dist/core/actionFailure.js";
 import { defineFlowContract, resolveFlowContract } from "../packages/mutaflow/dist/core/contract.js";
 import { createFlow } from "../packages/mutaflow/dist/core/createFlow.js";
 import { createMutationEventStore } from "../packages/mutaflow/dist/core/events.js";
@@ -1983,6 +1991,187 @@ const tests = [
         await rendered.cleanup();
         globalThis.FormData = previousFormData;
       }
+    },
+  },
+  {
+    name: "actionFailure values and FlowActionError convert both ways and survive serialization",
+    run: async () => {
+      const failure = actionFailure({ code: "conflict", fieldErrors: { title: ["Already exists"] } });
+      assert.equal(isActionFailure(failure), true);
+      assert.equal(failure.message, "Already exists");
+      assert.deepEqual(JSON.parse(JSON.stringify(failure)), failure);
+      assert.equal(actionFailure().message, "Action failed");
+      assert.equal(actionFailure({ formErrors: ["Locked"] }).message, "Locked");
+
+      const error = new FlowActionError(failure);
+      assert.equal(error.code, "conflict");
+      assert.deepEqual(error.fieldErrors, { title: ["Already exists"] });
+      assert.deepEqual(error.toFailure(), failure);
+
+      assert.throws(() => unwrapActionResult(failure), (thrown) => isFlowActionError(thrown) && thrown.code === "conflict");
+      assert.deepEqual(unwrapActionResult({ id: "1" }), { id: "1" });
+
+      const wrapped = withActionFailures(async (input) => {
+        if (input.fail === "expected") {
+          throw new FlowActionError({ formErrors: ["Not allowed"] });
+        }
+        if (input.fail === "unexpected") {
+          throw new Error("db down");
+        }
+        return { ok: true };
+      });
+      assert.deepEqual(await wrapped({}), { ok: true });
+      const returned = await wrapped({ fail: "expected" });
+      assert.equal(isActionFailure(returned), true);
+      assert.deepEqual(returned.formErrors, ["Not allowed"]);
+      await assert.rejects(() => wrapped({ fail: "unexpected" }), /db down/);
+    },
+  },
+  {
+    name: "runFlow turns a returned actionFailure into a FlowActionError, rolls back and does not retry",
+    run: async () => {
+      const events = createMutationEventStore();
+      const store = createResourceStore();
+      store.register("todos:list", [{ id: "1", title: "Existing" }]);
+      let calls = 0;
+      const flow = createFlow({
+        name: "createTodo",
+        action: createServerActionAdapter(async (input) => {
+          calls += 1;
+          return actionFailure({ code: "conflict", fieldErrors: { title: [`${input.title} already exists`] } });
+        }),
+        optimistic: optimistic.insert({ target: "todos:list", item: (input) => ({ id: "temp", title: input.title }) }),
+      });
+
+      const result = await runFlow(flow, { title: "Existing" }, { store, events, retries: 2 });
+
+      assert.equal(result.status, "error");
+      assert.equal(result.rolledBack, true);
+      assert.equal(calls, 1);
+      assert.equal(isFlowActionError(result.error), true);
+      assert.deepEqual(result.error.fieldErrors, { title: ["Existing already exists"] });
+      assert.deepEqual(store.get("todos:list"), [{ id: "1", title: "Existing" }]);
+      assert.deepEqual(events.getEvents().map((event) => event.type), [
+        "flow:start",
+        "flow:optimistic-applied",
+        "flow:rolled-back",
+        "flow:error",
+      ]);
+      assert.equal(serializeMutationEvent(events.getEvents()[3]).error.code, "conflict");
+    },
+  },
+  {
+    name: "withFlowContract returns failures without invalidating and converts thrown FlowActionError",
+    run: async () => {
+      const calls = [];
+      const bindings = {
+        revalidateTag: (tag) => calls.push(`tag:${tag}`),
+        revalidatePath: (path) => calls.push(`path:${path}`),
+      };
+      const contract = defineFlowContract({ invalidate: [{ kind: "tag", value: "todos.list" }] });
+
+      const action = withFlowContract(contract, async (input) => {
+        if (input.mode === "return") {
+          return actionFailure({ formErrors: ["Quota reached"] });
+        }
+        if (input.mode === "throw") {
+          throw new FlowActionError({ code: "conflict", fieldErrors: { title: ["Taken"] } });
+        }
+        if (input.mode === "crash") {
+          throw new Error("db down");
+        }
+        return { id: "todo-1" };
+      }, bindings);
+
+      const returned = await action({ mode: "return" });
+      assert.equal(isActionFailure(returned), true);
+      assert.deepEqual(returned.formErrors, ["Quota reached"]);
+
+      const thrown = await action({ mode: "throw" });
+      assert.equal(isActionFailure(thrown), true);
+      assert.equal(thrown.code, "conflict");
+      assert.deepEqual(thrown.fieldErrors, { title: ["Taken"] });
+
+      await assert.rejects(() => action({ mode: "crash" }), /db down/);
+      assert.deepEqual(calls, []);
+
+      assert.deepEqual(await action({ mode: "ok" }), { id: "todo-1" });
+      assert.deepEqual(calls, ["tag:todos.list"]);
+    },
+  },
+  {
+    name: "useFlowForm shows field and form errors returned by the action as actionFailure",
+    run: async () => {
+      const previousFormData = globalThis.FormData;
+      globalThis.FormData = dom.window.FormData;
+      let form;
+      const flow = createFlow({
+        name: "createTodo",
+        action: createServerActionAdapter(async (input) => {
+          if (input.title === "taken") {
+            return actionFailure({ fieldErrors: { title: ["Title already exists"] } });
+          }
+          return actionFailure({ code: "rate_limited", message: "Too many todos today" });
+        }),
+      });
+      function TodoForm() {
+        form = useFlowForm(flow, { parse: (formData) => ({ title: String(formData.get("title") ?? "") }) });
+        return React.createElement(
+          "form",
+          { action: form.action },
+          React.createElement("input", { name: "title", defaultValue: form.values.title ?? "" }),
+        );
+      }
+      const rendered = await renderWithRoot(TodoForm);
+      async function submit(value) {
+        await act(async () => {
+          rendered.container.querySelector("input").value = value;
+          rendered.container.querySelector("form").requestSubmit();
+          await flush();
+          await flush();
+        });
+      }
+
+      try {
+        await submit("taken");
+        assert.equal(form.formState.status, "invalid");
+        assert.deepEqual(form.fieldErrors, { title: ["Title already exists"] });
+        assert.deepEqual(form.formErrors, []);
+        assert.equal(rendered.container.querySelector("input").value, "taken");
+
+        await submit("anything");
+        assert.equal(form.formState.status, "invalid");
+        assert.deepEqual(form.fieldErrors, {});
+        assert.deepEqual(form.formErrors, ["Too many todos today"]);
+        assert.equal(form.formState.error.code, "rate_limited");
+      } finally {
+        await rendered.cleanup();
+        globalThis.FormData = previousFormData;
+      }
+    },
+  },
+  {
+    name: "Sentry sink skips expected action failures by default but keeps the breadcrumb",
+    run: async () => {
+      const captured = [];
+      const breadcrumbs = [];
+      const sentry = {
+        addBreadcrumb: (breadcrumb) => breadcrumbs.push(breadcrumb),
+        captureException: (error) => captured.push(error),
+      };
+      const flow = createFlow({
+        name: "createTodo",
+        action: async () => actionFailure({ code: "conflict", formErrors: ["Taken"] }),
+      });
+
+      await runFlow(flow, {}, { events: createMutationEventStore({ sinks: [createSentrySink({ sentry })] }) });
+      assert.equal(captured.length, 0);
+      assert.equal(breadcrumbs.at(-1).level, "error");
+      assert.equal(breadcrumbs.at(-1).data.error, "Taken");
+
+      await runFlow(flow, {}, { events: createMutationEventStore({ sinks: [createSentrySink({ sentry, captureError: true })] }) });
+      assert.equal(captured.length, 1);
+      assert.equal(captured[0].code, "conflict");
     },
   },
 ];

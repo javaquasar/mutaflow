@@ -1,4 +1,6 @@
 export { resolveFlowAction, isFlowActionAdapter } from "./core/action.js";
+export { actionFailure, FlowActionError, isActionFailure, isFlowActionError, unwrapActionResult, withActionFailures } from "./core/actionFailure.js";
+export type { ActionFailure, ActionFailureInit, ActionResult } from "./core/actionFailure.js";
 export { defineFlowContract, resolveFlowContract } from "./core/contract.js";
 export { createFlow } from "./core/createFlow.js";
 export { defineResource } from "./core/resource.js";

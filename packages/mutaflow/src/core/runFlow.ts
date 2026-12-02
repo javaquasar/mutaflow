@@ -1,4 +1,5 @@
 import { resolveFlowAction } from "./action.js";
+import { isFlowActionError, unwrapActionResult } from "./actionFailure.js";
 import { resolveFlowContract } from "./contract.js";
 import type {
   ConsistencyPreset,
@@ -356,17 +357,20 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
         data = await runWithMiddleware(
           flow.config.middleware ?? [],
           contextFor(attempt),
-          () => action(input, {
+          // A returned `actionFailure(...)` becomes a thrown FlowActionError here,
+          // so middleware and the rest of the run see it as a failure.
+          async () => unwrapActionResult(await action(input, {
             flowId,
             attempt,
             signal: controller.signal,
-          }),
+          })),
         );
         break;
       } catch (error) {
         const cancelled = controller.signal.aborted || isAbortError(error);
 
-        if (!cancelled && attempt <= retries) {
+        // Expected failures (validation, conflicts) would fail the same way again.
+        if (!cancelled && attempt <= retries && !isFlowActionError(error)) {
           emit({
             type: "flow:retrying",
             attempt,

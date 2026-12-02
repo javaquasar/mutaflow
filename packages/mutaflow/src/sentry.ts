@@ -1,3 +1,4 @@
+import { isFlowActionError } from "./core/actionFailure.js";
 import { serializeMutationEvent } from "./core/serialize.js";
 import type { MutationEvent, MutationEventSink } from "./types.js";
 
@@ -30,7 +31,10 @@ export type SentrySinkOptions = {
   breadcrumbs?: boolean;
   /**
    * Decide which `flow:error` events are captured as Sentry issues.
-   * Defaults to every `flow:error`. Cancellations are never captured.
+   * Defaults to every `flow:error` except expected failures returned by the
+   * action (`actionFailure(...)` / `FlowActionError`), which still get a breadcrumb.
+   * `true` captures those too.
+   * Cancellations are never captured.
    */
   captureError?: boolean | ((event: MutationEvent) => boolean);
 };
@@ -66,7 +70,7 @@ function errorMessage(error: unknown): string | undefined {
  * ```
  */
 export function createSentrySink(options: SentrySinkOptions): MutationEventSink {
-  const { sentry, breadcrumbs = true, captureError = true } = options;
+  const { sentry, breadcrumbs = true, captureError } = options;
 
   return (event) => {
     if (breadcrumbs) {
@@ -95,7 +99,9 @@ export function createSentrySink(options: SentrySinkOptions): MutationEventSink 
       return;
     }
 
-    const shouldCapture = typeof captureError === "function" ? captureError(event) : captureError;
+    const shouldCapture = typeof captureError === "function"
+      ? captureError(event)
+      : captureError ?? !isFlowActionError(event.error);
 
     if (!shouldCapture) {
       return;
