@@ -16,6 +16,10 @@ import type {
 } from "../types.js";
 
 function getFlowName<TInput, TResult, TMeta extends FlowMeta>(flow: FlowDefinition<TInput, TResult, TMeta>): string {
+  if (flow.config.name) {
+    return flow.config.name;
+  }
+
   const action = flow.config.action;
 
   if (typeof action === "function") {

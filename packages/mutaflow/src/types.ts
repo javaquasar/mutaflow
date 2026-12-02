@@ -222,6 +222,12 @@ export type FlowConfig<
   TReconcileState = TState,
 > = {
   /**
+   * Stable name reported as `flowName` in events, devtools, OpenTelemetry spans
+   * and Sentry tags. Defaults to the adapter name or the action function name,
+   * which minifiers can rename in production builds, so set it explicitly.
+   */
+  name?: string;
+  /**
    * The action may return `actionFailure(...)` for expected failures. `TResult`
    * is the success type: failures are excluded from it and reported as `FlowActionError`.
    */

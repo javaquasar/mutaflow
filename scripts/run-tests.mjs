@@ -1800,6 +1800,36 @@ const tests = [
     },
   },
   {
+    name: "runFlow reports the flow name before the adapter and function names",
+    run: async () => {
+      const events = createMutationEventStore();
+      const named = createFlow({
+        name: "createTodo",
+        action: createServerActionAdapter(async function a(input) {
+          return input;
+        }, { name: "adapterName" }),
+      });
+      const adapterNamed = createFlow({
+        action: createServerActionAdapter(async function a(input) {
+          return input;
+        }, { name: "adapterName" }),
+      });
+      const functionNamed = createFlow({
+        action: async function deleteTodo(input) {
+          return input;
+        },
+      });
+      const anonymous = createFlow({ action: (input) => Promise.resolve(input) });
+
+      for (const flow of [named, adapterNamed, functionNamed, anonymous]) {
+        await runFlow(flow, {}, { events });
+      }
+
+      const names = [...new Set(events.getEvents().map((event) => event.flowName))];
+      assert.deepEqual(names, ["createTodo", "adapterName", "deleteTodo", "action"]);
+    },
+  },
+  {
     name: "formParser validates FormData with a Standard Schema and reports field and form errors",
     run: async () => {
       const schema = z

@@ -33,6 +33,7 @@ const success: ActionResult<Todo | ActionFailure<CreateTodoInput>> = { id: "1", 
 
 // The failure is excluded from the flow result, for plain actions and adapters.
 const flow = createFlow({
+  name: "createTodo",
   action: createServerActionAdapter(createTodoAction),
   redirect: ({ result }) => `/todos/${result.id}`,
 });
