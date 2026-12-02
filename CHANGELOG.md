@@ -15,7 +15,7 @@ Runtime correctness fixes.
 - `runFlow` removes its `abort` listener from the caller-provided `signal` when it settles.
 - `useFlow` always clears `pending` for a finished run, aborts in-flight runs on unmount and on `reset()`, ignores results of runs started before `reset()`, shows the `optimistic` stage while an optimistic update is applied, and `cancel()` without arguments targets the latest run.
 - `tags` and `paths` builders are no longer thenable (`await tags.todos` used to hang) and serialize to `{ kind, value }` with `JSON.stringify`.
-- `createServerActionAdapter` now calls the action as `action(input)`. It used to pass `{ flowId, attempt, signal }` as a second argument, which React cannot serialize across the Server Action boundary.
+- `createServerActionAdapter` now calls the action as `action(input)`. It used to forward `{ flowId, attempt, signal }` as a second argument to every Server Action. A Next.js 15.5 run did not fail with it, but the `AbortSignal` cannot be used on the server, so forwarding it was misleading.
 
 ### Added
 
