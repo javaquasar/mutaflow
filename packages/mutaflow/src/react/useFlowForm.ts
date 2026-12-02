@@ -1,0 +1,184 @@
+import { useActionState, useOptimistic } from "react";
+
+import { isFlowFormValidationError } from "../core/form.js";
+import type {
+  FlowDefinition,
+  FlowFormState,
+  FlowMeta,
+  UseFlowFormOptions,
+  UseFlowFormResult,
+} from "../types.js";
+import { useFlowController } from "./useFlow.js";
+import { createTransitionExecutor } from "./useOptimisticFlow.js";
+
+// See useOptimisticFlow: `options.state` is the only inference source for TState.
+// Without `state` (TState stays `undefined`), any flow state is accepted.
+type FlowStateFor<T> = [T] extends [undefined] ? any : [T][T extends any ? 0 : never];
+
+type MappedErrors = { fieldErrors?: { [field: string]: string[] | undefined }; formErrors?: string[] };
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+/**
+ * Reads next-safe-action validation errors in both shapes it produces:
+ * flattened (`{ formErrors, fieldErrors }`) and formatted (`{ _errors, field: { _errors } }`).
+ */
+function fromValidationErrors(validationErrors: unknown): MappedErrors | undefined {
+  if (!validationErrors || typeof validationErrors !== "object") {
+    return undefined;
+  }
+
+  const source = validationErrors as Record<string, unknown>;
+
+  if ("fieldErrors" in source || "formErrors" in source) {
+    const fieldErrors: Record<string, string[]> = {};
+
+    for (const [field, messages] of Object.entries((source.fieldErrors ?? {}) as Record<string, unknown>)) {
+      if (isStringArray(messages) && messages.length > 0) {
+        fieldErrors[field] = messages;
+      }
+    }
+
+    return { fieldErrors, formErrors: isStringArray(source.formErrors) ? source.formErrors : [] };
+  }
+
+  const fieldErrors: Record<string, string[]> = {};
+
+  for (const [field, value] of Object.entries(source)) {
+    if (field === "_errors") {
+      continue;
+    }
+
+    const messages = value && typeof value === "object" ? (value as { _errors?: unknown })._errors : undefined;
+
+    if (isStringArray(messages) && messages.length > 0) {
+      fieldErrors[field] = messages;
+    }
+  }
+
+  return { fieldErrors, formErrors: isStringArray(source._errors) ? source._errors : [] };
+}
+
+function defaultMapError(error: unknown): MappedErrors | undefined {
+  if (isFlowFormValidationError(error)) {
+    return { fieldErrors: error.fieldErrors, formErrors: error.formErrors };
+  }
+
+  // NextSafeActionError, detected by shape so this module does not import the adapters.
+  if (error && typeof error === "object" && (error as { kind?: unknown }).kind === "validation") {
+    return fromValidationErrors((error as { details?: { validationErrors?: unknown } }).details?.validationErrors);
+  }
+
+  return undefined;
+}
+
+function textValues(formData: FormData): Record<string, string> {
+  const values: Record<string, string> = {};
+
+  for (const [key, value] of formData.entries()) {
+    if (typeof value === "string" && !key.startsWith("$ACTION_") && !(key in values)) {
+      values[key] = value;
+    }
+  }
+
+  return values;
+}
+
+/**
+ * Runs a flow from a `<form action>` through React `useActionState`.
+ *
+ * - `parse` turns `FormData` into the flow input. When it throws
+ *   `FlowFormValidationError` (see `formParser(schema)`), the flow does not run and
+ *   `fieldErrors` / `formErrors` are set.
+ * - Validation errors from the action (next-safe-action, or anything `mapError`
+ *   recognizes) end up in `fieldErrors` too.
+ * - `values` keeps the submitted text, because React resets the form after each submission.
+ * - With `state`, optimistic updates work like `useOptimisticFlow`.
+ *
+ * The flow runs on the client, so the form needs JavaScript (no progressive enhancement).
+ *
+ * ```tsx
+ * const form = useFlowForm(createTodoFlow, { parse: formParser(todoSchema), state: todos, events });
+ * <form action={form.action}>
+ *   <input name="title" defaultValue={form.values.title} />
+ *   {form.fieldErrors.title?.map((message) => <p key={message}>{message}</p>)}
+ * </form>
+ * ```
+ */
+export function useFlowForm<TInput, TResult, TState = undefined, TMeta extends FlowMeta = FlowMeta>(
+  flow: FlowDefinition<TInput, TResult, TMeta, FlowStateFor<TState>>,
+  options: UseFlowFormOptions<TInput, TState, TMeta>,
+): UseFlowFormResult<TInput, TResult, TState, TMeta> {
+  const apply = flow.config.optimistic?.apply;
+  const optimistic = Boolean(apply) && options.state !== undefined;
+  const [optimisticState, addOptimistic] = useOptimistic(
+    options.state as TState,
+    (current: TState, input: TInput): TState => (apply ? apply(current, input) : current),
+  );
+
+  const mutation = useFlowController(flow, options, {
+    optimistic,
+    execute: createTransitionExecutor(flow, optimistic ? addOptimistic : undefined),
+  });
+
+  type State = FlowFormState<TInput, TResult>;
+  type Fields = State["fieldErrors"];
+  type Values = State["values"];
+
+  function failure(error: unknown, values: Record<string, string>, cancelled = false): State {
+    const mapped = cancelled ? undefined : options.mapError?.(error) ?? defaultMapError(error);
+
+    return {
+      status: cancelled ? "cancelled" : mapped ? "invalid" : "error",
+      error,
+      fieldErrors: (mapped?.fieldErrors ?? {}) as Fields,
+      formErrors: mapped?.formErrors ?? [],
+      values: values as Values,
+    };
+  }
+
+  const [formState, action, actionPending] = useActionState<State, FormData>(
+    async (_previous, formData) => {
+      const values = textValues(formData);
+      let input: TInput;
+
+      try {
+        input = await options.parse(formData);
+      } catch (error) {
+        return failure(error, values);
+      }
+
+      try {
+        const result = await mutation.run(input);
+
+        if (result.status === "success") {
+          return { status: "success", result: result.data, fieldErrors: {}, formErrors: [], values: {} };
+        }
+
+        return failure(result.error, values, result.status === "cancelled");
+      } catch (error) {
+        return failure(error, values);
+      }
+    },
+    { status: "idle", fieldErrors: {}, formErrors: [], values: {} },
+  );
+
+  // While the action is pending, the controller's own state updates are part of
+  // the same transition and not rendered yet, so report the in-flight stage here.
+  const pending = actionPending || mutation.pending;
+  const stage = actionPending ? (optimistic ? "optimistic" : "running") : mutation.stage;
+
+  return {
+    ...mutation,
+    pending,
+    stage,
+    action,
+    formState,
+    fieldErrors: formState.fieldErrors,
+    formErrors: formState.formErrors,
+    values: formState.values,
+    state: optimisticState,
+  };
+}

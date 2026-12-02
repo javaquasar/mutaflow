@@ -21,6 +21,15 @@ Runtime correctness fixes.
 ### Added
 
 - `createFlow({ name })` sets a stable flow name for events, devtools, OpenTelemetry spans and Sentry tags. It takes precedence over the adapter name and the action function name, which minifiers can rename in production builds. The examples set it.
+- `useFlowForm(flow, { parse, state, mapError })` in `mutaflow/react` runs a flow from `<form action>` through React `useActionState`. It covers four things:
+  - Client validation: when `parse` throws `FlowFormValidationError`, the flow does not run and `fieldErrors` / `formErrors` are set.
+  - Server validation: next-safe-action validation errors, flattened or formatted, map to the same fields.
+  - `values` keeps the submitted text across React's automatic form reset.
+  - Optimistic updates work on top of `state`.
+
+  Field names, values and the result are typed from the flow.
+- `formParser(schema)` builds a typed `parse` from any Standard Schema (zod, valibot, arktype) without depending on one. Issues are grouped by field. `formDataToObject`, `FlowFormValidationError`, `isFlowFormValidationError` and `issuesToFormErrors` are exported from `mutaflow`.
+- `examples/next-app` submits its form through `useFlowForm` and shows a field error for an empty title.
 - Event sinks: `createMutationEventStore({ sinks, onSinkError })` forwards every event to sinks as it is emitted. A sink that throws does not affect the flow.
 - `mutaflow/otel`: `createOpenTelemetrySink({ tracer })` records each flow run as one span. Intermediate events become span events, and the span carries status, attempts, duration, invalidations and consistency. A failed run gets the error status and the recorded exception.
 - `mutaflow/sentry`: `createSentrySink({ sentry })` adds a breadcrumb per event and captures `flow:error` as a Sentry issue tagged with the flow name and stage. Cancellations are not captured.

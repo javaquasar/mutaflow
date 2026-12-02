@@ -347,3 +347,52 @@ export type UseOptimisticFlowResult<TInput, TResult, TState, TMeta extends FlowM
     /** `state` with the optimistic updates of all in-flight runs applied. */
     state: TState;
   };
+
+/** Field names of a form input: the string keys of `TInput`, or any string for untyped input. */
+export type FormFieldName<TInput> = TInput extends object ? Extract<keyof TInput, string> : string;
+
+export type FlowFieldErrors<TInput> = { [K in FormFieldName<TInput>]?: string[] };
+
+export type FlowFormStatus = "idle" | "invalid" | "success" | "error" | "cancelled";
+
+/** What `useFlowForm` keeps between submissions (the `useActionState` state). */
+export type FlowFormState<TInput, TResult> = {
+  /**
+   * `invalid`: `parse` or the action rejected the values (see `fieldErrors` / `formErrors`).
+   * `error`: the flow failed for another reason (see `error`).
+   */
+  status: FlowFormStatus;
+  result?: TResult;
+  error?: unknown;
+  fieldErrors: FlowFieldErrors<TInput>;
+  formErrors: string[];
+  /**
+   * Submitted text values. React resets a `<form action>` after every submission,
+   * so use them as `defaultValue` to keep what the user typed. Empty after a success.
+   */
+  values: { [K in FormFieldName<TInput>]?: string };
+};
+
+export type UseFlowFormOptions<TInput, TState, TMeta extends FlowMeta = FlowMeta> = UseOptimisticFlowOptions<TMeta> & {
+  /** Turns the submitted `FormData` into the flow input. Throw `FlowFormValidationError` (or use `formParser(schema)`) to reject it. */
+  parse(formData: FormData): TInput | Promise<TInput>;
+  /** Server data to show optimistic updates on top of, like `useOptimisticFlow`. */
+  state?: TState;
+  /**
+   * Maps a flow error to field errors. By default `FlowFormValidationError` and
+   * next-safe-action validation errors are mapped; return `undefined` to fall back to that.
+   */
+  mapError?(error: unknown): { fieldErrors?: { [field: string]: string[] | undefined }; formErrors?: string[] } | undefined;
+};
+
+export type UseFlowFormResult<TInput, TResult, TState, TMeta extends FlowMeta = FlowMeta> =
+  UseFlowResult<TInput, TResult, TMeta> & {
+    /** Pass to `<form action={...}>`. Submissions run one after another, like any `useActionState` action. */
+    action: (formData: FormData) => void;
+    formState: FlowFormState<TInput, TResult>;
+    fieldErrors: FlowFieldErrors<TInput>;
+    formErrors: string[];
+    values: FlowFormState<TInput, TResult>["values"];
+    /** `options.state` with in-flight optimistic updates applied. */
+    state: TState;
+  };
