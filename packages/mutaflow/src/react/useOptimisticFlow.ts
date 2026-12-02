@@ -8,13 +8,40 @@ import type {
   UseOptimisticFlowOptions,
   UseOptimisticFlowResult,
 } from "../types.js";
-import { useFlowController } from "./useFlow.js";
+import { useFlowController, type FlowExecutor } from "./useFlow.js";
 
 // Keeps `state` the only inference source for TState, so a flow with an
 // untyped optimistic config still yields a typed `result.state`, while a flow
 // over `Todo[]` rejects state of another type. (Local version of TS 5.4 NoInfer.)
 type NoInferState<T> = [T][T extends any ? 0 : never];
 
+/**
+ * Runs a flow inside one async transition, so React keeps optimistic state until
+ * the action and the revalidated server data have settled. Shared with `useFlowForm`.
+ */
+export function createTransitionExecutor<TInput, TResult, TMeta extends FlowMeta>(
+  flow: FlowDefinition<TInput, TResult, TMeta, any>,
+  addOptimistic: ((input: TInput) => void) | undefined,
+): FlowExecutor<TInput, TResult, TMeta> {
+  return (input, runOptions) =>
+    new Promise<FlowRunResult<TResult, TMeta>>((resolve, reject) => {
+      startTransition(async () => {
+        try {
+          resolve(await runFlow(flow, input, {
+            ...runOptions,
+            store: undefined,
+            applyOptimistic: addOptimistic
+              // Wrapped again because it may run after an `await` (in `beforeRun`),
+              // where React no longer knows it belongs to this transition.
+              ? (value) => startTransition(() => addOptimistic(value as TInput))
+              : undefined,
+          }));
+        } catch (error) {
+          reject(error);
+        }
+      });
+    });
+}
 /**
  * Runs a flow on top of React's `useOptimistic` instead of a Mutaflow resource store.
  *
@@ -56,26 +83,7 @@ export function useOptimisticFlow<TInput, TResult, TState, TMeta extends FlowMet
 
   const mutation = useFlowController(flow, options, {
     optimistic: Boolean(apply),
-    execute: (input, runOptions) =>
-      new Promise<FlowRunResult<TResult, TMeta>>((resolve, reject) => {
-        // The whole run is one async transition, so React keeps the optimistic
-        // state until the action and the revalidated server data have settled.
-        startTransition(async () => {
-          try {
-            resolve(await runFlow(flow, input, {
-              ...runOptions,
-              store: undefined,
-              applyOptimistic: apply
-                // Wrapped again because it may run after an `await` (in `beforeRun`),
-                // where React no longer knows it belongs to this transition.
-                ? (value) => startTransition(() => addOptimistic(value as TInput))
-                : undefined,
-            }));
-          } catch (error) {
-            reject(error);
-          }
-        });
-      }),
+    execute: createTransitionExecutor(flow, apply ? addOptimistic : undefined),
   });
 
   return {

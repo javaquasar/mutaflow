@@ -1,69 +1,68 @@
 "use client";
 
-import { useState } from "react";
-
-import { useFlowState, useMutationEvents, useOptimisticFlow } from "mutaflow/react";
+import { FlowFormValidationError } from "mutaflow";
+import { useFlowForm, useFlowState, useMutationEvents } from "mutaflow/react";
 
 import { events, type ClientTodo } from "../../lib/client-store";
 import { createTodoFlow } from "../../lib/flows";
+import type { CreateTodoInput } from "../../lib/todo-contract";
+
+// Client-side validation runs before the flow, so an empty title never reaches the server.
+// With zod or another Standard Schema library, use `formParser(schema)` instead.
+function parseTodo(formData: FormData): CreateTodoInput {
+  const title = String(formData.get("title") ?? "").trim();
+
+  if (!title) {
+    throw new FlowFormValidationError({ fieldErrors: { title: ["Title is required"] } });
+  }
+
+  return { title };
+}
 
 export function TodoExperience({ todos: serverTodos }: { todos: ClientTodo[] }) {
-  const [title, setTitle] = useState("");
   // serverTodos comes from the Server Component and is refreshed by the
-  // contract revalidation; mutation.state adds the in-flight optimistic items.
-  const mutation = useOptimisticFlow(createTodoFlow, serverTodos, { events, retries: 1 });
-  const todos = mutation.state;
+  // contract revalidation; form.state adds the in-flight optimistic items.
+  const form = useFlowForm(createTodoFlow, { parse: parseTodo, state: serverTodos, events, retries: 1 });
+  const todos = form.state;
   const flowState = useFlowState(events, "createTodoAction");
   const mutationEvents = useMutationEvents(events);
-
-  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-
-    const nextTitle = title.trim();
-    if (!nextTitle) {
-      return;
-    }
-
-    const result = await mutation.run({ title: nextTitle });
-
-    if (result.status === "success") {
-      setTitle("");
-    }
-  }
+  const titleError = form.fieldErrors.title?.[0];
 
   return (
     <section style={{ display: "grid", gap: 16 }}>
-      <form onSubmit={handleSubmit} style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+      <form action={form.action} style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <input
-          value={title}
-          onChange={(event) => setTitle(event.target.value)}
+          name="title"
+          // React resets the form after each submission; keep what was typed when it failed.
+          defaultValue={form.values.title ?? ""}
+          aria-invalid={Boolean(titleError)}
           placeholder="Create a todo through a real server action"
           style={{
             minWidth: 320,
             flex: 1,
             padding: "12px 14px",
             borderRadius: 10,
-            border: "1px solid #c7d7e6",
+            border: `1px solid ${titleError ? "#d1242f" : "#c7d7e6"}`,
             background: "white",
           }}
         />
         <button
           type="submit"
-          disabled={mutation.pending}
+          disabled={form.pending}
           style={{
             padding: "12px 16px",
             borderRadius: 10,
             border: 0,
-            background: mutation.pending ? "#8fb4da" : "#145da0",
+            background: form.pending ? "#8fb4da" : "#145da0",
             color: "white",
           }}
         >
-          {mutation.pending ? "Creating..." : "Create todo"}
+          {form.pending ? "Creating..." : "Create todo"}
         </button>
         <button
           type="button"
-          disabled={!mutation.pending}
-          onClick={() => mutation.cancel()}
+          disabled={!form.pending}
+          onClick={() => form.cancel()}
           style={{
             padding: "12px 16px",
             borderRadius: 10,
@@ -75,11 +74,16 @@ export function TodoExperience({ todos: serverTodos }: { todos: ClientTodo[] }) 
         </button>
       </form>
 
+      {titleError ? <div role="alert" style={{ color: "#d1242f", fontSize: 14 }}>{titleError}</div> : null}
+      {form.formState.status === "error" ? (
+        <div role="alert" style={{ color: "#d1242f", fontSize: 14 }}>Could not create the todo. Try again.</div>
+      ) : null}
+
       <div style={{ display: "grid", gap: 4, color: "#425466", fontSize: 14 }}>
-        <div>Hook stage: {mutation.stage}</div>
+        <div>Hook stage: {form.stage}</div>
         <div>Event stage: {flowState}</div>
-        <div>Current flow id: {mutation.currentFlowId ?? "none"}</div>
-        <div>Active count: {mutation.activeCount}</div>
+        <div>Current flow id: {form.currentFlowId ?? "none"}</div>
+        <div>Active count: {form.activeCount}</div>
         <div>Event count: {mutationEvents.length}</div>
       </div>
 
