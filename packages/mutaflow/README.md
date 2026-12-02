@@ -141,6 +141,8 @@ Mutaflow centralizes that behavior in flow definitions and gives you a more insp
 - `mutaflow/next`
 - `mutaflow/next/server`
 - `mutaflow/next-safe-action`
+- `mutaflow/otel`: OpenTelemetry sink for the mutation event log
+- `mutaflow/sentry`: Sentry sink for the mutation event log
 
 ## Ecosystem
 

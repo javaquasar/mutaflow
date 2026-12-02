@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 
 import { useMutationEvents } from "mutaflow/react";
+import { serializeMutationEvent } from "mutaflow";
 import type { MutationEvent, MutationEventStore, MutationEventType } from "mutaflow";
 
 type MutationTimelinePanelProps = {
@@ -115,8 +116,39 @@ const groupHeaderStyle: React.CSSProperties = {
   alignItems: "flex-start",
 };
 
+const buttonStyle: React.CSSProperties = {
+  padding: "6px 12px",
+  borderRadius: 8,
+  border: "1px solid #cbd5e1",
+  background: "#f8fafc",
+  cursor: "pointer",
+};
+
 function formatInvalidations(event: MutationEvent) {
   return event.invalidations?.map((entry) => `${entry.kind}:${entry.value}`).join(", ") ?? "none";
+}
+
+function formatDuration(event: MutationEvent) {
+  return event.durationMs === undefined ? "pending" : `${event.durationMs} ms`;
+}
+
+/**
+ * Serializes events for the inspector and for the exported log. Errors keep
+ * their message and stack (`JSON.stringify` turns them into `{}`).
+ * Devtools run locally, so input and result are included.
+ */
+export function serializeEventLog(events: MutationEvent[]) {
+  return events.map((event) => serializeMutationEvent(event, { includeInput: true, includeResult: true }));
+}
+
+function downloadEventLog(events: MutationEvent[]) {
+  const blob = new Blob([JSON.stringify(serializeEventLog(events), null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `mutaflow-events-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
+  link.click();
+  URL.revokeObjectURL(url);
 }
 
 function formatMeta(event: MutationEvent) {
@@ -243,6 +275,7 @@ export function MutationTimelinePanel({
                       <div>stage: {group.latest.stage}</div>
                       <div>events: {group.events.length}</div>
                       <div>retries: {group.retries}</div>
+                      <div>duration: {formatDuration(group.latest)}</div>
                     </div>
                   </div>
                   <div style={inlineMetaStyle}>
@@ -265,6 +298,7 @@ export function MutationTimelinePanel({
                   <div>id: {event.flowId}</div>
                   <div>attempt: {event.attempt}</div>
                   <div>stage: {event.stage}</div>
+                  {event.durationMs !== undefined ? <div>duration: {formatDuration(event)}</div> : null}
                   <div>consistency: {event.consistency?.strategy ?? "none"}</div>
                   <div>invalidations: {formatInvalidations(event)}</div>
                   <div>meta: {formatMeta(event)}</div>
@@ -288,13 +322,14 @@ export function MutationEventInspector({ event }: { event: MutationEvent | null 
           <div><strong>flowId:</strong> {event.flowId}</div>
           <div><strong>attempt:</strong> {event.attempt}</div>
           <div><strong>stage:</strong> {event.stage}</div>
+          <div><strong>duration:</strong> {formatDuration(event)}</div>
           <div><strong>target:</strong> {event.target ?? "none"}</div>
           <div><strong>consistency:</strong> {event.consistency?.strategy ?? "none"}</div>
           <div><strong>read-your-own-writes:</strong> {String(event.consistency?.readYourOwnWrites ?? false)}</div>
           <div><strong>invalidations:</strong> {formatInvalidations(event)}</div>
           <div><strong>meta:</strong> {formatMeta(event)}</div>
           <pre style={{ margin: 0, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
-            {JSON.stringify(event, null, 2)}
+            {JSON.stringify(serializeMutationEvent(event, { includeInput: true, includeResult: true }), null, 2)}
           </pre>
         </div>
       ) : (
@@ -345,6 +380,14 @@ export function MutationDevtoolsPanel({
               ))}
             </select>
           </label>
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button type="button" onClick={() => downloadEventLog(store.getEvents())} style={buttonStyle}>
+            Export log
+          </button>
+          <button type="button" onClick={() => store.clear()} style={buttonStyle}>
+            Clear
+          </button>
         </div>
       </section>
       <MutationTimelinePanel

@@ -3,6 +3,8 @@ export { defineFlowContract, resolveFlowContract } from "./core/contract.js";
 export { createFlow } from "./core/createFlow.js";
 export { defineResource } from "./core/resource.js";
 export { createMutationEventStore } from "./core/events.js";
+export { serializeMutationEvent } from "./core/serialize.js";
+export type { SerializedError, SerializedMutationEvent, SerializeMutationEventOptions } from "./core/serialize.js";
 export { runFlow } from "./core/runFlow.js";
 export { createResourceStore } from "./core/store.js";
 export { optimistic } from "./optimistic.js";
@@ -32,7 +34,9 @@ export type {
   InvalidateEntry,
   MutationEvent,
   MutationEventListener,
+  MutationEventSink,
   MutationEventStore,
+  MutationEventStoreOptions,
   MutationEventType,
   NextSafeActionAdapterOptions,
   NextSafeActionErrorKind,

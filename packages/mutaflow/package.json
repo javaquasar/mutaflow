@@ -37,6 +37,14 @@
     "./next-safe-action": {
       "types": "./dist/next-safe-action.d.ts",
       "import": "./dist/next-safe-action.js"
+    },
+    "./otel": {
+      "types": "./dist/otel.d.ts",
+      "import": "./dist/otel.js"
+    },
+    "./sentry": {
+      "types": "./dist/sentry.d.ts",
+      "import": "./dist/sentry.js"
     }
   },
   "files": [

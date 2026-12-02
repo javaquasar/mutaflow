@@ -83,6 +83,31 @@ It exists for:
 - tests
 - debugging retries, cancellation, rollback, and consistency behavior
 
+The store keeps the latest 1000 events by default (`limit`). Sinks receive every event as it happens, so the same log can go to production monitoring:
+
+```ts
+import { trace } from "@opentelemetry/api";
+import * as Sentry from "@sentry/nextjs";
+import { createMutationEventStore } from "mutaflow";
+import { createOpenTelemetrySink } from "mutaflow/otel";
+import { createSentrySink } from "mutaflow/sentry";
+
+export const events = createMutationEventStore({
+  limit: 200,
+  sinks: [
+    createOpenTelemetrySink({ tracer: trace.getTracer("app") }),
+    createSentrySink({ sentry: Sentry }),
+  ],
+});
+```
+
+- `mutaflow/otel` records each run as one span. The optimistic update, retries, rollback and reconcile become span events. The span carries the status, attempt count, duration, invalidations and consistency strategy, and a failed run sets the error status and records the exception.
+- `mutaflow/sentry` adds a breadcrumb per event and captures failed runs as issues tagged with the flow name and stage. Cancellations are not captured, and `captureError` can filter the rest.
+- A sink is any `(event) => void`. A sink that throws does not affect the flow; the error goes to `onSinkError`.
+- `serializeMutationEvent(event)` turns an event into JSON for your own log. It keeps error messages, stacks and causes, which `JSON.stringify` drops.
+
+Neither SDK is a dependency of `mutaflow`: the sinks accept anything with the same shape as an OpenTelemetry `Tracer` or the Sentry SDK. Sinks and the serializer leave out `input` and `result` by default, because they often hold user data. Terminal events (`flow:success`, `flow:error`, `flow:cancelled`) carry `durationMs`.
+
 ## Lifecycle Overview
 
 The main scenario is simple: the user starts a mutation, the UI updates optimistically right away, and then the state is either confirmed by the server or rolled back.

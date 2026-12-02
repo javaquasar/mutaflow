@@ -22,6 +22,8 @@
     "typecheck:types": "tsc -p tests/types"
   },
   "devDependencies": {
+    "@opentelemetry/api": "^1.10.0",
+    "@sentry/core": "^11.23.0",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
     "jsdom": "^29.0.1",

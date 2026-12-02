@@ -19,6 +19,13 @@ Runtime correctness fixes.
 
 ### Added
 
+- Event sinks: `createMutationEventStore({ sinks, onSinkError })` forwards every event to sinks as it is emitted. A sink that throws does not affect the flow.
+- `mutaflow/otel`: `createOpenTelemetrySink({ tracer })` records each flow run as one span. Intermediate events become span events, and the span carries status, attempts, duration, invalidations and consistency. A failed run gets the error status and the recorded exception.
+- `mutaflow/sentry`: `createSentrySink({ sentry })` adds a breadcrumb per event and captures `flow:error` as a Sentry issue tagged with the flow name and stage. Cancellations are not captured.
+- Neither sink depends on its SDK: both accept objects shaped like the OpenTelemetry `Tracer` or the Sentry SDK. Type tests check them against `@opentelemetry/api` and `@sentry/core`. Neither sink sends `input` or `result`.
+- `serializeMutationEvent(event, { includeInput, includeResult, includeStack })` returns a JSON-safe event. It keeps error name, message, stack, cause and own fields, and replaces circular references.
+- `MutationEvent.durationMs` on `flow:success`, `flow:error` and `flow:cancelled`.
+- `@mutaflow/devtools` shows run duration and has "Export log" (a JSON download) and "Clear" buttons. `serializeEventLog(events)` is exported.
 - Typed resources: `defineResource<Todo[]>("todos:list")` returns a `ResourceKey<Todo[]>`, which is the same string at runtime. The value type flows into `store.get/set/update/register`, `useResource`, `optimistic.insert/update/remove/replace` (the item type comes from the target), `optimistic` and `reconcile` callbacks (`current` is `Todo[]` instead of `unknown`), testkit `getResource`/`expectResource`/`expectReconciled`, and `useOptimisticFlow`, which rejects state that does not match the flow. Plain string keys keep working.
 - `createFlow`, `FlowConfig`, `FlowDefinition` and `createNextSafeActionFlow` take optional state type parameters that are inferred from typed targets.
 - `target` is optional in the `optimistic.*` helpers: `useOptimisticFlow` does not need it.
@@ -33,6 +40,9 @@ Runtime correctness fixes.
 - `createServerActionAdapter(action, { forwardContext: true })` forwards the serializable `{ flowId, attempt }` context. `name` can also be set through the options.
 
 ### Changed
+
+- `createMutationEventStore()` keeps only the latest 1000 events (`limit`). It used to grow without bound for the life of the page. `limit: 0` keeps none and only forwards events to sinks.
+- The devtools event inspector serializes errors with `serializeMutationEvent`. They used to show as `{}`.
 
 - Callbacks in `optimistic` and `reconcile` configs without a typed target now receive `current: any` instead of `unknown`. This lets typed and untyped flows be passed to the same APIs.
 - The `optimistic.*` helpers return `OptimisticPatch`, an optimistic config without `onSuccess`, so explicit helper type arguments no longer turn the flow result into `unknown`. Their `TResult` type parameter is unused.

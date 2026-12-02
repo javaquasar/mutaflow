@@ -112,6 +112,7 @@ export function Posts({ posts }: { posts: Post[] }) {
 - flow contracts: cache invalidations declared once and applied by the server action via `withFlowContract`
 - optimistic resources with rollback and reconcile, typed through `defineResource<T>(key)`
 - lifecycle hooks and middleware
+- a bounded mutation event log with sinks: `mutaflow/otel` (one span per run) and `mutaflow/sentry` (breadcrumbs and issues)
 - `mutaflow/next`, `mutaflow/next/server`, and `mutaflow/next-safe-action`
 - `@mutaflow/devtools`
 - `@mutaflow/testkit`

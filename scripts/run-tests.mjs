@@ -8,6 +8,9 @@ import { createRoot } from "react-dom/client";
 import { defineFlowContract, resolveFlowContract } from "../packages/mutaflow/dist/core/contract.js";
 import { createFlow } from "../packages/mutaflow/dist/core/createFlow.js";
 import { createMutationEventStore } from "../packages/mutaflow/dist/core/events.js";
+import { serializeMutationEvent } from "../packages/mutaflow/dist/core/serialize.js";
+import { createOpenTelemetrySink } from "../packages/mutaflow/dist/otel.js";
+import { createSentrySink } from "../packages/mutaflow/dist/sentry.js";
 import { runFlow } from "../packages/mutaflow/dist/core/runFlow.js";
 import { createResourceStore } from "../packages/mutaflow/dist/core/store.js";
 import { optimistic } from "../packages/mutaflow/dist/optimistic.js";
@@ -45,6 +48,7 @@ import {
   MutationEventInspector,
   MutationSummaryPanel,
   MutationTimelinePanel,
+  serializeEventLog,
 } from "../packages/devtools/dist/index.js";
 import {
   createTestStore,
@@ -1499,6 +1503,289 @@ const tests = [
       } finally {
         await rendered.cleanup();
       }
+    },
+  },
+  {
+    name: "event store keeps the latest events up to its limit and forwards every event to sinks",
+    run: async () => {
+      const received = [];
+      const sinkErrors = [];
+      const events = createMutationEventStore({
+        limit: 2,
+        sinks: [
+          (event) => received.push(event.flowId),
+          () => {
+            throw new Error("sink down");
+          },
+        ],
+        onSinkError: (error, event) => sinkErrors.push(`${error.message}:${event.flowId}`),
+      });
+      let notifications = 0;
+      events.subscribe(() => {
+        notifications += 1;
+      });
+
+      for (const flowId of ["a", "b", "c"]) {
+        events.emit({ type: "flow:start", flowId, flowName: "f", attempt: 1, stage: "running", timestamp: 1 });
+      }
+
+      assert.deepEqual(events.getEvents().map((event) => event.flowId), ["b", "c"]);
+      assert.deepEqual(received, ["a", "b", "c"]);
+      assert.deepEqual(sinkErrors, ["sink down:a", "sink down:b", "sink down:c"]);
+      assert.equal(notifications, 3);
+
+      const sinkOnly = [];
+      const unbuffered = createMutationEventStore({ limit: 0, sinks: [(event) => sinkOnly.push(event.type)] });
+      unbuffered.emit({ type: "flow:start", flowId: "x", flowName: "f", attempt: 1, stage: "running", timestamp: 1 });
+      assert.deepEqual(unbuffered.getEvents(), []);
+      assert.deepEqual(sinkOnly, ["flow:start"]);
+    },
+  },
+  {
+    name: "runFlow sets durationMs on terminal events only",
+    run: async () => {
+      const events = createMutationEventStore();
+      const store = createResourceStore();
+      store.register("todos:list", []);
+      const flow = createFlow({
+        action: async function createTodo(input) {
+          await new Promise((resolve) => setTimeout(resolve, 15));
+          return { id: "1", title: input.title };
+        },
+        optimistic: optimistic.insert({ target: "todos:list", item: (input) => ({ id: "temp", title: input.title }) }),
+      });
+      await runFlow(flow, { title: "a" }, { store, events });
+
+      const failing = createFlow({
+        action: async function failTodo() {
+          throw new Error("nope");
+        },
+      });
+      await runFlow(failing, { title: "b" }, { events });
+
+      for (const event of events.getEvents()) {
+        const terminal = ["flow:success", "flow:error", "flow:cancelled"].includes(event.type);
+        assert.equal(typeof event.durationMs === "number", terminal, `${event.type} durationMs`);
+      }
+
+      const success = events.getEvents().find((event) => event.type === "flow:success");
+      assert.ok(success.durationMs >= 10, `durationMs was ${success.durationMs}`);
+    },
+  },
+  {
+    name: "serializeMutationEvent keeps error details and leaves out input and result by default",
+    run: async () => {
+      const cause = new Error("db timeout");
+      const error = new Error("Create failed", { cause });
+      error.code = "E_CREATE";
+      const circular = { name: "loop" };
+      circular.self = circular;
+      const event = {
+        type: "flow:error",
+        flowId: "flow-1",
+        flowName: "createTodo",
+        attempt: 2,
+        stage: "rolled_back",
+        timestamp: 1000,
+        durationMs: 42,
+        input: { title: "secret" },
+        result: circular,
+        error,
+        meta: { at: new Date(0), big: 10n },
+      };
+
+      const plain = serializeMutationEvent(event);
+      assert.equal("input" in plain, false);
+      assert.equal("result" in plain, false);
+      assert.equal(plain.error.name, "Error");
+      assert.equal(plain.error.message, "Create failed");
+      assert.equal(plain.error.code, "E_CREATE");
+      assert.equal(plain.error.cause.message, "db timeout");
+      assert.equal(typeof plain.error.stack, "string");
+      assert.deepEqual(plain.meta, { at: "1970-01-01T00:00:00.000Z", big: "10" });
+      assert.equal(plain.durationMs, 42);
+
+      const full = serializeMutationEvent(event, { includeInput: true, includeResult: true, includeStack: false });
+      assert.deepEqual(full.input, { title: "secret" });
+      assert.deepEqual(full.result, { name: "loop", self: "[Circular]" });
+      assert.equal("stack" in full.error, false);
+      assert.doesNotThrow(() => JSON.stringify(full));
+    },
+  },
+  {
+    name: "OpenTelemetry sink records one span per run with events, status and attributes",
+    run: async () => {
+      const spans = [];
+      const tracer = {
+        startSpan(name, options) {
+          const span = { name, options, attributes: {}, events: [], status: undefined, exceptions: [], endTime: undefined };
+          spans.push(span);
+          return {
+            setAttributes(attributes) {
+              Object.assign(span.attributes, attributes);
+            },
+            addEvent(eventName, attributes, time) {
+              span.events.push({ name: eventName, attributes, time });
+            },
+            setStatus(status) {
+              span.status = status;
+            },
+            recordException(exception) {
+              span.exceptions.push(exception);
+            },
+            end(endTime) {
+              span.endTime = endTime;
+            },
+          };
+        },
+      };
+
+      const events = createMutationEventStore({
+        sinks: [createOpenTelemetrySink({ tracer, attributes: (event) => ({ "app.user": event.meta?.user }) })],
+      });
+      const store = createResourceStore();
+      store.register("todos:list", []);
+
+      let calls = 0;
+      const flow = createFlow({
+        action: async function createTodo(input) {
+          calls += 1;
+          if (calls === 1) {
+            throw new Error("flaky");
+          }
+          return { id: "todo-1", title: input.title };
+        },
+        optimistic: optimistic.insert({ target: "todos:list", item: (input) => ({ id: "temp", title: input.title }) }),
+        invalidate: [{ kind: "tag", value: "todos.list" }],
+        meta: { user: "u1" },
+      });
+      await runFlow(flow, { title: "a" }, { store, events, retries: 1 });
+
+      const failing = createFlow({
+        action: async function deleteTodo() {
+          throw new Error("forbidden");
+        },
+      });
+      await runFlow(failing, {}, { events });
+
+      const broken = createFlow({
+        action: async function neverRuns() {
+          return 1;
+        },
+        beforeRun: () => {
+          throw new Error("not allowed");
+        },
+      });
+      await runFlow(broken, {}, { events });
+
+      assert.equal(spans.length, 3);
+      const [success, failure, early] = spans;
+
+      assert.equal(success.name, "mutaflow createTodo");
+      assert.equal(success.options.attributes["mutaflow.flow.name"], "createTodo");
+      assert.equal(success.options.attributes["app.user"], "u1");
+      assert.equal(success.options.attributes["mutaflow.target"], "todos:list");
+      assert.deepEqual(success.events.map((event) => event.name), ["flow:optimistic-applied", "flow:retrying"]);
+      assert.equal(success.events[1].attributes["mutaflow.error.message"], "flaky");
+      assert.equal(success.attributes["mutaflow.status"], "success");
+      assert.equal(success.attributes["mutaflow.attempts"], 2);
+      assert.deepEqual(success.attributes["mutaflow.invalidations"], ["tag:todos.list"]);
+      assert.equal(typeof success.attributes["mutaflow.duration_ms"], "number");
+      assert.equal(success.status, undefined);
+      assert.equal(typeof success.endTime, "number");
+      assert.ok(success.endTime >= success.options.startTime);
+
+      assert.equal(failure.attributes["mutaflow.status"], "error");
+      assert.deepEqual(failure.status, { code: 2, message: "forbidden" });
+      assert.equal(failure.exceptions[0].message, "forbidden");
+      assert.equal(typeof failure.endTime, "number");
+
+      assert.equal(early.name, "mutaflow neverRuns");
+      assert.equal(early.status.code, 2);
+      assert.equal(typeof early.endTime, "number");
+    },
+  },
+  {
+    name: "Sentry sink adds breadcrumbs and captures failed runs without input",
+    run: async () => {
+      const breadcrumbs = [];
+      const captured = [];
+      const sentry = {
+        addBreadcrumb(breadcrumb) {
+          breadcrumbs.push(breadcrumb);
+        },
+        captureException(exception, context) {
+          captured.push({ exception, context });
+        },
+      };
+      const events = createMutationEventStore({ sinks: [createSentrySink({ sentry })] });
+
+      const failing = createFlow({
+        action: async function deleteTodo() {
+          throw new Error("forbidden");
+        },
+      });
+      await runFlow(failing, { password: "hunter2" }, { events });
+
+      const controller = new AbortController();
+      controller.abort();
+      await runFlow(failing, {}, { events, signal: controller.signal });
+
+      assert.deepEqual(breadcrumbs.map((crumb) => crumb.message), [
+        "deleteTodo flow:start",
+        "deleteTodo flow:error",
+        "deleteTodo flow:start",
+        "deleteTodo flow:cancelled",
+      ]);
+      assert.equal(breadcrumbs[1].level, "error");
+      assert.equal(breadcrumbs[1].data.error, "forbidden");
+      assert.equal(breadcrumbs[3].level, "warning");
+      assert.equal(breadcrumbs[0].category, "mutaflow");
+
+      assert.equal(captured.length, 1);
+      assert.equal(captured[0].exception.message, "forbidden");
+      assert.deepEqual(captured[0].context.tags, { "mutaflow.flow": "deleteTodo", "mutaflow.stage": "error" });
+      assert.equal(JSON.stringify(captured[0].context).includes("hunter2"), false);
+
+      const quiet = [];
+      const noCapture = createMutationEventStore({
+        sinks: [createSentrySink({
+          sentry: { addBreadcrumb() {}, captureException: (error) => quiet.push(error) },
+          breadcrumbs: false,
+          captureError: false,
+        })],
+      });
+      await runFlow(failing, {}, { events: noCapture });
+      assert.equal(quiet.length, 0);
+    },
+  },
+  {
+    name: "devtools inspector shows error details and duration instead of an empty object",
+    run: async () => {
+      const event = {
+        type: "flow:error",
+        flowId: "flow-err",
+        flowName: "createTodo",
+        attempt: 1,
+        stage: "error",
+        timestamp: 1000,
+        durationMs: 37,
+        error: new Error("Title is required"),
+      };
+      function Component() {
+        return React.createElement(MutationEventInspector, { event });
+      }
+      const rendered = await renderWithRoot(Component);
+      try {
+        const text = rendered.container.textContent ?? "";
+        assert.equal(text.includes('"message": "Title is required"'), true);
+        assert.equal(text.includes("duration: 37 ms"), true);
+      } finally {
+        await rendered.cleanup();
+      }
+
+      const log = serializeEventLog([event]);
+      assert.equal(log[0].error.message, "Title is required");
     },
   },
 ];
