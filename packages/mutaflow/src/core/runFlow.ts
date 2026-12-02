@@ -107,6 +107,7 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
   input: TInput,
   options: FlowRunOptions<TMeta> = {},
 ): Promise<FlowRunResult<TResult, TMeta>> {
+  const startedAt = Date.now();
   const action = resolveFlowAction(flow.config.action);
   const { store, events, signal, retries = 0 } = options;
   const { optimistic, reconcile } = flow.config;
@@ -133,7 +134,19 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
   }
 
   function emit(event: EmittedEvent) {
-    events?.emit(createEvent(flow, { flowId, meta, input, ...event }));
+    if (!events) {
+      return;
+    }
+
+    const terminal = event.type === "flow:success" || event.type === "flow:error" || event.type === "flow:cancelled";
+
+    events.emit(createEvent(flow, {
+      flowId,
+      meta,
+      input,
+      ...event,
+      ...(terminal ? { durationMs: Date.now() - startedAt } : {}),
+    }));
   }
 
   function contextFor(attempt: number): FlowBaseContext<TInput, TResult, TMeta> {

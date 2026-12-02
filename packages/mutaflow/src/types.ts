@@ -83,9 +83,28 @@ export type MutationEvent = {
   invalidations?: InvalidateEntry[];
   consistency?: ConsistencyPreset;
   redirectTo?: string;
+  /** Milliseconds since the run started. Set on `flow:success`, `flow:error` and `flow:cancelled`. */
+  durationMs?: number;
 };
 
 export type MutationEventListener = () => void;
+
+/**
+ * Receives every event as it is emitted, e.g. to forward it to OpenTelemetry,
+ * Sentry or a log. A sink that throws does not affect the flow.
+ */
+export type MutationEventSink = (event: MutationEvent) => void;
+
+export type MutationEventStoreOptions = {
+  /**
+   * How many events the store keeps for devtools and `getEvents()`. Older events
+   * are dropped. Sinks still receive every event. Defaults to 1000; `0` keeps none.
+   */
+  limit?: number;
+  sinks?: MutationEventSink[];
+  /** Called when a sink throws. Defaults to `console.error`. */
+  onSinkError?: (error: unknown, event: MutationEvent) => void;
+};
 
 export type MutationEventStore = {
   emit: (event: MutationEvent) => void;
