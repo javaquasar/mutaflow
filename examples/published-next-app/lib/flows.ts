@@ -1,38 +1,30 @@
 "use client";
 
 import { createFlow, optimistic } from "mutaflow";
-import { consistency, createServerActionAdapter } from "mutaflow/next";
+import { createServerActionAdapter } from "mutaflow/next";
 
-import { createTodoAction, type CreateTodoInput } from "../app/actions";
+import { createTodoAction } from "../app/actions";
 import type { ClientTodo } from "./client-store";
+import { createTodoContract, type CreateTodoInput } from "./todo-contract";
 
 export const createTodoFlow = createFlow({
+  // A stable name for events and devtools. Function names can be minified in
+  // production builds.
+  name: "createTodoAction",
   action: createServerActionAdapter(createTodoAction),
+  // The server action applies this contract; the flow reports the same
+  // invalidations in its events.
+  ...createTodoContract,
+  // Used as the useOptimistic reducer. No rollback or reconcile is needed:
+  // React drops the optimistic item when the run ends, and the revalidated
+  // server data already contains the real todo.
   optimistic: optimistic.insert<CreateTodoInput, ClientTodo>({
-    target: "todos:list",
     position: "start",
     item: (input) => ({
-      id: `temp:${input.mode}:${input.title}`,
+      id: `temp:${input.title}`,
       title: input.title,
       pending: true,
     }),
   }),
-  reconcile: {
-    target: "todos:list",
-    onSuccess: (current, result) =>
-      (Array.isArray(current) ? current : []).map((todo) =>
-        String(todo.id).startsWith("temp:") && todo.title === result.title
-          ? { ...todo, id: result.id, pending: false }
-          : todo,
-      ),
-  },
-  consistency: ({ result }) =>
-    consistency.immediate({
-      tags: [
-        { kind: "tag", value: "todos.list" },
-        { kind: "tag", value: `todos.byId.${result.id}` },
-      ],
-      paths: [{ kind: "path", value: `/todos/${result.id}` }],
-    }),
   meta: { demo: "published-next-app" },
 });

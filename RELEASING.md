@@ -9,16 +9,17 @@ A Mutaflow release is considered ready only when:
 - `CHANGELOG.md` clearly explains what shipped
 - the CI workflow is green
 
-## v0.1.0 Scope
+## v0.2.0 Scope
 
-`v0.1.0` is the first serious public release for early adopters.
+`v0.2.0` covers the whole path of a mutation in a Next.js App Router app:
+- `useFlowForm` and `formParser` for `<form action>` with typed field errors
+- the Server Action failure protocol (`actionFailure`, `FlowActionError`)
+- flow contracts shared by the server action and the client flow
+- `useOptimisticFlow` over Server Component data
+- typed resources (`defineResource`)
+- event sinks for OpenTelemetry and Sentry
 
-It should represent:
-- a usable core runtime
-- documented Next integrations
-- a working `next-safe-action` helper API
-- an inspectable devtools package
-- a useful testkit package
+Breaking changes are listed under "Upgrading from 0.1" in [CHANGELOG.md](CHANGELOG.md).
 
 ## Before Publish
 
@@ -35,6 +36,7 @@ It should represent:
    - [packages/testkit/package.json](packages/testkit/package.json)
 8. Confirm `dist` output exists after build
 9. Confirm GitHub URLs and npm metadata are correct
+10. Pack the packages and build `examples/published-next-app` against the tarballs, as its README describes
 
 ## Publish Order
 
@@ -52,11 +54,12 @@ npm publish --workspace @mutaflow/testkit --access public
 
 ## After Publish
 
-1. Create Git tag `v0.1.0`
+1. Create Git tag `v0.2.0`
 2. Create GitHub release notes
 3. Verify npm package pages
 4. Verify install from a clean sample app
-5. Verify README images render correctly on GitHub and npm
+5. Run `npm install` in `examples/published-next-app` to point its lockfile at the published version, then commit it
+6. Verify README images render correctly on GitHub and npm
 
 ## Discipline
 

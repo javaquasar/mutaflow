@@ -2,45 +2,59 @@
 
 import { useState } from "react";
 
-import { useFlow, useFlowState, useMutationEvents, useResource } from "mutaflow/react";
+import { FlowFormValidationError } from "mutaflow";
+import { useFlowForm, useFlowState, useMutationEvents } from "mutaflow/react";
 
+import { events, type ClientTodo } from "../../lib/client-store";
 import { createTodoFlow } from "../../lib/flows";
-import { events, type ClientTodo, store } from "../../lib/client-store";
+import type { CreateTodoInput, DemoMode } from "../../lib/todo-contract";
 
 const scenarioCopy = {
-  fast: "Fast success: optimistic insert appears and reconciles almost immediately.",
-  slow: "Slow success: optimistic insert stays visible longer so you can inspect the transition.",
-  error: "Server error: optimistic insert rolls back and the error stays in the timeline.",
-} as const;
+  fast: "Fast success: the optimistic item appears and the revalidated server list replaces it almost immediately.",
+  slow: "Slow success: the optimistic item stays visible longer so you can inspect the transition.",
+  error: "Server failure: the action returns actionFailure, the optimistic item rolls back and the message is shown below the form.",
+} as const satisfies Record<DemoMode, string>;
 
-export function TodoShowcase() {
-  const [title, setTitle] = useState("");
-  const [mode, setMode] = useState<keyof typeof scenarioCopy>("fast");
-  const flow = useFlow(createTodoFlow, {
-    store,
+function isDemoMode(value: unknown): value is DemoMode {
+  return typeof value === "string" && value in scenarioCopy;
+}
+
+// Client-side validation runs before the flow, so an empty title never reaches the server.
+// With zod or another Standard Schema library, use `formParser(schema)` instead.
+function parseTodo(formData: FormData): CreateTodoInput {
+  const title = String(formData.get("title") ?? "").trim();
+  const mode = formData.get("mode");
+
+  if (!title) {
+    throw new FlowFormValidationError({ fieldErrors: { title: ["Title is required"] } });
+  }
+
+  return { title, mode: isDemoMode(mode) ? mode : "fast" };
+}
+
+export function TodoShowcase({ todos: serverTodos }: { todos: ClientTodo[] }) {
+  const [mode, setMode] = useState<DemoMode>("fast");
+  // serverTodos comes from the Server Component and is refreshed by the
+  // contract revalidation; form.state adds the in-flight optimistic items.
+  const form = useFlowForm(createTodoFlow, {
+    parse: parseTodo,
+    state: serverTodos,
     events,
     retries: 1,
     meta: { source: "published-next-app" },
   });
-  const todos = useResource<ClientTodo[]>("todos:list", store) ?? [];
+  const todos = form.state;
   const flowState = useFlowState(events, "createTodoAction");
   const mutationEvents = useMutationEvents(events);
   const latestEvent = mutationEvents[mutationEvents.length - 1];
-
-  async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-
-    const nextTitle = title.trim();
-    if (!nextTitle) {
-      return;
-    }
-
-    const result = await flow.run({ title: nextTitle, mode }, { meta: { scenario: mode } });
-
-    if (!result.error) {
-      setTitle("");
-    }
-  }
+  const titleError = form.fieldErrors.title?.[0];
+  // Anything that is not an expected failure: a network error, or an unexpected
+  // server error whose message Next.js hides in production.
+  const unexpectedError =
+    form.formState.status === "error" && form.formErrors.length === 0 && !titleError
+      ? ["Could not run the mutation. Try again."]
+      : [];
+  const errorMessages = [...form.formErrors, ...unexpectedError];
 
   return (
     <section
@@ -62,23 +76,31 @@ export function TodoShowcase() {
         <p style={{ margin: 0, color: "var(--muted)", lineHeight: 1.6 }}>{scenarioCopy[mode]}</p>
       </div>
 
-      <form onSubmit={onSubmit} style={{ display: "grid", gap: 12 }}>
+      <form action={form.action} style={{ display: "grid", gap: 12 }}>
         <div style={{ display: "grid", gap: 8 }}>
           <label htmlFor="todo-title" style={{ fontSize: 14, color: "var(--muted)" }}>
             Todo title
           </label>
           <input
             id="todo-title"
-            value={title}
-            onChange={(event) => setTitle(event.target.value)}
+            name="title"
+            // React resets the form after each submission; keep what was typed when it failed.
+            defaultValue={form.values.title ?? ""}
+            aria-invalid={Boolean(titleError)}
+            aria-describedby={titleError ? "todo-title-error" : undefined}
             placeholder="Ship publish-ready consumer example"
             style={{
               padding: "14px 16px",
               borderRadius: 14,
-              border: "1px solid var(--line)",
+              border: `1px solid ${titleError ? "var(--danger)" : "var(--line)"}`,
               background: "white",
             }}
           />
+          {titleError ? (
+            <span id="todo-title-error" role="alert" style={{ color: "var(--danger)", fontSize: 14 }}>
+              {titleError}
+            </span>
+          ) : null}
         </div>
 
         <div style={{ display: "grid", gap: 8 }}>
@@ -87,8 +109,9 @@ export function TodoShowcase() {
           </label>
           <select
             id="scenario"
+            name="mode"
             value={mode}
-            onChange={(event) => setMode(event.target.value as keyof typeof scenarioCopy)}
+            onChange={(event) => setMode(isDemoMode(event.target.value) ? event.target.value : "fast")}
             style={{
               padding: "14px 16px",
               borderRadius: 14,
@@ -105,22 +128,22 @@ export function TodoShowcase() {
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
           <button
             type="submit"
-            disabled={flow.pending}
+            disabled={form.pending}
             style={{
               padding: "13px 18px",
               borderRadius: 14,
               border: 0,
-              background: flow.pending ? "#d8b49b" : "var(--accent)",
+              background: form.pending ? "#d8b49b" : "var(--accent)",
               color: "white",
-              cursor: flow.pending ? "default" : "pointer",
+              cursor: form.pending ? "default" : "pointer",
             }}
           >
-            {flow.pending ? "Running mutation..." : "Run flow"}
+            {form.pending ? "Running mutation..." : "Run flow"}
           </button>
           <button
             type="button"
-            onClick={() => flow.cancel()}
-            disabled={!flow.pending}
+            onClick={() => form.cancel()}
+            disabled={!form.pending}
             style={{
               padding: "13px 18px",
               borderRadius: 14,
@@ -141,9 +164,9 @@ export function TodoShowcase() {
         }}
       >
         {[
-          { label: "Hook stage", value: flow.stage },
+          { label: "Hook stage", value: form.stage },
           { label: "Event stage", value: flowState },
-          { label: "Active runs", value: String(flow.activeCount) },
+          { label: "Active runs", value: String(form.activeCount) },
           { label: "Last event", value: latestEvent?.type ?? "none" },
         ].map((item) => (
           <div
@@ -163,7 +186,7 @@ export function TodoShowcase() {
 
       <div style={{ display: "grid", gap: 12 }}>
         <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "baseline" }}>
-          <h3 style={{ margin: 0, fontSize: 22 }}>Resource store snapshot</h3>
+          <h3 style={{ margin: 0, fontSize: 22 }}>Server data with optimistic items</h3>
           <span style={{ color: "var(--muted)", fontSize: 14 }}>{todos.length} visible items</span>
         </div>
 
@@ -199,9 +222,12 @@ export function TodoShowcase() {
         </ul>
       </div>
 
-      {flow.error ? (
+      {errorMessages.length > 0 ? (
         <div
+          role="alert"
           style={{
+            display: "grid",
+            gap: 4,
             padding: 14,
             borderRadius: 16,
             background: "rgba(166, 59, 40, 0.1)",
@@ -209,7 +235,9 @@ export function TodoShowcase() {
             color: "var(--danger)",
           }}
         >
-          {String(flow.error)}
+          {errorMessages.map((message) => (
+            <span key={message}>{message}</span>
+          ))}
         </div>
       ) : null}
     </section>

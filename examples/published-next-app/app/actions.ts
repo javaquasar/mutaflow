@@ -2,53 +2,49 @@
 
 import { revalidatePath, revalidateTag } from "next/cache";
 
-import { consistency } from "mutaflow/next";
-import { createNextServerHelpers } from "mutaflow/next/server";
+import { actionFailure, FlowActionError } from "mutaflow";
+import { withFlowContract } from "mutaflow/next/server";
 
-import { insertTodo } from "../lib/data";
+import { insertTodo, titleExists } from "../lib/data";
+import { createTodoContract, type CreatedTodo, type CreateTodoInput } from "../lib/todo-contract";
 
-export type CreateTodoInput = {
-  title: string;
-  mode: "fast" | "slow" | "error";
-};
+// withFlowContract applies createTodoContract after the action succeeds. The
+// client flow spreads the same contract, so devtools show exactly what the
+// server invalidated.
+//
+// Expected failures are returned, not thrown: in production Next.js hides the
+// message of a thrown error, so the page could not show it. Nothing is
+// invalidated for a failure.
+export const createTodoAction = withFlowContract(
+  createTodoContract,
+  async (input: CreateTodoInput) => {
+    const title = input.title.trim();
 
-const nextServer = createNextServerHelpers({
-  revalidateTag,
-  revalidatePath,
-});
+    if (!title) {
+      // A thrown FlowActionError works too: withFlowContract returns it as a failure.
+      throw new FlowActionError<CreateTodoInput>({ fieldErrors: { title: ["Title is required"] } });
+    }
 
-export async function createTodoAction(input: CreateTodoInput) {
-  const title = input.title.trim();
+    await new Promise((resolve) => setTimeout(resolve, input.mode === "slow" ? 1400 : 250));
 
-  if (!title) {
-    throw new Error("Title is required");
-  }
+    if (input.mode === "error") {
+      return actionFailure<CreateTodoInput>({
+        code: "demo_rejected",
+        formErrors: ["Server rejected this mutation so you can watch rollback happen."],
+      });
+    }
 
-  if (input.mode === "slow") {
-    await new Promise((resolve) => setTimeout(resolve, 1400));
-  } else {
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
+    if (await titleExists(title)) {
+      return actionFailure<CreateTodoInput>({
+        code: "conflict",
+        fieldErrors: { title: [`"${title}" already exists`] },
+      });
+    }
 
-  if (input.mode === "error") {
-    throw new Error("Server rejected this mutation so you can watch rollback happen.");
-  }
+    const todo = await insertTodo(title);
+    const created: CreatedTodo = { id: todo.id, title: todo.title, mode: input.mode };
 
-  const todo = await insertTodo(title);
-
-  await nextServer.applyConsistency(
-    consistency.immediate({
-      tags: [
-        { kind: "tag", value: "todos.list" },
-        { kind: "tag", value: `todos.byId.${todo.id}` },
-      ],
-      paths: [{ kind: "path", value: `/todos/${todo.id}` }],
-    }),
-  );
-
-  return {
-    id: todo.id,
-    title: todo.title,
-    mode: input.mode,
-  };
-}
+    return created;
+  },
+  { revalidateTag, revalidatePath },
+);
