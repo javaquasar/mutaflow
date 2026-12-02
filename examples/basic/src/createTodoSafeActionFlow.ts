@@ -11,7 +11,7 @@ import {
   isNextSafeActionError,
 } from "mutaflow/next-safe-action";
 
-import type { CreateTodoInput, Todo } from "./createTodoFlow";
+import { todosResource, type CreateTodoInput, type Todo } from "./createTodoFlow";
 
 async function createTodoSafeAction(input: CreateTodoInput) {
   if (!input.title.trim()) {
@@ -60,7 +60,7 @@ export const createTodoSafeFlow = createNextSafeActionFlow({
     async (_context, next) => next(),
   ],
   optimistic: optimistic.insert<CreateTodoInput, Todo>({
-    target: "todos:list",
+    target: todosResource,
     position: "start",
     item: (input) => ({
       id: `temp:${input.title}`,
@@ -69,12 +69,11 @@ export const createTodoSafeFlow = createNextSafeActionFlow({
     }),
   }),
   reconcile: {
-    target: "todos:list",
+    target: todosResource,
+    // `current` is Todo[]: no Array.isArray or property checks needed.
     onSuccess: (current, result) =>
-      (Array.isArray(current) ? current : []).map((todo) =>
-        typeof todo === "object" && todo !== null && "id" in todo && String(todo.id).startsWith("temp:")
-          ? { ...todo, id: result.id, pending: false }
-          : todo,
+      current.map((todo) =>
+        todo.id.startsWith("temp:") ? { ...todo, id: result.id, pending: false } : todo,
       ),
   },
   consistency: ({ result }) =>

@@ -10,14 +10,15 @@ import {
   type MutationEvent,
   type MutationEventStore,
   type MutationEventType,
+  type ResourceKey,
   type ResourceStore,
 } from "mutaflow";
 
 export type MutaflowTestStore = {
   store: ResourceStore;
   events: MutationEventStore;
-  getResource: <TValue>(target: string) => TValue | undefined;
-  setResource: <TValue>(target: string, value: TValue) => TValue;
+  getResource<TValue>(target: ResourceKey<TValue>): TValue | undefined;
+  setResource<TValue>(target: ResourceKey<TValue>, value: TValue): TValue;
   snapshot: () => Record<string, unknown>;
   getEvents: () => MutationEvent[];
   clearEvents: () => void;
@@ -47,10 +48,10 @@ export function createTestStore(initialState: Record<string, unknown> = {}): Mut
   return {
     store,
     events,
-    getResource(target) {
+    getResource<TValue>(target: ResourceKey<TValue>) {
       return store.get(target);
     },
-    setResource(target, value) {
+    setResource<TValue>(target: ResourceKey<TValue>, value: TValue) {
       return store.set(target, value);
     },
     snapshot() {
@@ -101,10 +102,10 @@ export function expectEvents(
   assertDeepEqual(readEvents(source).map((event) => event.type), expectedTypes, "Expected mutation event sequence to match.");
 }
 
-export function expectResource(
+export function expectResource<TValue>(
   source: ResourceStore | RunFlowAndCollectEventsResult<unknown> | MutaflowTestStore | Record<string, unknown>,
-  target: string,
-  expected: unknown,
+  target: ResourceKey<TValue>,
+  expected: TValue,
 ) {
   assertDeepEqual(readResource(source, target), expected, `Expected resource '${target}' to match.`);
 }
@@ -156,27 +157,27 @@ export function expectSummary(
   assertDeepEqual(summary, comparable, "Expected mutation summary to match.");
 }
 
-export function expectOptimisticState(
+export function expectOptimisticState<TValue>(
   source: ResourceStore | RunFlowAndCollectEventsResult<unknown> | MutaflowTestStore | Record<string, unknown>,
-  target: string,
-  expected: unknown,
+  target: ResourceKey<TValue>,
+  expected: TValue,
 ) {
   expectResource(source, target, expected);
 }
 
-export function expectRollback(
+export function expectRollback<TValue>(
   source: RunFlowAndCollectEventsResult<unknown>,
-  target: string,
-  expected: unknown,
+  target: ResourceKey<TValue>,
+  expected: TValue,
 ) {
   assertTruthy(source.result.status === "error", "Expected flow result to have status 'error' for rollback assertion.");
   expectResource(source, target, expected);
 }
 
-export function expectReconciled(
+export function expectReconciled<TValue>(
   source: RunFlowAndCollectEventsResult<unknown>,
-  target: string,
-  expected: unknown,
+  target: ResourceKey<TValue>,
+  expected: TValue,
 ) {
   if (source.result.status !== "success") {
     throw new Error("Expected flow result to be successful for reconcile assertion.");

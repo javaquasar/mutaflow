@@ -1,4 +1,4 @@
-import { createFlow, optimistic } from "mutaflow";
+import { createFlow, defineResource, optimistic } from "mutaflow";
 import {
   consistency,
   createInvalidationRegistry,
@@ -16,6 +16,10 @@ export type Todo = {
   title: string;
   pending?: boolean;
 };
+
+// A typed resource key: the store, optimistic helpers, reconcile, useResource
+// and testkit assertions all know that "todos:list" holds Todo[].
+export const todosResource = defineResource<Todo[]>("todos:list");
 
 export async function createTodo(input: CreateTodoInput): Promise<{ id: string; title: string }> {
   return { id: `todo-${input.title.toLowerCase().replace(/\s+/g, "-")}`, title: input.title };
@@ -54,7 +58,7 @@ export const createTodoFlow = createFlow({
     console.debug("[mutaflow] beforeRun", meta, input);
   },
   optimistic: optimistic.insert<CreateTodoInput, Todo>({
-    target: "todos:list",
+    target: todosResource,
     position: "start",
     item: (input) => ({
       id: `temp:${input.title}`,
@@ -63,12 +67,11 @@ export const createTodoFlow = createFlow({
     }),
   }),
   reconcile: {
-    target: "todos:list",
+    target: todosResource,
+    // `current` is Todo[]: no Array.isArray or property checks needed.
     onSuccess: (current, result) =>
-      (Array.isArray(current) ? current : []).map((todo) =>
-        typeof todo === "object" && todo !== null && "id" in todo && String(todo.id).startsWith("temp:")
-          ? { ...todo, id: result.id, pending: false }
-          : todo,
+      current.map((todo) =>
+        todo.id.startsWith("temp:") ? { ...todo, id: result.id, pending: false } : todo,
       ),
   },
   consistency: ({ result }) =>

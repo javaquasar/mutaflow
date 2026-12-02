@@ -16,7 +16,6 @@ export const createTodoFlow = createFlow({
   // React drops the optimistic item when the run ends, and the revalidated
   // server data already contains the real todo.
   optimistic: optimistic.insert<CreateTodoInput, ClientTodo>({
-    target: "todos:list",
     position: "start",
     item: (input) => ({
       id: `temp:${input.title}`,

@@ -10,6 +10,11 @@ import type {
 } from "../types.js";
 import { useFlowController } from "./useFlow.js";
 
+// Keeps `state` the only inference source for TState, so a flow with an
+// untyped optimistic config still yields a typed `result.state`, while a flow
+// over `Todo[]` rejects state of another type. (Local version of TS 5.4 NoInfer.)
+type NoInferState<T> = [T][T extends any ? 0 : never];
+
 /**
  * Runs a flow on top of React's `useOptimistic` instead of a Mutaflow resource store.
  *
@@ -39,14 +44,14 @@ import { useFlowController } from "./useFlow.js";
  * ```
  */
 export function useOptimisticFlow<TInput, TResult, TState, TMeta extends FlowMeta = FlowMeta>(
-  flow: FlowDefinition<TInput, TResult, TMeta>,
+  flow: FlowDefinition<TInput, TResult, TMeta, NoInferState<TState>>,
   state: TState,
   options: UseOptimisticFlowOptions<TMeta> = {},
 ): UseOptimisticFlowResult<TInput, TResult, TState, TMeta> {
   const apply = flow.config.optimistic?.apply;
   const [optimisticState, addOptimistic] = useOptimistic(
     state,
-    (current: TState, input: TInput): TState => (apply ? (apply(current, input) as TState) : current),
+    (current: TState, input: TInput): TState => (apply ? apply(current, input) : current),
   );
 
   const mutation = useFlowController(flow, options, {

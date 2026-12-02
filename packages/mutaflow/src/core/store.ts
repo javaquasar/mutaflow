@@ -1,4 +1,4 @@
-import type { ResourceListener, ResourceStore } from "../types.js";
+import type { ResourceKey, ResourceListener, ResourceStore } from "../types.js";
 
 export function createResourceStore(initialState: Record<string, unknown> = {}): ResourceStore {
   const values = new Map<string, unknown>(Object.entries(initialState));
@@ -17,27 +17,27 @@ export function createResourceStore(initialState: Record<string, unknown> = {}):
   }
 
   return {
-    register(target, initialValue) {
+    register<TValue>(target: ResourceKey<TValue>, initialValue: TValue) {
       if (!values.has(target)) {
         values.set(target, initialValue);
       }
     },
 
-    has(target) {
+    has(target: string) {
       return values.has(target);
     },
 
-    get<TValue>(target: string) {
+    get<TValue>(target: ResourceKey<TValue>) {
       return values.get(target) as TValue | undefined;
     },
 
-    set<TValue>(target: string, value: TValue) {
+    set<TValue>(target: ResourceKey<TValue>, value: TValue) {
       values.set(target, value);
       emit(target);
       return value;
     },
 
-    update<TValue>(target: string, updater: (current: TValue | undefined) => TValue) {
+    update<TValue>(target: ResourceKey<TValue>, updater: (current: TValue | undefined) => TValue) {
       const current = values.get(target) as TValue | undefined;
       const nextValue = updater(current);
       values.set(target, nextValue);
@@ -45,7 +45,7 @@ export function createResourceStore(initialState: Record<string, unknown> = {}):
       return nextValue;
     },
 
-    subscribe(target, listener) {
+    subscribe(target: string, listener: ResourceListener) {
       const targetListeners = listeners.get(target) ?? new Set<ResourceListener>();
       targetListeners.add(listener);
       listeners.set(target, targetListeners);

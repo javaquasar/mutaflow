@@ -19,6 +19,10 @@ Runtime correctness fixes.
 
 ### Added
 
+- Typed resources: `defineResource<Todo[]>("todos:list")` returns a `ResourceKey<Todo[]>`, which is the same string at runtime. The value type flows into `store.get/set/update/register`, `useResource`, `optimistic.insert/update/remove/replace` (the item type comes from the target), `optimistic` and `reconcile` callbacks (`current` is `Todo[]` instead of `unknown`), testkit `getResource`/`expectResource`/`expectReconciled`, and `useOptimisticFlow`, which rejects state that does not match the flow. Plain string keys keep working.
+- `createFlow`, `FlowConfig`, `FlowDefinition` and `createNextSafeActionFlow` take optional state type parameters that are inferred from typed targets.
+- `target` is optional in the `optimistic.*` helpers: `useOptimisticFlow` does not need it.
+- Type-level tests in `tests/types` run as part of `npm run typecheck` and also typecheck `examples/basic`, which was never compiled before.
 - `useOptimisticFlow(flow, state, options)` in `mutaflow/react` runs a flow on top of React `useOptimistic` and transitions. It takes data from a Server Component as the source of truth and returns `state` with the in-flight optimistic updates applied. React discards optimistic state when the run ends, so there is no client store to hydrate and no `rollback` or `reconcile` to write. `flow.config.optimistic.apply` is reused as the reducer, and events, devtools and testkit keep working.
 - `FlowRunOptions.applyOptimistic` lets the caller own optimistic state. `runFlow` calls it instead of writing to the resource store and still emits `flow:optimistic-applied` and `flow:rolled-back`.
 - `examples/next-app` uses `useOptimisticFlow` instead of a resource store and `StoreHydrator`. The previous setup never refreshed the store after revalidation. Its in-memory data now lives on `globalThis`, because Next.js loaded `lib/data.ts` separately for the page and the server action, so the page never saw new todos.
@@ -30,6 +34,8 @@ Runtime correctness fixes.
 
 ### Changed
 
+- Callbacks in `optimistic` and `reconcile` configs without a typed target now receive `current: any` instead of `unknown`. This lets typed and untyped flows be passed to the same APIs.
+- The `optimistic.*` helpers return `OptimisticPatch`, an optimistic config without `onSuccess`, so explicit helper type arguments no longer turn the flow result into `unknown`. Their `TResult` type parameter is unused.
 - The `flow:error` event stage is now `"rolled_back"` only when optimistic state was actually rolled back. Previously it was `"rolled_back"` whenever the flow had an `optimistic` config.
 - `@mutaflow/testkit` `expectRollback` and `expectReconciled` check `result.status`.
 
