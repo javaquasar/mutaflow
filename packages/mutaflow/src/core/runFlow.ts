@@ -1,4 +1,5 @@
 import { resolveFlowAction } from "./action.js";
+import { resolveFlowContract } from "./contract.js";
 import type {
   ConsistencyPreset,
   FlowBaseContext,
@@ -32,55 +33,6 @@ function createEvent<TInput, TResult, TMeta extends FlowMeta>(
     flowName: getFlowName(flow),
     timestamp: Date.now(),
   };
-}
-
-function resolveInvalidations<TInput, TResult, TMeta extends FlowMeta>(
-  flow: FlowDefinition<TInput, TResult, TMeta>,
-  input: TInput,
-  result: TResult,
-): InvalidateEntry[] {
-  const { invalidate } = flow.config;
-
-  if (!invalidate) {
-    return [];
-  }
-
-  return typeof invalidate === "function"
-    ? invalidate({ input, result })
-    : invalidate;
-}
-
-function resolveConsistency<TInput, TResult, TMeta extends FlowMeta>(
-  flow: FlowDefinition<TInput, TResult, TMeta>,
-  input: TInput,
-  result: TResult,
-): ConsistencyPreset | undefined {
-  const { consistency } = flow.config;
-
-  if (!consistency) {
-    return undefined;
-  }
-
-  return typeof consistency === "function"
-    ? consistency({ input, result })
-    : consistency;
-}
-
-function mergeInvalidations(
-  directInvalidations: InvalidateEntry[],
-  consistency: ConsistencyPreset | undefined,
-): InvalidateEntry[] {
-  const merged = [...directInvalidations, ...(consistency?.invalidations ?? [])];
-  const seen = new Set<string>();
-
-  return merged.filter((entry) => {
-    const key = `${entry.kind}:${entry.value}`;
-    if (seen.has(key)) {
-      return false;
-    }
-    seen.add(key);
-    return true;
-  });
 }
 
 function resolveRedirect<TInput, TResult, TMeta extends FlowMeta>(
@@ -398,9 +350,7 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
     let redirectTo: string | undefined;
 
     try {
-      const directInvalidations = resolveInvalidations(flow, input, data);
-      consistency = resolveConsistency(flow, input, data);
-      invalidations = mergeInvalidations(directInvalidations, consistency);
+      ({ invalidations, consistency } = resolveFlowContract(flow.config, input, data));
       redirectTo = resolveRedirect(flow, input, data);
 
       if (store && reconcileTarget && reconcile?.onSuccess) {

@@ -2,9 +2,11 @@ export {
   applyNextInvalidations,
   applyNextServerConsistency,
   createNextServerHelpers,
+  withFlowContract,
 } from "./server/index.js";
 export type {
   ApplyInvalidationsOptions,
+  FlowContractActionOptions,
   NextCacheBindings,
   NextPathType,
   NextServerExecutionSummary,

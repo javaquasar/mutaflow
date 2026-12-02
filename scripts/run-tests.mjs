@@ -5,6 +5,7 @@ import React, { useEffect } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 
+import { defineFlowContract, resolveFlowContract } from "../packages/mutaflow/dist/core/contract.js";
 import { createFlow } from "../packages/mutaflow/dist/core/createFlow.js";
 import { createMutationEventStore } from "../packages/mutaflow/dist/core/events.js";
 import { runFlow } from "../packages/mutaflow/dist/core/runFlow.js";
@@ -32,6 +33,7 @@ import {
   applyNextInvalidations,
   applyNextServerConsistency,
   createNextServerHelpers,
+  withFlowContract,
 } from "../packages/mutaflow/dist/next/server.js";
 import { useFlow } from "../packages/mutaflow/dist/react/useFlow.js";
 import { useFlowState } from "../packages/mutaflow/dist/react/useFlowState.js";
@@ -806,6 +808,123 @@ const tests = [
         { id: "1", title: "Updated", completed: true },
         { id: "2", title: "Second", completed: false },
       ]);
+    },
+  },
+  {
+    name: "resolveFlowContract merges and deduplicates invalidate and consistency entries",
+    run: async () => {
+      const contract = defineFlowContract({
+        invalidate: ({ result }) => [tags.todos.list(), tags.todos.byId(result.id)],
+        consistency: ({ result }) => consistency.immediate({
+          tags: [tags.todos.list()],
+          paths: [paths.todos(result.id)],
+        }),
+      });
+      const resolved = resolveFlowContract(contract, { title: "A" }, { id: "1" });
+      assert.deepEqual(resolved.invalidations, [
+        { kind: "tag", value: "todos.list" },
+        { kind: "tag", value: "todos.byId.1" },
+        { kind: "path", value: "/todos/1" },
+      ]);
+      assert.equal(resolved.consistency.strategy, "immediate");
+      assert.deepEqual(resolveFlowContract({}, {}, {}), { invalidations: [], consistency: undefined });
+    },
+  },
+  {
+    name: "withFlowContract applies the contract on the server after the action succeeds",
+    run: async () => {
+      const calls = [];
+      const summaries = [];
+      const contract = defineFlowContract({
+        consistency: ({ result }) => consistency.immediate({
+          tags: [tags.todos.list(), tags.todos.byId(result.id)],
+          paths: [paths.todos(result.id)],
+        }),
+      });
+      let receivedArgs;
+      const action = withFlowContract(
+        contract,
+        async (...args) => {
+          receivedArgs = args;
+          calls.push("action");
+          return { id: "todo-1", title: args[0].title };
+        },
+        {
+          updateTag: async (tag) => calls.push(`updateTag:${tag}`),
+          revalidateTag: async (tag) => calls.push(`revalidateTag:${tag}`),
+          revalidatePath: async (path) => calls.push(`revalidatePath:${path}`),
+        },
+        { onApplied: (summary) => summaries.push(summary) },
+      );
+      const result = await action({ title: "Ship" });
+      assert.deepEqual(result, { id: "todo-1", title: "Ship" });
+      assert.deepEqual(receivedArgs, [{ title: "Ship" }]);
+      assert.deepEqual(calls, [
+        "action",
+        "updateTag:todos.list",
+        "updateTag:todos.byId.todo-1",
+        "revalidatePath:/todos/todo-1",
+      ]);
+      assert.equal(summaries.length, 1);
+      assert.equal(summaries[0].strategy, "immediate");
+    },
+  },
+  {
+    name: "withFlowContract does not invalidate when the action throws",
+    run: async () => {
+      const calls = [];
+      const action = withFlowContract(
+        defineFlowContract({ invalidate: [tags.todos.list()] }),
+        async () => {
+          throw new Error("db down");
+        },
+        { revalidateTag: async (tag) => calls.push(tag) },
+      );
+      await assert.rejects(action({}), /db down/);
+      assert.deepEqual(calls, []);
+    },
+  },
+  {
+    name: "withFlowContract uses revalidateTag for plain invalidate entries",
+    run: async () => {
+      const calls = [];
+      const helpers = createNextServerHelpers({
+        updateTag: async (tag) => calls.push(`updateTag:${tag}`),
+        revalidateTag: async (tag, profile) => calls.push(`revalidateTag:${tag}:${profile}`),
+      });
+      const action = helpers.withContract(
+        defineFlowContract({ invalidate: [tags.todos.list()] }),
+        async () => "ok",
+      );
+      assert.equal(await action({}), "ok");
+      assert.deepEqual(calls, ["revalidateTag:todos.list:undefined"]);
+    },
+  },
+  {
+    name: "a shared contract yields identical invalidations on the server and in client flow events",
+    run: async () => {
+      const contract = defineFlowContract({
+        consistency: ({ result }) => consistency.staleWhileRevalidate({
+          tags: [tags.todos.list(), tags.todos.byId(result.id)],
+        }),
+      });
+      const serverTags = [];
+      const serverAction = withFlowContract(
+        contract,
+        async (input) => ({ id: "todo-9", title: input.title }),
+        { revalidateTag: async (tag) => serverTags.push(tag) },
+      );
+      const events = createMutationEventStore();
+      const flow = createFlow({ action: serverAction, ...contract });
+      const result = await runFlow(flow, { title: "Same" }, { events });
+      assert.equal(result.status, "success");
+      assert.deepEqual(
+        result.invalidations.filter((entry) => entry.kind === "tag").map((entry) => entry.value),
+        serverTags,
+      );
+      const successEvent = events.getEvents().find((event) => event.type === "flow:success");
+      assert.deepEqual(successEvent.invalidations, result.invalidations);
+      assert.equal(successEvent.consistency.strategy, "stale-while-revalidate");
     },
   },
   {

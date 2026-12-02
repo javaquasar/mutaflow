@@ -19,6 +19,9 @@ Runtime correctness fixes.
 
 ### Added
 
+- Flow contracts: declare `invalidate` / `consistency` once with `defineFlowContract` in a module shared by server and client. `withFlowContract(contract, action, bindings)` (and `createNextServerHelpers(...).withContract`) from `mutaflow/next/server` applies the contract on the server after the action succeeds. The client flow spreads the same contract into `createFlow`, so events and devtools report exactly what the server invalidated. `resolveFlowContract` is the shared resolver used by both sides.
+- `tags` / `paths` builders are now typed recursively (`tags.todos.byId(id)` no longer errors with `'tags.todos' is of type 'unknown'`).
+- `examples/next-app` uses a flow contract. It also typechecks and builds again on Next.js 15: `updateTag` exists only in Next.js 16. The example also fixes a drift where the server invalidated `/todos/<id>` while the client reported `/todos/byId/<id>`.
 - `FlowRunResult.status` (`"success" | "error" | "cancelled"`), `FlowRunResult.rolledBack`, and `FlowRunResult.hookErrors`.
 - `createServerActionAdapter(action, { forwardContext: true })` forwards the serializable `{ flowId, attempt }` context. `name` can also be set through the options.
 

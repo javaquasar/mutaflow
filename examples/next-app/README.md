@@ -6,7 +6,7 @@ A full App Router example for Mutaflow.
 
 - real Next.js App Router structure
 - a real server action in [app/actions.ts](app/actions.ts)
-- `mutaflow/next/server` applied with real `next/cache` helpers
+- a shared flow contract in [lib/todo-contract.ts](lib/todo-contract.ts): the server action applies it with `withFlowContract`, and the client flow reports the same invalidations
 - optimistic client-side resource state via [lib/client-store.ts](lib/client-store.ts)
 - a flow defined in [lib/flows.ts](lib/flows.ts)
 - a reusable invalidation registry built on `mutaflow/next`
