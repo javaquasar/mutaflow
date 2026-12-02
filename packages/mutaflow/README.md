@@ -69,6 +69,26 @@ export const createPostFlow = createFlow({
 });
 ```
 
+Render it with `useOptimisticFlow`. The optimistic item is layered on top of the data from your Server Component and replaced by the real post when the revalidated data arrives; there is no client store to hydrate:
+
+```tsx
+"use client";
+import { useOptimisticFlow } from "mutaflow/react";
+
+export function Posts({ posts }: { posts: Post[] }) {
+  const createPost = useOptimisticFlow(createPostFlow, posts);
+
+  return (
+    <>
+      <button disabled={createPost.pending} onClick={() => createPost.run({ title: "Hello" })}>
+        New post
+      </button>
+      {createPost.state.map((post) => <PostRow key={post.id} post={post} />)}
+    </>
+  );
+}
+```
+
 ## Why Mutaflow
 
 Mutaflow is aimed at teams that like Server Actions but do not want mutation logic to dissolve into ad hoc glue code.

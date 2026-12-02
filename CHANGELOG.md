@@ -19,6 +19,9 @@ Runtime correctness fixes.
 
 ### Added
 
+- `useOptimisticFlow(flow, state, options)` in `mutaflow/react` runs a flow on top of React `useOptimistic` and transitions. It takes data from a Server Component as the source of truth and returns `state` with the in-flight optimistic updates applied. React discards optimistic state when the run ends, so there is no client store to hydrate and no `rollback` or `reconcile` to write. `flow.config.optimistic.apply` is reused as the reducer, and events, devtools and testkit keep working.
+- `FlowRunOptions.applyOptimistic` lets the caller own optimistic state. `runFlow` calls it instead of writing to the resource store and still emits `flow:optimistic-applied` and `flow:rolled-back`.
+- `examples/next-app` uses `useOptimisticFlow` instead of a resource store and `StoreHydrator`. The previous setup never refreshed the store after revalidation. Its in-memory data now lives on `globalThis`, because Next.js loaded `lib/data.ts` separately for the page and the server action, so the page never saw new todos.
 - Flow contracts: declare `invalidate` / `consistency` once with `defineFlowContract` in a module shared by server and client. `withFlowContract(contract, action, bindings)` (and `createNextServerHelpers(...).withContract`) from `mutaflow/next/server` applies the contract on the server after the action succeeds. The client flow spreads the same contract into `createFlow`, so events and devtools report exactly what the server invalidated. `resolveFlowContract` is the shared resolver used by both sides.
 - `tags` / `paths` builders are now typed recursively (`tags.todos.byId(id)` no longer errors with `'tags.todos' is of type 'unknown'`).
 - `examples/next-app` uses a flow contract. It also typechecks and builds again on Next.js 15: `updateTag` exists only in Next.js 16. The example also fixes a drift where the server invalidated `/todos/<id>` while the client reported `/todos/byId/<id>`.

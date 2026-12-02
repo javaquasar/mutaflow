@@ -44,9 +44,15 @@ It answers questions such as:
 - which tags or paths should be invalidated
 - which events should be emitted to devtools
 
-### 3. Resource Store
+### 3. Optimistic State
 
-This is the client-side store that Mutaflow uses for optimistic apply, rollback, and reconcile.
+Mutaflow can keep optimistic state in one of two places.
+
+**React `useOptimistic` (recommended for Next.js App Router).** `useOptimisticFlow(flow, serverData)` layers `optimistic.apply` on top of data that comes from a Server Component. React drops the optimistic state when the run ends. On success, the revalidated server data already contains the real item. On failure, the data is unchanged. There is no store to hydrate and no `rollback` or `reconcile` to write. This relies on the Server Action revalidating that data, which a flow contract (`withFlowContract`) does.
+
+**Resource store.** `createResourceStore` plus `useFlow(flow, { store })` keeps optimistic state in a Mutaflow-owned client store with explicit `rollback` and `reconcile`. Use it when the data does not come from Server Components, for example in client-only state or outside React.
+
+Resource store keys look like:
 
 Examples:
 
@@ -100,21 +106,25 @@ sequenceDiagram
 
 ## How A Flow Connects To The UI
 
-React components do not just read mutation status. They can also read the optimistic resources themselves.
+React components do not just read mutation status. They can also read the optimistic state itself.
 
-- `useFlow(...)` controls mutation execution
-- `useResource(...)` reads the current resource state
+- `useOptimisticFlow(flow, serverData)` controls mutation execution and returns `state`: the server data with in-flight optimistic updates applied
+- `useFlow(...)` controls mutation execution against a resource store
+- `useResource(...)` reads the current resource state from a store
 - `useFlowState(...)` reads the current stage from the event stream
 - `useMutationEvents(...)` exposes raw events for debugging and devtools
 
 ```mermaid
 flowchart LR
-    UI["React component"] --> UF["useFlow(...)"]
+    UI["React component"] --> UOF["useOptimisticFlow(...)"]
+    UI --> UF["useFlow(...)"]
     UI --> UR["useResource(...)"]
     UI --> UFS["useFlowState(...)"]
     UI --> UME["useMutationEvents(...)"]
 
-    UF --> FLOW["Flow runtime"]
+    UOF --> FLOW["Flow runtime"]
+    UOF --> REACT["React useOptimistic"]
+    UF --> FLOW
     FLOW --> STORE["Resource store"]
     FLOW --> EVENTS["Event store"]
     UR --> STORE

@@ -1,5 +1,4 @@
 import { DevtoolsPanel } from "./_components/DevtoolsPanel";
-import { StoreHydrator } from "./_components/StoreHydrator";
 import { TodoExperience } from "./_components/TodoExperience";
 import { listTodos } from "../lib/data";
 
@@ -8,8 +7,6 @@ export default async function Page() {
 
   return (
     <main style={{ maxWidth: 1120, margin: "0 auto", padding: 32, display: "grid", gap: 24 }}>
-      <StoreHydrator initialTodos={todos} />
-
       <section
         style={{
           display: "grid",
@@ -26,13 +23,13 @@ export default async function Page() {
         </span>
         <h1 style={{ margin: 0, fontSize: 40 }}>Mutaflow with real server actions and a devtools panel</h1>
         <p style={{ margin: 0, color: "#425466", maxWidth: 760 }}>
-          This example shows a real App Router page using a server action, an optimistic resource store,
+          This example shows a real App Router page using a server action, optimistic updates through React <code>useOptimistic</code>,
           event-driven flow tracking, and a prototype timeline inspector from <code>@mutaflow/devtools</code>.
         </p>
       </section>
 
       <section style={{ display: "grid", gridTemplateColumns: "1.1fr 0.9fr", gap: 24, alignItems: "start" }}>
-        <TodoExperience />
+        <TodoExperience todos={todos} />
         <DevtoolsPanel />
       </section>
     </main>

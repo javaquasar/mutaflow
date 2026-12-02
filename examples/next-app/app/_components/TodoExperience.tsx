@@ -2,15 +2,17 @@
 
 import { useState } from "react";
 
-import { useFlow, useFlowState, useMutationEvents, useResource } from "mutaflow/react";
+import { useFlowState, useMutationEvents, useOptimisticFlow } from "mutaflow/react";
 
-import { events, type ClientTodo, store } from "../../lib/client-store";
+import { events, type ClientTodo } from "../../lib/client-store";
 import { createTodoFlow } from "../../lib/flows";
 
-export function TodoExperience() {
+export function TodoExperience({ todos: serverTodos }: { todos: ClientTodo[] }) {
   const [title, setTitle] = useState("");
-  const mutation = useFlow(createTodoFlow, { store, events, retries: 1 });
-  const todos = useResource<ClientTodo[]>("todos:list", store) ?? [];
+  // serverTodos comes from the Server Component and is refreshed by the
+  // contract revalidation; mutation.state adds the in-flight optimistic items.
+  const mutation = useOptimisticFlow(createTodoFlow, serverTodos, { events, retries: 1 });
+  const todos = mutation.state;
   const flowState = useFlowState(events, "createTodoAction");
   const mutationEvents = useMutationEvents(events);
 
