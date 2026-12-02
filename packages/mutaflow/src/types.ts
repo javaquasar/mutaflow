@@ -219,6 +219,12 @@ export type FlowConfig<
   TState = any,
   TReconcileState = TState,
 > = {
+  /**
+   * Stable name reported as `flowName` in events, devtools, OpenTelemetry spans
+   * and Sentry tags. Defaults to the adapter name or the action function name,
+   * which minifiers can rename in production builds, so set it explicitly.
+   */
+  name?: string;
   action: FlowAction<TInput, TResult> | FlowActionAdapter<TInput, TResult>;
   meta?: TMeta;
   middleware?: FlowMiddleware<TInput, TResult, TMeta>[];

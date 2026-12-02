@@ -8,6 +8,7 @@ Runtime correctness fixes.
 
 ### Fixed
 
+- `npm test` now also runs `tests/core.test.mjs` and `tests/next.test.mjs`. They were written for `node:test` but never ran, locally or in CI.
 - `runFlow` no longer re-runs the action or rolls back optimistic state when a post-success step (`invalidate`, `consistency`, `redirect`, `reconcile`, `onSuccess`, `afterSuccess`) throws. Only the action and its middleware are retried. The run settles with `status: "error"` and keeps `data`, because the server-side mutation already happened.
 - `runFlow` no longer rejects when `beforeRun` or `optimistic.apply` throws: the run settles as an error without calling the action, and `onError`, `afterError` and `onSettled` still run.
 - Errors thrown by `onError`, `afterError`, `onSettled`, or `optimistic.rollback` no longer skip the remaining hooks or reject `runFlow`. They are collected in `result.hookErrors`.
@@ -19,6 +20,7 @@ Runtime correctness fixes.
 
 ### Added
 
+- `createFlow({ name })` sets a stable flow name for events, devtools, OpenTelemetry spans and Sentry tags. It takes precedence over the adapter name and the action function name, which minifiers can rename in production builds. The examples set it.
 - Event sinks: `createMutationEventStore({ sinks, onSinkError })` forwards every event to sinks as it is emitted. A sink that throws does not affect the flow.
 - `mutaflow/otel`: `createOpenTelemetrySink({ tracer })` records each flow run as one span. Intermediate events become span events, and the span carries status, attempts, duration, invalidations and consistency. A failed run gets the error status and the recorded exception.
 - `mutaflow/sentry`: `createSentrySink({ sentry })` adds a breadcrumb per event and captures `flow:error` as a Sentry issue tagged with the flow name and stage. Cancellations are not captured.

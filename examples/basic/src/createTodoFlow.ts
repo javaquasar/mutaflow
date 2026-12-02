@@ -41,6 +41,7 @@ export const todoInvalidation = createInvalidationRegistry({
 });
 
 export const createTodoFlow = createFlow({
+  name: "createTodo",
   action: createServerActionAdapter(createTodo),
   meta: {
     feature: "todos",
