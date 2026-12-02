@@ -1,45 +1,38 @@
 "use server";
 
-import { revalidatePath, revalidateTag, updateTag } from "next/cache";
+// On Next.js 16+, also pass `updateTag` so `consistency.immediate` gets
+// read-your-own-writes semantics. Next.js 15 falls back to `revalidateTag`.
+import { revalidatePath, revalidateTag } from "next/cache";
 
-import { consistency } from "mutaflow/next";
-import { createNextServerHelpers } from "mutaflow/next/server";
+import { withFlowContract } from "mutaflow/next/server";
 
 import { insertTodo } from "../lib/data";
+import { createTodoContract, type CreatedTodo, type CreateTodoInput } from "../lib/todo-contract";
 
-export type CreateTodoInput = {
-  title: string;
-};
+// The invalidations come from createTodoContract and are applied after the
+// action succeeds. The client flow uses the same contract, so they cannot drift.
+export const createTodoAction = withFlowContract(
+  createTodoContract,
+  async (input: CreateTodoInput): Promise<CreatedTodo> => {
+    const title = input.title.trim();
 
-const nextServer = createNextServerHelpers({
-  revalidateTag,
-  updateTag,
-  revalidatePath,
-});
+    if (!title) {
+      throw new Error("Title is required");
+    }
 
-export async function createTodoAction(input: CreateTodoInput) {
-  const title = input.title.trim();
+    await new Promise((resolve) => setTimeout(resolve, 400));
 
-  if (!title) {
-    throw new Error("Title is required");
-  }
+    const todo = await insertTodo(title);
 
-  await new Promise((resolve) => setTimeout(resolve, 400));
-
-  const todo = await insertTodo(title);
-
-  await nextServer.applyConsistency(
-    consistency.immediate({
-      tags: [
-        { kind: "tag", value: "todos.list" },
-        { kind: "tag", value: `todos.byId.${todo.id}` },
-      ],
-      paths: [{ kind: "path", value: `/todos/${todo.id}` }],
-    }),
-  );
-
-  return {
-    id: todo.id,
-    title: todo.title,
-  };
-}
+    return {
+      id: todo.id,
+      title: todo.title,
+    };
+  },
+  { revalidateTag, revalidatePath },
+  {
+    onApplied: (summary) => {
+      console.log("[mutaflow] applied", JSON.stringify(summary.invalidations));
+    },
+  },
+);

@@ -1,33 +1,17 @@
 "use client";
 
 import { createFlow, optimistic } from "mutaflow";
-import {
-  consistency,
-  createInvalidationRegistry,
-  createServerActionAdapter,
-  definePaths,
-  defineTags,
-} from "mutaflow/next";
+import { createServerActionAdapter } from "mutaflow/next";
 
-import { createTodoAction, type CreateTodoInput } from "../app/actions";
+import { createTodoAction } from "../app/actions";
 import type { ClientTodo } from "./client-store";
-
-const todoInvalidation = createInvalidationRegistry({
-  tags: defineTags((tags) => ({
-    todos: {
-      list: () => tags.todos.list(),
-      byId: (id: string) => tags.todos.byId(id),
-    },
-  })),
-  paths: definePaths((paths) => ({
-    todos: {
-      byId: (id: string) => paths.todos.byId(id),
-    },
-  })),
-});
+import { createTodoContract, type CreateTodoInput } from "./todo-contract";
 
 export const createTodoFlow = createFlow({
-  action: createServerActionAdapter(createTodoAction),
+  action: createServerActionAdapter(createTodoAction, { name: "createTodoAction" }),
+  // The server action applies this contract; the flow reports the same
+  // invalidations in its events and devtools.
+  ...createTodoContract,
   optimistic: optimistic.insert<CreateTodoInput, ClientTodo>({
     target: "todos:list",
     position: "start",
@@ -40,19 +24,11 @@ export const createTodoFlow = createFlow({
   reconcile: {
     target: "todos:list",
     onSuccess: (current, result) =>
-      (Array.isArray(current) ? current : []).map((todo) =>
+      (Array.isArray(current) ? (current as ClientTodo[]) : []).map((todo) =>
         String(todo.id).startsWith("temp:") && todo.title === result.title
           ? { ...todo, id: result.id, pending: false }
           : todo,
       ),
   },
-  consistency: ({ result }) =>
-    consistency.immediate({
-      tags: [
-        todoInvalidation.tags.todos.list(),
-        todoInvalidation.tags.todos.byId(result.id),
-      ],
-      paths: [todoInvalidation.paths.todos.byId(result.id)],
-    }),
   redirect: ({ result }) => `/todos/${result.id}`,
 });

@@ -15,10 +15,13 @@ Runtime correctness fixes.
 - `runFlow` removes its `abort` listener from the caller-provided `signal` when it settles.
 - `useFlow` always clears `pending` for a finished run, aborts in-flight runs on unmount and on `reset()`, ignores results of runs started before `reset()`, shows the `optimistic` stage while an optimistic update is applied, and `cancel()` without arguments targets the latest run.
 - `tags` and `paths` builders are no longer thenable (`await tags.todos` used to hang) and serialize to `{ kind, value }` with `JSON.stringify`.
-- `createServerActionAdapter` now calls the action as `action(input)`. It used to pass `{ flowId, attempt, signal }` as a second argument, which React cannot serialize across the Server Action boundary.
+- `createServerActionAdapter` now calls the action as `action(input)`. It used to forward `{ flowId, attempt, signal }` as a second argument to every Server Action. A Next.js 15.5 run did not fail with it, but the `AbortSignal` cannot be used on the server, so forwarding it was misleading.
 
 ### Added
 
+- Flow contracts: declare `invalidate` / `consistency` once with `defineFlowContract` in a module shared by server and client. `withFlowContract(contract, action, bindings)` (and `createNextServerHelpers(...).withContract`) from `mutaflow/next/server` applies the contract on the server after the action succeeds. The client flow spreads the same contract into `createFlow`, so events and devtools report exactly what the server invalidated. `resolveFlowContract` is the shared resolver used by both sides.
+- `tags` / `paths` builders are now typed recursively (`tags.todos.byId(id)` no longer errors with `'tags.todos' is of type 'unknown'`).
+- `examples/next-app` uses a flow contract. It also typechecks and builds again on Next.js 15: `updateTag` exists only in Next.js 16. The example also fixes a drift where the server invalidated `/todos/<id>` while the client reported `/todos/byId/<id>`.
 - `FlowRunResult.status` (`"success" | "error" | "cancelled"`), `FlowRunResult.rolledBack`, and `FlowRunResult.hookErrors`.
 - `createServerActionAdapter(action, { forwardContext: true })` forwards the serializable `{ flowId, attempt }` context. `name` can also be set through the options.
 

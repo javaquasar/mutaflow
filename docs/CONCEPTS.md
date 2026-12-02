@@ -180,23 +180,53 @@ flowchart LR
 
 ## What This Looks Like In Next.js
 
-In Next.js, the server action performs the business operation and then uses `mutaflow/next/server` to apply consistency and invalidation through Next cache APIs.
+Cache invalidation must run on the server, but the client flow also needs to know what was invalidated for its events, devtools and tests. A **flow contract** lets you declare it once:
+
+1. `defineFlowContract(...)` lives in a shared module without `"use client"` or `"use server"`.
+2. The server action is wrapped with `withFlowContract(contract, action, bindings)` from `mutaflow/next/server`. After the action succeeds, the contract is applied through Next cache APIs.
+3. The client flow spreads the same contract into `createFlow({ ...contract })`, so its events report exactly what the server applied.
+
+Both sides resolve the contract with the same function (`resolveFlowContract`), so the tag and path lists cannot drift apart. Without a contract, the client-side `invalidate` and `consistency` are metadata only: they describe the mutation but do not touch the Next cache.
 
 ```mermaid
 sequenceDiagram
     participant UI as "Client UI"
     participant F as "Mutaflow Flow"
-    participant SA as "Server Action"
-    participant NS as "mutaflow/next/server"
+    participant SA as "Server Action (withFlowContract)"
     participant NC as "Next cache"
 
     UI->>F: run(input)
-    F->>SA: call action
+    F->>SA: call action(input)
     SA->>SA: write data
-    SA->>NS: applyConsistency(...)
-    NS->>NC: revalidateTag / revalidatePath
+    SA->>NC: contract → updateTag / revalidateTag / revalidatePath
     SA-->>F: return result
+    F->>F: same contract → invalidations in events
     F-->>UI: reconcile and finish
+```
+
+```ts
+// lib/todo-contract.ts (shared, no directive)
+export const createTodoContract = defineFlowContract<CreateTodoInput, Todo>({
+  consistency: ({ result }) =>
+    consistency.immediate({
+      tags: [tags.todos.list(), tags.todos.byId(result.id)],
+    }),
+});
+
+// app/actions.ts
+"use server";
+export const createTodoAction = withFlowContract(
+  createTodoContract,
+  async (input: CreateTodoInput) => insertTodo(input.title),
+  { revalidateTag, updateTag, revalidatePath },
+);
+
+// lib/flows.ts
+"use client";
+export const createTodoFlow = createFlow({
+  action: createServerActionAdapter(createTodoAction),
+  ...createTodoContract,
+});
 ```
 
 ## Where Devtools And Testkit Get Their Data

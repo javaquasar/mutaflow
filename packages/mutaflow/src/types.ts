@@ -190,6 +190,20 @@ export type FlowConfig<TInput, TResult, TMeta extends FlowMeta = FlowMeta> = {
   onSettled?: (ctx: FlowSettledHookContext<TInput, TResult, TMeta>) => void | Promise<void>;
 };
 
+/**
+ * The cache effects of a mutation, shared between the server action that
+ * applies them and the client flow that reports them.
+ */
+export type FlowContract<TInput, TResult> = {
+  invalidate?: FlowConfig<TInput, TResult>["invalidate"];
+  consistency?: FlowConfig<TInput, TResult>["consistency"];
+};
+
+export type ResolvedFlowContract = {
+  invalidations: InvalidateEntry[];
+  consistency?: ConsistencyPreset;
+};
+
 export type FlowDefinition<TInput, TResult, TMeta extends FlowMeta = FlowMeta> = {
   kind: "mutaflow.flow";
   config: FlowConfig<TInput, TResult, TMeta>;

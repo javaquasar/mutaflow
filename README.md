@@ -36,45 +36,59 @@ Mutaflow gives that lifecycle one place to live.
 
 ## Quick Start
 
+Declare the cache effects of a mutation once, in a module shared by the server and the client:
+
 ```ts
-import { createFlow, optimistic } from "mutaflow";
-import { consistency, createInvalidationRegistry, definePaths, defineTags } from "mutaflow/next";
+// lib/post-contract.ts (no "use client" / "use server")
+import { defineFlowContract } from "mutaflow";
+import { consistency, tags, paths } from "mutaflow/next";
 
-const registry = createInvalidationRegistry({
-  tags: defineTags((tags) => ({
-    posts: {
-      list: () => tags.posts.list(),
-      byId: (id: string) => tags.posts.byId(id),
-    },
-  })),
-  paths: definePaths((paths) => ({
-    posts: {
-      byId: (id: string) => paths.posts.byId(id),
-    },
-  })),
-});
-
-const createPostFlow = createFlow({
-  action: createPost,
-  optimistic: optimistic.insert({
-    target: "posts:list",
-    item: (input) => ({
-      id: `temp:${input.title}`,
-      title: input.title,
-      pending: true,
-    }),
-  }),
+export const createPostContract = defineFlowContract<CreatePostInput, Post>({
   consistency: ({ result }) =>
     consistency.immediate({
-      tags: [registry.tags.posts.list(), registry.tags.posts.byId(result.id)],
-      paths: [registry.paths.posts.byId(result.id)],
+      tags: [tags.posts.list(), tags.posts.byId(result.id)],
+      paths: [paths.posts(result.id)],
     }),
+});
+```
+
+The server action applies the contract after it succeeds:
+
+```ts
+// app/actions.ts
+"use server";
+import { revalidatePath, revalidateTag, updateTag } from "next/cache";
+import { withFlowContract } from "mutaflow/next/server";
+
+export const createPost = withFlowContract(
+  createPostContract,
+  async (input: CreatePostInput) => db.posts.insert(input),
+  { revalidateTag, updateTag, revalidatePath },
+);
+```
+
+The client flow uses the same contract, so its events and devtools report exactly what the server invalidated:
+
+```ts
+// lib/flows.ts
+"use client";
+import { createFlow, optimistic } from "mutaflow";
+import { createServerActionAdapter } from "mutaflow/next";
+
+export const createPostFlow = createFlow({
+  action: createServerActionAdapter(createPost),
+  ...createPostContract,
+  optimistic: optimistic.insert({
+    target: "posts:list",
+    item: (input) => ({ id: `temp:${input.title}`, title: input.title, pending: true }),
+  }),
 });
 ```
 
 ## What You Get
 
 - `createFlow`, `runFlow`, `useFlow`
+- flow contracts: cache invalidations declared once and applied by the server action via `withFlowContract`
 - optimistic resources with rollback and reconcile
 - lifecycle hooks and middleware
 - `mutaflow/next`, `mutaflow/next/server`, and `mutaflow/next-safe-action`

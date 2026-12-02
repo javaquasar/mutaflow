@@ -12,10 +12,16 @@ type BuilderResult = {
   value: string;
 };
 
+// Every property access adds a segment, so nested segments are builders too
+// (`tags.todos.byId(id)`). Previously they were typed as `unknown`.
+interface BuilderSegments {
+  readonly [segment: string]: BuilderProxy;
+}
+
 type BuilderProxy = ((...args: unknown[]) => BuilderResult) & {
-  kind: "tag" | "path";
-  value: string;
-} & Record<string, unknown>;
+  readonly kind: "tag" | "path";
+  readonly value: string;
+} & BuilderSegments;
 
 export type InvalidationRegistryShape = Record<string, unknown>;
 

@@ -1,4 +1,5 @@
 export { resolveFlowAction, isFlowActionAdapter } from "./core/action.js";
+export { defineFlowContract, resolveFlowContract } from "./core/contract.js";
 export { createFlow } from "./core/createFlow.js";
 export { createMutationEventStore } from "./core/events.js";
 export { runFlow } from "./core/runFlow.js";
@@ -13,6 +14,7 @@ export type {
   FlowActionContext,
   FlowBaseContext,
   FlowConfig,
+  FlowContract,
   FlowDefinition,
   FlowErrorHookContext,
   FlowMeta,
@@ -36,6 +38,7 @@ export type {
   NextSafeActionResult,
   OptimisticConfig,
   ReconcileConfig,
+  ResolvedFlowContract,
   ResourceListener,
   ResourceStore,
   SuccessContext,

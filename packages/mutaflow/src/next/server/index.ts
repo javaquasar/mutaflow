@@ -1,4 +1,5 @@
-import type { ConsistencyPreset, InvalidateEntry } from "../../types.js";
+import { resolveFlowContract } from "../../core/contract.js";
+import type { ConsistencyPreset, FlowContract, InvalidateEntry } from "../../types.js";
 
 export type NextPathType = "page" | "layout";
 
@@ -89,8 +90,63 @@ export async function applyNextServerConsistency(
   });
 }
 
+export type FlowContractActionOptions = {
+  pathType?: NextPathType;
+  /** Called after the invalidations were applied, e.g. for logging. */
+  onApplied?: (summary: NextServerExecutionSummary) => void | Promise<void>;
+};
+
+/**
+ * Wraps a server action so that the invalidations declared in a flow contract
+ * are applied on the server after the action succeeds.
+ *
+ * ```ts
+ * // app/actions.ts
+ * "use server";
+ * export const createTodoAction = withFlowContract(
+ *   createTodoContract,
+ *   async (input: CreateTodoInput) => insertTodo(input.title),
+ *   { revalidateTag, updateTag, revalidatePath },
+ * );
+ * ```
+ *
+ * The client flow spreads the same contract into `createFlow`, so the tags and
+ * paths are declared once and both sides report identical invalidations.
+ * Nothing is invalidated when the action throws.
+ */
+export function withFlowContract<TInput, TResult>(
+  contract: FlowContract<TInput, TResult>,
+  action: (input: TInput) => Promise<TResult>,
+  bindings: NextCacheBindings,
+  options: FlowContractActionOptions = {},
+): (input: TInput) => Promise<TResult> {
+  return async function flowContractAction(input: TInput): Promise<TResult> {
+    const result = await action(input);
+    const { invalidations, consistency } = resolveFlowContract(contract, input, result);
+
+    if (invalidations.length > 0) {
+      const summary = await applyNextInvalidations(invalidations, bindings, {
+        pathType: options.pathType,
+        strategy: consistency?.strategy ?? "manual",
+        readYourOwnWrites: consistency?.readYourOwnWrites ?? false,
+      });
+
+      await options.onApplied?.(summary);
+    }
+
+    return result;
+  };
+}
+
 export function createNextServerHelpers(bindings: NextCacheBindings) {
   return {
+    withContract<TInput, TResult>(
+      contract: FlowContract<TInput, TResult>,
+      action: (input: TInput) => Promise<TResult>,
+      options: FlowContractActionOptions = {},
+    ) {
+      return withFlowContract(contract, action, bindings, options);
+    },
     applyConsistency(
       preset: ConsistencyPreset,
       options: Omit<ApplyInvalidationsOptions, "strategy" | "readYourOwnWrites"> = {},
