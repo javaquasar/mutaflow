@@ -166,17 +166,213 @@ const tests = [
     },
   },
   {
-    name: "server action adapter forwards action execution",
+    name: "server action adapter calls the action with input only by default",
     run: async () => {
-      const adapter = createServerActionAdapter(async (input, context) => ({
-        id: `${context.flowId}:${input.title}`,
-      }));
+      let receivedArgs;
+      const adapter = createServerActionAdapter(async (...args) => {
+        receivedArgs = args;
+        return { id: `todo:${args[0].title}` };
+      });
       const result = await adapter.run({ title: "Hello" }, {
         flowId: "flow-server",
         attempt: 1,
         signal: new AbortController().signal,
       });
+      assert.deepEqual(result, { id: "todo:Hello" });
+      assert.deepEqual(receivedArgs, [{ title: "Hello" }]);
+    },
+  },
+  {
+    name: "server action adapter forwards only serializable context when asked",
+    run: async () => {
+      let receivedContext;
+      const adapter = createServerActionAdapter(async (input, context) => {
+        receivedContext = context;
+        return { id: `${context.flowId}:${input.title}` };
+      }, { forwardContext: true, name: "createThing" });
+      const result = await adapter.run({ title: "Hello" }, {
+        flowId: "flow-server",
+        attempt: 2,
+        signal: new AbortController().signal,
+      });
+      assert.equal(adapter.name, "createThing");
       assert.deepEqual(result, { id: "flow-server:Hello" });
+      // Must be a plain object without AbortSignal so React can serialize it.
+      assert.deepEqual(receivedContext, { flowId: "flow-server", attempt: 2 });
+      assert.equal(Object.getPrototypeOf(receivedContext), Object.prototype);
+    },
+  },
+  {
+    name: "runFlow does not retry or roll back when a post-success hook throws",
+    run: async () => {
+      let calls = 0;
+      const settled = [];
+      const store = createResourceStore({ "todos:list": [] });
+      const events = createMutationEventStore();
+      const flow = createFlow({
+        action: async function createTodo(input) {
+          calls += 1;
+          return { id: "todo:1", title: input.title };
+        },
+        optimistic: optimistic.insert({
+          target: "todos:list",
+          item: (input) => ({ id: `temp:${input.title}`, title: input.title, pending: true }),
+        }),
+        reconcile: {
+          target: "todos:list",
+          onSuccess: (current, result) => current.map((todo) => (
+            todo.title === result.title ? { ...todo, id: result.id, pending: false } : todo
+          )),
+        },
+        afterSuccess: () => {
+          throw new Error("analytics failed");
+        },
+        onSettled: ({ error, result }) => {
+          settled.push({ message: error?.message, result });
+        },
+      });
+      const result = await runFlow(flow, { title: "A" }, { store, events, retries: 2 });
+      assert.equal(calls, 1);
+      assert.equal(result.status, "error");
+      assert.equal(result.error.message, "analytics failed");
+      assert.equal(result.rolledBack, false);
+      assert.deepEqual(result.data, { id: "todo:1", title: "A" });
+      assert.deepEqual(store.get("todos:list"), [{ id: "todo:1", title: "A", pending: false }]);
+      assert.deepEqual(settled, [{ message: "analytics failed", result: { id: "todo:1", title: "A" } }]);
+      assert.deepEqual(events.getEvents().map((event) => event.type), [
+        "flow:start",
+        "flow:optimistic-applied",
+        "flow:reconciled",
+        "flow:error",
+      ]);
+      assert.equal(events.getEvents().at(-1).stage, "error");
+    },
+  },
+  {
+    name: "runFlow reports falsy rejections as errors via status",
+    run: async () => {
+      const flow = createFlow({
+        action: async () => {
+          throw undefined;
+        },
+      });
+      const result = await runFlow(flow, {});
+      assert.equal(result.status, "error");
+      assert.equal(result.cancelled, false);
+      assert.equal("data" in result, false);
+    },
+  },
+  {
+    name: "runFlow settles as an error when beforeRun throws, without calling the action",
+    run: async () => {
+      let calls = 0;
+      const hooks = [];
+      const store = createResourceStore({ "todos:list": ["existing"] });
+      const events = createMutationEventStore();
+      const flow = createFlow({
+        action: async () => {
+          calls += 1;
+          return "ok";
+        },
+        optimistic: { target: "todos:list", apply: (current) => [...current, "temp"] },
+        beforeRun: () => {
+          throw new Error("guard");
+        },
+        onError: () => hooks.push("onError"),
+        afterError: () => hooks.push("afterError"),
+        onSettled: ({ error }) => hooks.push(`onSettled:${error.message}`),
+      });
+      const result = await runFlow(flow, {}, { store, events });
+      assert.equal(calls, 0);
+      assert.equal(result.status, "error");
+      assert.equal(result.attempts, 0);
+      assert.equal(result.error.message, "guard");
+      assert.deepEqual(hooks, ["onError", "afterError", "onSettled:guard"]);
+      assert.deepEqual(store.get("todos:list"), ["existing"]);
+      assert.deepEqual(events.getEvents().map((event) => event.type), ["flow:error"]);
+    },
+  },
+  {
+    name: "runFlow collects error-hook failures without skipping onSettled",
+    run: async () => {
+      let settledCalled = false;
+      const flow = createFlow({
+        action: async () => {
+          throw new Error("boom");
+        },
+        onError: () => {
+          throw new Error("onError failed");
+        },
+        afterError: () => {
+          throw new Error("afterError failed");
+        },
+        onSettled: () => {
+          settledCalled = true;
+        },
+      });
+      const result = await runFlow(flow, {});
+      assert.equal(settledCalled, true);
+      assert.equal(result.status, "error");
+      assert.equal(result.error.message, "boom");
+      assert.deepEqual(result.hookErrors.map((error) => error.message), ["onError failed", "afterError failed"]);
+    },
+  },
+  {
+    name: "runFlow keeps success status when only onSettled throws",
+    run: async () => {
+      const flow = createFlow({
+        action: async () => "ok",
+        onSettled: () => {
+          throw new Error("settled failed");
+        },
+      });
+      const result = await runFlow(flow, {});
+      assert.equal(result.status, "success");
+      assert.equal(result.data, "ok");
+      assert.deepEqual(result.hookErrors.map((error) => error.message), ["settled failed"]);
+    },
+  },
+  {
+    name: "runFlow removes its abort listener from the caller signal",
+    run: async () => {
+      const controller = new AbortController();
+      let added = 0;
+      let removed = 0;
+      const originalAdd = controller.signal.addEventListener.bind(controller.signal);
+      const originalRemove = controller.signal.removeEventListener.bind(controller.signal);
+      controller.signal.addEventListener = (...args) => {
+        added += 1;
+        return originalAdd(...args);
+      };
+      controller.signal.removeEventListener = (...args) => {
+        removed += 1;
+        return originalRemove(...args);
+      };
+      const flow = createFlow({ action: async () => "ok" });
+      await runFlow(flow, {}, { signal: controller.signal });
+      await runFlow(flow, {}, { signal: controller.signal });
+      assert.equal(added, 2);
+      assert.equal(removed, 2);
+    },
+  },
+  {
+    name: "tags and paths builders are not thenable and serialize to entries",
+    run: async () => {
+      assert.equal(tags.todos.then, undefined);
+      assert.equal(paths.todos.then, undefined);
+      assert.equal(tags.todos[Symbol.iterator], undefined);
+      const awaited = await Promise.race([
+        (async () => {
+          await tags.todos;
+          return "settled";
+        })(),
+        new Promise((resolve) => setTimeout(() => resolve("hung"), 100)),
+      ]);
+      assert.equal(awaited, "settled");
+      assert.equal(JSON.stringify({ entry: tags.todos.list }), '{"entry":{"kind":"tag","value":"todos.list"}}');
+      assert.equal(JSON.stringify(paths.todos.byId("1")), '{"kind":"path","value":"/todos/byId/1"}');
+      assert.equal(tags.todos.list.value, "todos.list");
+      assert.equal(`${paths.todos}`, "/todos");
     },
   },
   {
@@ -418,7 +614,7 @@ const tests = [
       const testStore = createTestStore({ "todos:list": [] });
       const deferred = createDeferred();
       const flow = createFlow({
-        action: createServerActionAdapter(async (_input, context) => {
+        action: (async (_input, context) => {
           context.signal.addEventListener("abort", () => deferred.reject(createAbortError()), { once: true });
           return deferred.promise;
         }),
@@ -500,7 +696,7 @@ const tests = [
             throw new Error("temporary");
           }
           return { id: "ok" };
-        }),
+        }, { forwardContext: true }),
       });
       const result = await runFlow(flow, { title: "Retry" }, { events, retries: 1, flowId: "retry-flow" });
       assert.equal(calls, 2);
@@ -551,7 +747,7 @@ const tests = [
       const events = createMutationEventStore();
       const controller = new AbortController();
       const flow = createFlow({
-        action: createServerActionAdapter(async (_input, context) => {
+        action: (async (_input, context) => {
           context.signal.addEventListener("abort", () => deferred.reject(createAbortError()), { once: true });
           return deferred.promise;
         }),
@@ -748,7 +944,7 @@ const tests = [
       const deferredA = createDeferred();
       const deferredB = createDeferred();
       const flow = createFlow({
-        action: createServerActionAdapter(async (input, context) => {
+        action: (async (input, context) => {
           const deferred = context.flowId === "flow-a" ? deferredA : deferredB;
           context.signal.addEventListener("abort", () => deferred.reject(createAbortError()), { once: true });
           const result = await deferred.promise;
@@ -869,6 +1065,100 @@ const tests = [
       } finally {
         await rendered.cleanup();
       }
+    },
+  },
+  {
+    name: "useFlow reports falsy rejections as errors and clears pending",
+    run: async () => {
+      const flow = createFlow({
+        action: async () => {
+          throw undefined;
+        },
+      });
+      let mutation;
+      function Component() {
+        mutation = useFlow(flow);
+        return React.createElement("div", null, `${mutation.stage}:${mutation.pending}`);
+      }
+      const rendered = await renderWithRoot(Component);
+      try {
+        await act(async () => {
+          await mutation.run({});
+          await flush();
+        });
+        assert.equal(rendered.container.textContent, "error:false");
+      } finally {
+        await rendered.cleanup();
+      }
+    },
+  },
+  {
+    name: "useFlow reset aborts in-flight runs and ignores their late results",
+    run: async () => {
+      const deferred = createDeferred();
+      const flow = createFlow({
+        action: async (_input, context) => {
+          context.signal.addEventListener("abort", () => deferred.reject(createAbortError()), { once: true });
+          return deferred.promise;
+        },
+      });
+      let mutation;
+      function Component() {
+        mutation = useFlow(flow);
+        return React.createElement("div", null, `${mutation.stage}:${mutation.activeCount}`);
+      }
+      const rendered = await renderWithRoot(Component);
+      try {
+        let runPromise;
+        await act(async () => {
+          runPromise = mutation.run({});
+          await flush();
+        });
+        assert.equal(rendered.container.textContent, "running:1");
+        await act(async () => {
+          mutation.reset();
+          const result = await runPromise;
+          assert.equal(result.status, "cancelled");
+          await flush();
+        });
+        assert.equal(rendered.container.textContent, "idle:0");
+      } finally {
+        await rendered.cleanup();
+      }
+    },
+  },
+  {
+    name: "useFlow aborts in-flight runs on unmount and rolls back optimistic state",
+    run: async () => {
+      const store = createResourceStore({ "todos:list": [] });
+      const deferred = createDeferred();
+      const flow = createFlow({
+        action: async (_input, context) => {
+          context.signal.addEventListener("abort", () => deferred.reject(createAbortError()), { once: true });
+          return deferred.promise;
+        },
+        optimistic: optimistic.insert({
+          target: "todos:list",
+          item: (input) => ({ id: "temp", title: input.title }),
+        }),
+      });
+      let mutation;
+      function Component() {
+        mutation = useFlow(flow, { store });
+        return React.createElement("div", null, mutation.stage);
+      }
+      const rendered = await renderWithRoot(Component);
+      let runPromise;
+      await act(async () => {
+        runPromise = mutation.run({ title: "A" });
+        await flush();
+      });
+      assert.equal(rendered.container.textContent, "optimistic");
+      assert.equal(store.get("todos:list").length, 1);
+      await rendered.cleanup();
+      const result = await runPromise;
+      assert.equal(result.status, "cancelled");
+      assert.deepEqual(store.get("todos:list"), []);
     },
   },
   {

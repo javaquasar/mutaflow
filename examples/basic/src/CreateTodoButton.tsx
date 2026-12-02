@@ -12,7 +12,7 @@ export function CreateTodoButton() {
   async function handleCreate() {
     const result = await flow.run({ title: `Ship Mutaflow ${flow.activeCount + 1}` });
 
-    if (result.error) {
+    if (result.status === "error") {
       console.error("Failed to create todo", result.error);
       return;
     }

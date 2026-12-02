@@ -21,6 +21,7 @@ export type {
   FlowMiddlewareNext,
   FlowRunOptions,
   FlowRunResult,
+  FlowRunStatus,
   FlowSettledHookContext,
   FlowStage,
   FlowSuccessHookContext,

@@ -148,6 +148,8 @@ async function runWithMiddleware<TInput, TResult, TMeta extends FlowMeta>(
   return dispatch(0);
 }
 
+type EmittedEvent = Omit<MutationEvent, "flowName" | "timestamp" | "flowId" | "meta" | "input">;
+
 export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(
   flow: FlowDefinition<TInput, TResult, TMeta>,
   input: TInput,
@@ -155,275 +157,328 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
 ): Promise<FlowRunResult<TResult, TMeta>> {
   const action = resolveFlowAction(flow.config.action);
   const { store, events, signal, retries = 0 } = options;
+  const { optimistic, reconcile } = flow.config;
   const flowId = options.flowId ?? createFlowId();
-  const optimisticTarget = flow.config.optimistic?.target;
-  const reconcileTarget = flow.config.reconcile?.target;
-  const shouldApplyOptimistic = Boolean(
-    store && optimisticTarget && flow.config.optimistic?.apply,
-  );
+  const optimisticTarget = optimistic?.target;
+  const reconcileTarget = reconcile?.target;
   const controller = new AbortController();
   const meta = mergeMeta(flow.config.meta, options.meta);
+  const hookErrors: unknown[] = [];
+
+  let optimisticApplied = false;
+  let optimisticSnapshot: unknown;
+
+  const abortFromParent = () => controller.abort();
 
   if (signal) {
     if (signal.aborted) {
       controller.abort();
     } else {
-      signal.addEventListener("abort", () => controller.abort(), { once: true });
+      signal.addEventListener("abort", abortFromParent, { once: true });
     }
   }
 
-  let optimisticSnapshot: unknown;
-  let attempts = 0;
-
-  const initialContext: FlowBaseContext<TInput, TResult, TMeta> = {
-    flow,
-    input,
-    flowId,
-    attempt: 1,
-    signal: controller.signal,
-    meta,
-  };
-
-  if (flow.config.beforeRun) {
-    await flow.config.beforeRun(initialContext);
+  function emit(event: EmittedEvent) {
+    events?.emit(createEvent(flow, { flowId, meta, input, ...event }));
   }
 
-  events?.emit(createEvent(flow, {
-    type: "flow:start",
-    flowId,
-    attempt: 1,
-    stage: "running",
-    meta,
-    input,
-    target: optimisticTarget,
-  }));
-
-  if (shouldApplyOptimistic && store && optimisticTarget) {
-    optimisticSnapshot = store.get(optimisticTarget);
-    store.set(
-      optimisticTarget,
-      flow.config.optimistic?.apply?.(optimisticSnapshot, input),
-    );
-
-    events?.emit(createEvent(flow, {
-      type: "flow:optimistic-applied",
-      flowId,
-      attempt: 1,
-      stage: "optimistic",
-      meta,
-      input,
-      target: optimisticTarget,
-    }));
-  }
-
-  while (attempts <= retries) {
-    attempts += 1;
-
-    const attemptContext: FlowBaseContext<TInput, TResult, TMeta> = {
+  function contextFor(attempt: number): FlowBaseContext<TInput, TResult, TMeta> {
+    return {
       flow,
       input,
       flowId,
-      attempt: attempts,
+      attempt,
       signal: controller.signal,
       meta,
     };
+  }
+
+  /**
+   * Runs a user hook whose failure must not change the outcome of the flow
+   * or prevent the remaining hooks from running.
+   */
+  async function callHook(hook: () => unknown) {
+    try {
+      await hook();
+    } catch (hookError) {
+      hookErrors.push(hookError);
+    }
+  }
+
+  function buildResult(
+    fields: Omit<FlowRunResult<TResult, TMeta>, "flowId" | "meta" | "optimisticTarget" | "hookErrors">,
+  ): FlowRunResult<TResult, TMeta> {
+    return {
+      flowId,
+      ...fields,
+      optimisticTarget,
+      meta,
+      ...(hookErrors.length > 0 ? { hookErrors } : {}),
+    };
+  }
+
+  function rollbackOptimistic(error: unknown, cancelled: boolean, attempt: number): boolean {
+    if (!store || !optimisticTarget) {
+      return false;
+    }
+
+    if (optimistic?.rollback) {
+      try {
+        store.set(optimisticTarget, optimistic.rollback(store.get(optimisticTarget), input, error));
+      } catch (rollbackError) {
+        hookErrors.push(rollbackError);
+
+        if (!optimisticApplied) {
+          return false;
+        }
+
+        store.set(optimisticTarget, optimisticSnapshot);
+      }
+    } else if (optimisticApplied) {
+      store.set(optimisticTarget, optimisticSnapshot);
+    } else {
+      return false;
+    }
+
+    emit({
+      type: "flow:rolled-back",
+      attempt,
+      stage: cancelled ? "cancelled" : "rolled_back",
+      error,
+      target: optimisticTarget,
+    });
+
+    return true;
+  }
+
+  async function settleWithError(
+    error: unknown,
+    state: {
+      attempt: number;
+      attempts: number;
+      cancelled: boolean;
+      rolledBack: boolean;
+      data?: { value: TResult };
+    },
+  ): Promise<FlowRunResult<TResult, TMeta>> {
+    const { attempt, attempts, cancelled, rolledBack, data } = state;
+    const resultFields = data ? { result: data.value } : {};
+
+    if (cancelled) {
+      emit({
+        type: "flow:cancelled",
+        attempt,
+        stage: "cancelled",
+        error,
+        target: optimisticTarget,
+      });
+    }
+
+    await callHook(() => flow.config.onError?.({ input, error }));
+    await callHook(() => flow.config.afterError?.({ ...contextFor(attempt), error, cancelled }));
+
+    if (!cancelled) {
+      emit({
+        type: "flow:error",
+        attempt,
+        stage: rolledBack ? "rolled_back" : "error",
+        error,
+        target: optimisticTarget,
+        ...resultFields,
+      });
+    }
+
+    await callHook(() => flow.config.onSettled?.({
+      ...contextFor(attempt),
+      error,
+      cancelled,
+      ...resultFields,
+    }));
+
+    return buildResult({
+      status: cancelled ? "cancelled" : "error",
+      attempts,
+      cancelled,
+      rolledBack,
+      error,
+      ...(data ? { data: data.value } : {}),
+    });
+  }
+
+  try {
+    // Phase 1: preparation. Nothing has reached the server yet.
+    try {
+      // Only await when a hook exists, so optimistic state is applied synchronously
+      // within the runFlow() call when there is nothing to wait for.
+      if (flow.config.beforeRun) {
+        await flow.config.beforeRun(contextFor(1));
+      }
+
+      emit({
+        type: "flow:start",
+        attempt: 1,
+        stage: "running",
+        target: optimisticTarget,
+      });
+
+      if (store && optimisticTarget && optimistic?.apply) {
+        optimisticSnapshot = store.get(optimisticTarget);
+        const optimisticValue = optimistic.apply(optimisticSnapshot, input);
+        store.set(optimisticTarget, optimisticValue);
+        optimisticApplied = true;
+
+        emit({
+          type: "flow:optimistic-applied",
+          attempt: 1,
+          stage: "optimistic",
+          target: optimisticTarget,
+        });
+      }
+    } catch (error) {
+      return await settleWithError(error, {
+        attempt: 1,
+        attempts: 0,
+        cancelled: controller.signal.aborted || isAbortError(error),
+        rolledBack: false,
+      });
+    }
+
+    // Phase 2: the action. Only this phase is retried and rolled back.
+    let attempts = 0;
+    let data!: TResult;
+
+    for (;;) {
+      attempts += 1;
+      const attempt = attempts;
+
+      try {
+        if (controller.signal.aborted) {
+          throw createAbortError();
+        }
+
+        data = await runWithMiddleware(
+          flow.config.middleware ?? [],
+          contextFor(attempt),
+          () => action(input, {
+            flowId,
+            attempt,
+            signal: controller.signal,
+          }),
+        );
+        break;
+      } catch (error) {
+        const cancelled = controller.signal.aborted || isAbortError(error);
+
+        if (!cancelled && attempt <= retries) {
+          emit({
+            type: "flow:retrying",
+            attempt,
+            stage: "running",
+            error,
+            target: optimisticTarget,
+          });
+          continue;
+        }
+
+        const rolledBack = rollbackOptimistic(error, cancelled, attempt);
+
+        return await settleWithError(error, {
+          attempt,
+          attempts,
+          cancelled,
+          rolledBack,
+        });
+      }
+    }
+
+    // Phase 3: post-success processing. The mutation is already committed on
+    // the server, so failures here are never retried and never roll back.
+    let invalidations: InvalidateEntry[];
+    let consistency: ConsistencyPreset | undefined;
+    let redirectTo: string | undefined;
 
     try {
-      if (controller.signal.aborted) {
-        throw createAbortError();
-      }
+      const directInvalidations = resolveInvalidations(flow, input, data);
+      consistency = resolveConsistency(flow, input, data);
+      invalidations = mergeInvalidations(directInvalidations, consistency);
+      redirectTo = resolveRedirect(flow, input, data);
 
-      const result = await runWithMiddleware(
-        flow.config.middleware ?? [],
-        attemptContext,
-        () => action(input, {
-          flowId,
-          attempt: attempts,
-          signal: controller.signal,
-        }),
-      );
-      const directInvalidations = resolveInvalidations(flow, input, result);
-      const consistency = resolveConsistency(flow, input, result);
-      const invalidations = mergeInvalidations(directInvalidations, consistency);
-      const redirectTo = resolveRedirect(flow, input, result);
+      if (store && reconcileTarget && reconcile?.onSuccess) {
+        store.set(reconcileTarget, reconcile.onSuccess(store.get(reconcileTarget), data));
 
-      if (store && reconcileTarget && flow.config.reconcile?.onSuccess) {
-        const current = store.get(reconcileTarget);
-        store.set(reconcileTarget, flow.config.reconcile.onSuccess(current, result));
-
-        events?.emit(createEvent(flow, {
+        emit({
           type: "flow:reconciled",
-          flowId,
           attempt: attempts,
           stage: "success",
-          meta,
-          input,
-          result,
+          result: data,
           target: reconcileTarget,
-        }));
-      } else if (store && optimisticTarget && flow.config.optimistic?.onSuccess) {
-        const current = store.get(optimisticTarget);
-        store.set(
-          optimisticTarget,
-          flow.config.optimistic.onSuccess(current, result, input),
-        );
+        });
+      } else if (store && optimisticTarget && optimistic?.onSuccess) {
+        store.set(optimisticTarget, optimistic.onSuccess(store.get(optimisticTarget), data, input));
 
-        events?.emit(createEvent(flow, {
+        emit({
           type: "flow:reconciled",
-          flowId,
           attempt: attempts,
           stage: "success",
-          meta,
-          input,
-          result,
+          result: data,
           target: optimisticTarget,
-        }));
+        });
       }
 
-      await flow.config.onSuccess?.({ input, result });
+      await flow.config.onSuccess?.({ input, result: data });
 
       const successContext: FlowSuccessHookContext<TInput, TResult, TMeta> = {
-        ...attemptContext,
-        result,
+        ...contextFor(attempts),
+        result: data,
         invalidations,
         consistency,
         redirectTo,
       };
 
       await flow.config.afterSuccess?.(successContext);
-
-      events?.emit(createEvent(flow, {
-        type: "flow:success",
-        flowId,
+    } catch (error) {
+      return await settleWithError(error, {
         attempt: attempts,
-        stage: "success",
-        meta,
-        input,
-        result,
-        target: reconcileTarget ?? optimisticTarget,
-        invalidations,
-        consistency,
-        redirectTo,
-      }));
-
-      const settledContext: FlowSettledHookContext<TInput, TResult, TMeta> = {
-        ...attemptContext,
-        result,
-        cancelled: false,
-        invalidations,
-        consistency,
-        redirectTo,
-      };
-
-      await flow.config.onSettled?.(settledContext);
-
-      return {
-        flowId,
         attempts,
         cancelled: false,
-        data: result,
-        invalidations,
-        consistency,
-        redirectTo,
-        optimisticTarget,
-        meta,
-      };
-    } catch (caughtError) {
-      const cancelled = controller.signal.aborted || isAbortError(caughtError);
-      const shouldRetry = !cancelled && attempts <= retries;
-
-      if (shouldRetry) {
-        events?.emit(createEvent(flow, {
-          type: "flow:retrying",
-          flowId,
-          attempt: attempts,
-          stage: "running",
-          meta,
-          input,
-          error: caughtError,
-          target: optimisticTarget,
-        }));
-        continue;
-      }
-
-      if (store && optimisticTarget) {
-        if (flow.config.optimistic?.rollback) {
-          const current = store.get(optimisticTarget);
-          store.set(
-            optimisticTarget,
-            flow.config.optimistic.rollback(current, input, caughtError),
-          );
-        } else if (shouldApplyOptimistic) {
-          store.set(optimisticTarget, optimisticSnapshot);
-        }
-
-        events?.emit(createEvent(flow, {
-          type: "flow:rolled-back",
-          flowId,
-          attempt: attempts,
-          stage: cancelled ? "cancelled" : "rolled_back",
-          meta,
-          input,
-          error: caughtError,
-          target: optimisticTarget,
-        }));
-      }
-
-      if (cancelled) {
-        events?.emit(createEvent(flow, {
-          type: "flow:cancelled",
-          flowId,
-          attempt: attempts,
-          stage: "cancelled",
-          meta,
-          input,
-          error: caughtError,
-          target: optimisticTarget,
-        }));
-      }
-
-      await flow.config.onError?.({ input, error: caughtError });
-      await flow.config.afterError?.({
-        ...attemptContext,
-        error: caughtError,
-        cancelled,
+        rolledBack: false,
+        data: { value: data },
       });
-
-      if (!cancelled) {
-        events?.emit(createEvent(flow, {
-          type: "flow:error",
-          flowId,
-          attempt: attempts,
-          stage: flow.config.optimistic ? "rolled_back" : "error",
-          meta,
-          input,
-          error: caughtError,
-          target: optimisticTarget,
-        }));
-      }
-
-      await flow.config.onSettled?.({
-        ...attemptContext,
-        error: caughtError,
-        cancelled,
-      });
-
-      return {
-        flowId,
-        attempts,
-        cancelled,
-        error: caughtError,
-        optimisticTarget,
-        meta,
-      };
     }
-  }
 
-  return {
-    flowId,
-    attempts,
-    cancelled: false,
-    optimisticTarget,
-    meta,
-  };
+    emit({
+      type: "flow:success",
+      attempt: attempts,
+      stage: "success",
+      result: data,
+      target: reconcileTarget ?? optimisticTarget,
+      invalidations,
+      consistency,
+      redirectTo,
+    });
+
+    const settledContext: FlowSettledHookContext<TInput, TResult, TMeta> = {
+      ...contextFor(attempts),
+      result: data,
+      cancelled: false,
+      invalidations,
+      consistency,
+      redirectTo,
+    };
+
+    await callHook(() => flow.config.onSettled?.(settledContext));
+
+    return buildResult({
+      status: "success",
+      attempts,
+      cancelled: false,
+      rolledBack: false,
+      data,
+      invalidations,
+      consistency,
+      redirectTo,
+    });
+  } finally {
+    signal?.removeEventListener("abort", abortFromParent);
+  }
 }

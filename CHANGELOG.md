@@ -2,6 +2,31 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+Runtime correctness fixes.
+
+### Fixed
+
+- `runFlow` no longer re-runs the action or rolls back optimistic state when a post-success step (`invalidate`, `consistency`, `redirect`, `reconcile`, `onSuccess`, `afterSuccess`) throws. Only the action and its middleware are retried. The run settles with `status: "error"` and keeps `data`, because the server-side mutation already happened.
+- `runFlow` no longer rejects when `beforeRun` or `optimistic.apply` throws: the run settles as an error without calling the action, and `onError`, `afterError` and `onSettled` still run.
+- Errors thrown by `onError`, `afterError`, `onSettled`, or `optimistic.rollback` no longer skip the remaining hooks or reject `runFlow`. They are collected in `result.hookErrors`.
+- An action that rejects with a falsy value (`throw undefined`) is now reported as an error instead of a success.
+- `runFlow` removes its `abort` listener from the caller-provided `signal` when it settles.
+- `useFlow` always clears `pending` for a finished run, aborts in-flight runs on unmount and on `reset()`, ignores results of runs started before `reset()`, shows the `optimistic` stage while an optimistic update is applied, and `cancel()` without arguments targets the latest run.
+- `tags` and `paths` builders are no longer thenable (`await tags.todos` used to hang) and serialize to `{ kind, value }` with `JSON.stringify`.
+- `createServerActionAdapter` now calls the action as `action(input)`. It used to pass `{ flowId, attempt, signal }` as a second argument, which React cannot serialize across the Server Action boundary.
+
+### Added
+
+- `FlowRunResult.status` (`"success" | "error" | "cancelled"`), `FlowRunResult.rolledBack`, and `FlowRunResult.hookErrors`.
+- `createServerActionAdapter(action, { forwardContext: true })` forwards the serializable `{ flowId, attempt }` context. `name` can also be set through the options.
+
+### Changed
+
+- The `flow:error` event stage is now `"rolled_back"` only when optimistic state was actually rolled back. Previously it was `"rolled_back"` whenever the flow had an `optimistic` config.
+- `@mutaflow/testkit` `expectRollback` and `expectReconciled` check `result.status`.
+
 ## 0.1.2
 
 Documentation and consumer-demo polish across the Mutaflow ecosystem.

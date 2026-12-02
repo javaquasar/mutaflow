@@ -19,6 +19,8 @@ type BuilderProxy = ((...args: unknown[]) => BuilderResult) & {
 
 export type InvalidationRegistryShape = Record<string, unknown>;
 
+const reservedBuilderKeys = new Set(["then", "catch", "finally", "$$typeof", "asymmetricMatch"]);
+
 function createBuilder(kind: "tag" | "path", segments: string[] = []): BuilderProxy {
   const buildValue = (nextSegments: string[]): BuilderResult => ({
     kind,
@@ -44,7 +46,18 @@ function createBuilder(kind: "tag" | "path", segments: string[] = []): BuilderPr
         return () => buildValue(segments).value;
       }
 
-      return createBuilder(kind, [...segments, String(property)]);
+      if (property === "toJSON") {
+        return () => buildValue(segments);
+      }
+
+      // Symbols and protocol keys must not turn into new path segments:
+      // a `then` function would make every builder look like a Promise
+      // (so `await tags.todos` would never settle), and `$$typeof` is probed by React.
+      if (typeof property === "symbol" || reservedBuilderKeys.has(property)) {
+        return undefined;
+      }
+
+      return createBuilder(kind, [...segments, property]);
     },
     apply(_target, _thisArg, args: unknown[]) {
       return buildValue([
@@ -129,3 +142,5 @@ export function createInvalidationRegistry<T extends InvalidationRegistryShape>(
 ): T {
   return registry;
 }
+
+export type { ServerActionAdapterOptions, ServerActionContext } from "./adapters.js";

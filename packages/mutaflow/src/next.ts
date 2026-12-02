@@ -12,3 +12,4 @@ export {
   isNextSafeActionError,
   NextSafeActionError,
 } from "./next/adapters.js";
+export type { ServerActionAdapterOptions, ServerActionContext } from "./next/adapters.js";
