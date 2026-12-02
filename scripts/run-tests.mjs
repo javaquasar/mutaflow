@@ -9,6 +9,9 @@ import { defineFlowContract, resolveFlowContract } from "../packages/mutaflow/di
 import { createFlow } from "../packages/mutaflow/dist/core/createFlow.js";
 import { createMutationEventStore } from "../packages/mutaflow/dist/core/events.js";
 import { serializeMutationEvent } from "../packages/mutaflow/dist/core/serialize.js";
+import { formDataToObject, formParser, isFlowFormValidationError } from "../packages/mutaflow/dist/core/form.js";
+import { useFlowForm } from "../packages/mutaflow/dist/react/useFlowForm.js";
+import { z } from "zod";
 import { createOpenTelemetrySink } from "../packages/mutaflow/dist/otel.js";
 import { createSentrySink } from "../packages/mutaflow/dist/sentry.js";
 import { runFlow } from "../packages/mutaflow/dist/core/runFlow.js";
@@ -1786,6 +1789,200 @@ const tests = [
 
       const log = serializeEventLog([event]);
       assert.equal(log[0].error.message, "Title is required");
+    },
+  },
+  {
+    name: "formParser validates FormData with a Standard Schema and reports field and form errors",
+    run: async () => {
+      const schema = z
+        .object({
+          title: z.string().trim().min(1, "Title is required"),
+          tags: z.array(z.string()).default([]),
+        })
+        .refine((value) => value.title !== "forbidden", { message: "Not allowed" });
+      const parse = formParser(schema);
+
+      const valid = new FormData();
+      valid.append("title", "  Ship it ");
+      valid.append("tags", "a");
+      valid.append("tags", "b");
+      valid.append("$ACTION_ID_abc", "");
+      assert.deepEqual(formDataToObject(valid), { title: "  Ship it ", tags: ["a", "b"] });
+      assert.deepEqual(await parse(valid), { title: "Ship it", tags: ["a", "b"] });
+
+      const empty = new FormData();
+      empty.append("title", " ");
+      const fieldError = await parse(empty).catch((error) => error);
+      assert.equal(isFlowFormValidationError(fieldError), true);
+      assert.deepEqual(fieldError.fieldErrors, { title: ["Title is required"] });
+
+      const forbidden = new FormData();
+      forbidden.append("title", "forbidden");
+      const formError = await parse(forbidden).catch((error) => error);
+      assert.deepEqual(formError.formErrors, ["Not allowed"]);
+      assert.deepEqual(formError.fieldErrors, {});
+    },
+  },
+  {
+    name: "useFlowForm submits a form through useActionState with optimistic state and field errors",
+    run: async () => {
+      const previousFormData = globalThis.FormData;
+      globalThis.FormData = dom.window.FormData;
+      const events = createMutationEventStore();
+      const calls = [];
+      let deferred = createDeferred();
+      let form;
+      const flow = createFlow({
+        action: async function createTodo(input) {
+          calls.push(input);
+          return deferred.promise;
+        },
+        optimistic: optimistic.insert({
+          position: "start",
+          item: (input) => ({ id: `temp:${input.title}`, title: input.title }),
+        }),
+      });
+      const serverTodos = [{ id: "todo-0", title: "Existing" }];
+      function TodoForm() {
+        form = useFlowForm(flow, {
+          parse: formParser(z.object({ title: z.string().trim().min(1, "Title is required") })),
+          state: serverTodos,
+          events,
+        });
+        return React.createElement(
+          "form",
+          { action: form.action },
+          React.createElement("input", { name: "title", defaultValue: form.values.title ?? "" }),
+          React.createElement(
+            "output",
+            null,
+            [
+              form.formState.status,
+              form.stage,
+              String(form.pending),
+              form.state.map((todo) => todo.id).join(","),
+              form.fieldErrors.title?.join(";") ?? "",
+              form.formErrors.join(";"),
+            ].join("|"),
+          ),
+        );
+      }
+      const rendered = await renderWithRoot(TodoForm);
+      const output = () => rendered.container.querySelector("output").textContent;
+      const formElement = rendered.container.querySelector("form");
+      const input = () => rendered.container.querySelector("input");
+      async function submit(value) {
+        await act(async () => {
+          input().value = value;
+          formElement.requestSubmit();
+          await flush();
+        });
+      }
+
+      try {
+        // Client-side validation: the flow does not run and the typed value is kept.
+        await submit("   ");
+        assert.equal(output(), "invalid|idle|false|todo-0|Title is required|");
+        assert.equal(calls.length, 0);
+        assert.equal(input().value, "   ");
+        assert.equal(events.getEvents().length, 0);
+
+        // Success: the optimistic item shows while the action is pending.
+        await submit("Write docs");
+        assert.equal(output(), "invalid|optimistic|true|temp:Write docs,todo-0|Title is required|");
+        await act(async () => {
+          deferred.resolve({ id: "todo-1", title: "Write docs" });
+          await flush();
+        });
+        assert.equal(output(), "success|success|false|todo-0||");
+        assert.equal(form.formState.result.id, "todo-1");
+        assert.equal(input().value, "");
+        assert.deepEqual(calls, [{ title: "Write docs" }]);
+
+        // Server-side validation errors (next-safe-action flattened shape) map to fields.
+        deferred = createDeferred();
+        await submit("Taken");
+        await act(async () => {
+          deferred.reject(new NextSafeActionError(
+            "Validation failed",
+            { validationErrors: { formErrors: ["Try again"], fieldErrors: { title: ["Title already exists"] } } },
+            "validation",
+          ));
+          await flush();
+        });
+        assert.equal(output(), "invalid|rolled_back|false|todo-0|Title already exists|Try again");
+        assert.equal(input().value, "Taken");
+
+        // Other failures are reported as errors, not field errors.
+        deferred = createDeferred();
+        await submit("Boom");
+        await act(async () => {
+          deferred.reject(new Error("Server unavailable"));
+          await flush();
+        });
+        assert.equal(output(), "error|rolled_back|false|todo-0||");
+        assert.equal(form.formState.error.message, "Server unavailable");
+        assert.equal(input().value, "Boom");
+      } finally {
+        await rendered.cleanup();
+        globalThis.FormData = previousFormData;
+      }
+    },
+  },
+  {
+    name: "useFlowForm maps formatted validation errors and custom errors through mapError",
+    run: async () => {
+      const previousFormData = globalThis.FormData;
+      globalThis.FormData = dom.window.FormData;
+      let form;
+      const flow = createFlow({
+        action: async function updateProfile(input) {
+          if (input.name === "formatted") {
+            throw new NextSafeActionError(
+              "Validation failed",
+              { validationErrors: { _errors: ["Profile is locked"], name: { _errors: ["Name is taken"] } } },
+              "validation",
+            );
+          }
+          throw Object.assign(new Error("Conflict"), { field: "name" });
+        },
+      });
+      function ProfileForm() {
+        form = useFlowForm(flow, {
+          parse: (formData) => ({ name: String(formData.get("name") ?? "") }),
+          mapError: (error) => (error?.field ? { fieldErrors: { [error.field]: [error.message] } } : undefined),
+        });
+        return React.createElement(
+          "form",
+          { action: form.action },
+          React.createElement("input", { name: "name", defaultValue: form.values.name ?? "" }),
+        );
+      }
+      const rendered = await renderWithRoot(ProfileForm);
+      const formElement = rendered.container.querySelector("form");
+      async function submit(value) {
+        await act(async () => {
+          rendered.container.querySelector("input").value = value;
+          formElement.requestSubmit();
+          await flush();
+          await flush();
+        });
+      }
+
+      try {
+        await submit("formatted");
+        assert.equal(form.formState.status, "invalid");
+        assert.deepEqual(form.fieldErrors, { name: ["Name is taken"] });
+        assert.deepEqual(form.formErrors, ["Profile is locked"]);
+
+        await submit("custom");
+        assert.equal(form.formState.status, "invalid");
+        assert.deepEqual(form.fieldErrors, { name: ["Conflict"] });
+        assert.equal(form.state, undefined);
+      } finally {
+        await rendered.cleanup();
+        globalThis.FormData = previousFormData;
+      }
     },
   },
 ];

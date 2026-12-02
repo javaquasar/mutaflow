@@ -7,7 +7,7 @@ A full App Router example for Mutaflow.
 - real Next.js App Router structure
 - a real server action in [app/actions.ts](app/actions.ts)
 - a shared flow contract in [lib/todo-contract.ts](lib/todo-contract.ts): the server action applies it with `withFlowContract`, and the client flow reports the same invalidations
-- optimistic UI through `useOptimisticFlow` in [app/_components/TodoExperience.tsx](app/_components/TodoExperience.tsx): the todo list comes from the Server Component, and the optimistic item is layered on top with React `useOptimistic`
+- a form submitted through `useFlowForm` in [app/_components/TodoExperience.tsx](app/_components/TodoExperience.tsx): `<form action>` with `useActionState`, a field error for an empty title, and optimistic UI. The todo list comes from the Server Component, and the optimistic item is layered on top with React `useOptimistic`
 - the list is cached with the `todos.list` tag ([lib/data.ts](lib/data.ts)), which the contract revalidates, so the real todo replaces the optimistic one in the same transition
 - a flow defined in [lib/flows.ts](lib/flows.ts)
 - a reusable invalidation registry built on `mutaflow/next`

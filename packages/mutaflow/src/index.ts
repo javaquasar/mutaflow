@@ -4,6 +4,8 @@ export { createFlow } from "./core/createFlow.js";
 export { defineResource } from "./core/resource.js";
 export { createMutationEventStore } from "./core/events.js";
 export { serializeMutationEvent } from "./core/serialize.js";
+export { FlowFormValidationError, formDataToObject, formParser, isFlowFormValidationError, issuesToFormErrors } from "./core/form.js";
+export type { FormFieldErrors, StandardSchemaIssue, StandardSchemaLike, StandardSchemaResult } from "./core/form.js";
 export type { SerializedError, SerializedMutationEvent, SerializeMutationEventOptions } from "./core/serialize.js";
 export { runFlow } from "./core/runFlow.js";
 export { createResourceStore } from "./core/store.js";
@@ -21,6 +23,9 @@ export type {
   FlowContract,
   FlowDefinition,
   FlowErrorHookContext,
+  FlowFieldErrors,
+  FlowFormState,
+  FlowFormStatus,
   FlowMeta,
   FlowMiddleware,
   FlowMiddlewareContext,
@@ -31,6 +36,7 @@ export type {
   FlowSettledHookContext,
   FlowStage,
   FlowSuccessHookContext,
+  FormFieldName,
   InvalidateEntry,
   MutationEvent,
   MutationEventListener,
@@ -49,6 +55,8 @@ export type {
   ResourceListener,
   ResourceStore,
   SuccessContext,
+  UseFlowFormOptions,
+  UseFlowFormResult,
   UseFlowOptions,
   UseFlowResult,
   UseFlowRunOptions,
