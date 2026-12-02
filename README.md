@@ -110,7 +110,7 @@ export function Posts({ posts }: { posts: Post[] }) {
 - `createFlow`, `runFlow`, `useFlow`, `useOptimisticFlow`
 - optimistic UI on top of Server Component data through React `useOptimistic`, with no client store to hydrate
 - flow contracts: cache invalidations declared once and applied by the server action via `withFlowContract`
-- optimistic resources with rollback and reconcile
+- optimistic resources with rollback and reconcile, typed through `defineResource<T>(key)`
 - lifecycle hooks and middleware
 - `mutaflow/next`, `mutaflow/next/server`, and `mutaflow/next-safe-action`
 - `@mutaflow/devtools`

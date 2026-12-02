@@ -1,10 +1,12 @@
 export { resolveFlowAction, isFlowActionAdapter } from "./core/action.js";
 export { defineFlowContract, resolveFlowContract } from "./core/contract.js";
 export { createFlow } from "./core/createFlow.js";
+export { defineResource } from "./core/resource.js";
 export { createMutationEventStore } from "./core/events.js";
 export { runFlow } from "./core/runFlow.js";
 export { createResourceStore } from "./core/store.js";
 export { optimistic } from "./optimistic.js";
+export type { OptimisticPatch } from "./optimistic.js";
 export type {
   ConsistencyPreset,
   ConsistencyStrategy,
@@ -39,6 +41,7 @@ export type {
   OptimisticConfig,
   ReconcileConfig,
   ResolvedFlowContract,
+  ResourceKey,
   ResourceListener,
   ResourceStore,
   SuccessContext,

@@ -52,7 +52,19 @@ Mutaflow can keep optimistic state in one of two places.
 
 **Resource store.** `createResourceStore` plus `useFlow(flow, { store })` keeps optimistic state in a Mutaflow-owned client store with explicit `rollback` and `reconcile`. Use it when the data does not come from Server Components, for example in client-only state or outside React.
 
-Resource store keys look like:
+Resource store keys are strings. Declare them with `defineResource` to give them a value type:
+
+```ts
+export const todosResource = defineResource<Todo[]>("todos:list");
+
+store.get(todosResource);                  // Todo[] | undefined
+optimistic.insert({ target: todosResource, item: (input) => ({ ... }) }); // item must be a Todo
+reconcile: { target: todosResource, onSuccess: (current, result) => current.map(...) }, // current: Todo[]
+```
+
+The type flows into `store.get/set/update`, `useResource`, `optimistic.*`, `reconcile`, and testkit assertions. `useOptimisticFlow` checks that the state you pass matches the flow. Plain string keys still work and stay untyped.
+
+Typical keys:
 
 Examples:
 

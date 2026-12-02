@@ -7,13 +7,17 @@ import {
 import type {
   FlowConfig,
   FlowDefinition,
+  FlowMeta,
   NextSafeActionAdapterOptions,
   NextSafeActionErrorKind,
   NextSafeActionLike,
   NextSafeActionResult,
 } from "../types.js";
 
-export type NextSafeActionFlowConfig<TInput, TResult> = Omit<FlowConfig<TInput, TResult>, "action"> & {
+export type NextSafeActionFlowConfig<TInput, TResult, TState = any, TReconcileState = TState> = Omit<
+  FlowConfig<TInput, TResult, FlowMeta, TState, TReconcileState>,
+  "action"
+> & {
   action: NextSafeActionLike<TInput, TResult>;
   adapter?: NextSafeActionAdapterOptions;
 };
@@ -27,9 +31,9 @@ export function nextSafeAction<TInput, TResult>(
   return createNextSafeActionAdapter(action, options);
 }
 
-export function createNextSafeActionFlow<TInput, TResult>(
-  config: NextSafeActionFlowConfig<TInput, TResult>,
-): FlowDefinition<TInput, TResult> {
+export function createNextSafeActionFlow<TInput, TResult, TState = any, TReconcileState = TState>(
+  config: NextSafeActionFlowConfig<TInput, TResult, TState, TReconcileState>,
+): FlowDefinition<TInput, TResult, FlowMeta, TState> {
   const { action, adapter, ...rest } = config;
   return createFlow({
     ...rest,

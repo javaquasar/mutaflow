@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false
+  },
+  "include": [
+    "./**/*.ts",
+    "../../examples/basic/src/**/*.ts",
+    "../../examples/basic/src/**/*.tsx"
+  ]
+}

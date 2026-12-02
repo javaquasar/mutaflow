@@ -1,10 +1,11 @@
 import { createTestStore, expectEvents, expectReconciled, runFlowAndCollectEvents } from "@mutaflow/testkit";
 
+import { todosResource } from "./createTodoFlow";
 import { createTodoSafeFlow } from "./createTodoSafeActionFlow";
 
 async function verifyCreateTodoSafeFlow() {
   const testStore = createTestStore({
-    "todos:list": [],
+    [todosResource]: [],
   });
 
   const run = await runFlowAndCollectEvents(
@@ -20,7 +21,7 @@ async function verifyCreateTodoSafeFlow() {
     "flow:success",
   ]);
 
-  expectReconciled(run, "todos:list", [
+  expectReconciled(run, todosResource, [
     { id: "safe-ship-mutaflow", title: "Ship Mutaflow", pending: false },
   ]);
 }

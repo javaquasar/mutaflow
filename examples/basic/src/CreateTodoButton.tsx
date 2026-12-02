@@ -1,11 +1,11 @@
 import { useFlow, useFlowState, useMutationEvents, useResource } from "mutaflow/react";
 
-import { createTodoFlow } from "./createTodoFlow";
+import { createTodoFlow, todosResource } from "./createTodoFlow";
 import { events, store } from "./store";
 
 export function CreateTodoButton() {
   const flow = useFlow(createTodoFlow, { store, events, retries: 1 });
-  const todos = useResource("todos:list", store) ?? [];
+  const todos = useResource(todosResource, store) ?? [];
   const flowState = useFlowState(events, "createTodo");
   const mutationEvents = useMutationEvents(events);
 
@@ -17,7 +17,7 @@ export function CreateTodoButton() {
       return;
     }
 
-    console.log("Todos", store.get("todos:list"));
+    console.log("Todos", store.get(todosResource));
     console.log("Events", events.getEvents());
     console.log("Invalidations", result.invalidations);
     console.log("Redirect", result.redirectTo);

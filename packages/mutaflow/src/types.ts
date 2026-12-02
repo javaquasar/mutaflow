@@ -36,14 +36,26 @@ export type ErrorContext<TInput> = {
 
 export type ResourceListener = () => void;
 
+declare const resourceValueType: unique symbol;
+
+/**
+ * A resource key that carries the type of its value. At runtime it is the plain
+ * string, so it works anywhere a key is expected (store, events, devtools).
+ * Create one with `defineResource<Todo[]>("todos:list")`.
+ *
+ * Plain strings are still accepted wherever a `ResourceKey` is expected;
+ * they simply carry no value type.
+ */
+export type ResourceKey<TValue> = string & { readonly [resourceValueType]?: TValue };
+
 export type ResourceStore = {
-  register: <TValue>(target: string, initialValue: TValue) => void;
-  has: (target: string) => boolean;
-  get: <TValue>(target: string) => TValue | undefined;
-  set: <TValue>(target: string, value: TValue) => TValue;
-  update: <TValue>(target: string, updater: (current: TValue | undefined) => TValue) => TValue;
-  subscribe: (target: string, listener: ResourceListener) => () => void;
-  snapshot: () => Record<string, unknown>;
+  register<TValue>(target: ResourceKey<TValue>, initialValue: TValue): void;
+  has(target: string): boolean;
+  get<TValue>(target: ResourceKey<TValue>): TValue | undefined;
+  set<TValue>(target: ResourceKey<TValue>, value: TValue): TValue;
+  update<TValue>(target: ResourceKey<TValue>, updater: (current: TValue | undefined) => TValue): TValue;
+  subscribe(target: string, listener: ResourceListener): () => void;
+  snapshot(): Record<string, unknown>;
 };
 
 export type MutationEventType =
@@ -118,16 +130,24 @@ export type NextSafeActionAdapterOptions = {
   name?: string;
 };
 
-export type OptimisticConfig<TInput, TResult> = {
-  target?: string;
-  apply?: (current: unknown, input: TInput) => unknown;
-  rollback?: (current: unknown, input: TInput, error: unknown) => unknown;
-  onSuccess?: (current: unknown, result: TResult, input: TInput) => unknown;
+/**
+ * `TState` is the type of the optimistic resource. It is inferred from a typed
+ * `target` (`defineResource<Todo[]>(...)`) or from the state passed to
+ * `useOptimisticFlow`. Without either, it stays `any` (the untyped behavior).
+ *
+ * Callbacks use method syntax on purpose: it keeps a flow over `Todo[]` usable
+ * wherever a flow over an unspecified state is accepted (`runFlow`, `useFlow`).
+ */
+export type OptimisticConfig<TInput, TResult, TState = any> = {
+  target?: ResourceKey<TState>;
+  apply?(current: TState, input: TInput): TState;
+  rollback?(current: TState, input: TInput, error: unknown): TState;
+  onSuccess?(current: TState, result: TResult, input: TInput): TState;
 };
 
-export type ReconcileConfig<TResult> = {
-  target?: string;
-  onSuccess?: (current: unknown, result: TResult) => unknown;
+export type ReconcileConfig<TResult, TState = any> = {
+  target?: ResourceKey<TState>;
+  onSuccess?(current: TState, result: TResult): TState;
 };
 
 export type FlowBaseContext<TInput, TResult, TMeta extends FlowMeta = FlowMeta> = {
@@ -173,12 +193,18 @@ export type FlowSettledHookContext<TInput, TResult, TMeta extends FlowMeta = Flo
     redirectTo?: string;
   };
 
-export type FlowConfig<TInput, TResult, TMeta extends FlowMeta = FlowMeta> = {
+export type FlowConfig<
+  TInput,
+  TResult,
+  TMeta extends FlowMeta = FlowMeta,
+  TState = any,
+  TReconcileState = TState,
+> = {
   action: FlowAction<TInput, TResult> | FlowActionAdapter<TInput, TResult>;
   meta?: TMeta;
   middleware?: FlowMiddleware<TInput, TResult, TMeta>[];
-  optimistic?: OptimisticConfig<TInput, TResult>;
-  reconcile?: ReconcileConfig<TResult>;
+  optimistic?: OptimisticConfig<TInput, TResult, TState>;
+  reconcile?: ReconcileConfig<TResult, TReconcileState>;
   invalidate?: InvalidateEntry[] | ((ctx: SuccessContext<TInput, TResult>) => InvalidateEntry[]);
   consistency?: ConsistencyPreset | ((ctx: SuccessContext<TInput, TResult>) => ConsistencyPreset);
   redirect?: string | ((ctx: SuccessContext<TInput, TResult>) => string | void);
@@ -204,9 +230,9 @@ export type ResolvedFlowContract = {
   consistency?: ConsistencyPreset;
 };
 
-export type FlowDefinition<TInput, TResult, TMeta extends FlowMeta = FlowMeta> = {
+export type FlowDefinition<TInput, TResult, TMeta extends FlowMeta = FlowMeta, TState = any> = {
   kind: "mutaflow.flow";
-  config: FlowConfig<TInput, TResult, TMeta>;
+  config: FlowConfig<TInput, TResult, TMeta, TState, any>;
 };
 
 export type FlowRunOptions<TMeta extends FlowMeta = FlowMeta> = {
