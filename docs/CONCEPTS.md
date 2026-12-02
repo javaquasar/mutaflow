@@ -204,6 +204,30 @@ function NewTodo({ todos }: { todos: Todo[] }) {
 
 The flow runs on the client, so the form needs JavaScript. Submissions run one after another, like any `useActionState` action.
 
+## Expected Failures From Server Actions
+
+In production, Next.js replaces the message of an error thrown by a Server Action with a generic one. Field errors and messages such as "this title already exists" never reach the client that way. A Server Action should **return** expected failures instead:
+
+```ts
+"use server";
+export const createTodoAction = withFlowContract(createTodoContract, async (input: CreateTodoInput) => {
+  if (await titleExists(input.title)) {
+    return actionFailure<CreateTodoInput>({ code: "conflict", fieldErrors: { title: ["Already exists"] } });
+  }
+  return insertTodo(input.title);
+}, { revalidateTag, revalidatePath });
+```
+
+- `actionFailure(...)` is a plain serializable object. `fieldErrors` keys are checked against the input type.
+- Deeper code can `throw new FlowActionError(...)` instead. `withFlowContract`, or `withActionFailures` without a contract, returns it as a failure. Other errors are rethrown.
+- `withFlowContract` invalidates nothing for a failure.
+- On the client, `runFlow` turns a returned failure into a `FlowActionError` with the same `code`, `fieldErrors` and `formErrors`. The run settles as an error and rolls back, and it is not retried, because the same input would fail the same way.
+- The flow result type excludes the failure, so `result` stays `Todo` in `reconcile`, `redirect` and `data`.
+- `useFlowForm` puts the failure in `fieldErrors` and `formErrors`. A failure with only a message becomes a form error.
+- The Sentry sink adds a breadcrumb for expected failures but does not create an issue for them, unless `captureError: true`.
+
+Throw an ordinary error for anything unexpected. It still settles the run as an error and reaches Sentry.
+
 ## Why Optimistic Updates Feel Fast
 
 The UI does not wait for the server response before showing the change.

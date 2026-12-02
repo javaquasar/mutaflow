@@ -1,3 +1,4 @@
+import { isActionFailure, isFlowActionError, type ActionFailure } from "../../core/actionFailure.js";
 import { resolveFlowContract } from "../../core/contract.js";
 import type { ConsistencyPreset, FlowContract, InvalidateEntry } from "../../types.js";
 
@@ -112,16 +113,35 @@ export type FlowContractActionOptions = {
  *
  * The client flow spreads the same contract into `createFlow`, so the tags and
  * paths are declared once and both sides report identical invalidations.
- * Nothing is invalidated when the action throws.
+ * Nothing is invalidated when the action throws or returns `actionFailure(...)`.
+ * A thrown `FlowActionError` is returned as an `ActionFailure`, because Next.js
+ * hides the message of thrown errors in production.
  */
 export function withFlowContract<TInput, TResult>(
   contract: FlowContract<TInput, TResult>,
-  action: (input: TInput) => Promise<TResult>,
+  action: (input: TInput) => Promise<TResult | ActionFailure<any>>,
   bindings: NextCacheBindings,
   options: FlowContractActionOptions = {},
-): (input: TInput) => Promise<TResult> {
-  return async function flowContractAction(input: TInput): Promise<TResult> {
-    const result = await action(input);
+): (input: TInput) => Promise<TResult | ActionFailure<TInput>> {
+  return async function flowContractAction(input: TInput): Promise<TResult | ActionFailure<TInput>> {
+    let result: TResult | ActionFailure<any>;
+
+    try {
+      result = await action(input);
+    } catch (error) {
+      // Returned, not thrown: Next.js hides the message of thrown errors in production.
+      if (isFlowActionError(error)) {
+        return error.toFailure() as ActionFailure<TInput>;
+      }
+
+      throw error;
+    }
+
+    // The mutation did not happen, so there is nothing to invalidate.
+    if (isActionFailure(result)) {
+      return result as ActionFailure<TInput>;
+    }
+
     const { invalidations, consistency } = resolveFlowContract(contract, input, result);
 
     if (invalidations.length > 0) {
@@ -142,7 +162,7 @@ export function createNextServerHelpers(bindings: NextCacheBindings) {
   return {
     withContract<TInput, TResult>(
       contract: FlowContract<TInput, TResult>,
-      action: (input: TInput) => Promise<TResult>,
+      action: (input: TInput) => Promise<TResult | ActionFailure<any>>,
       options: FlowContractActionOptions = {},
     ) {
       return withFlowContract(contract, action, bindings, options);

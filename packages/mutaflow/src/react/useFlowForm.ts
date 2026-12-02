@@ -1,5 +1,6 @@
 import { useActionState, useOptimistic } from "react";
 
+import { isFlowActionError } from "../core/actionFailure.js";
 import { isFlowFormValidationError } from "../core/form.js";
 import type {
   FlowDefinition,
@@ -64,6 +65,14 @@ function fromValidationErrors(validationErrors: unknown): MappedErrors | undefin
 function defaultMapError(error: unknown): MappedErrors | undefined {
   if (isFlowFormValidationError(error)) {
     return { fieldErrors: error.fieldErrors, formErrors: error.formErrors };
+  }
+
+  // Returned by the Server Action as actionFailure(...). A failure without
+  // field or form errors still shows its message as a form error.
+  if (isFlowActionError(error)) {
+    const hasFieldErrors = Object.values(error.fieldErrors).some((messages) => Array.isArray(messages) && messages.length > 0);
+    const formErrors = error.formErrors.length > 0 || hasFieldErrors ? error.formErrors : [error.message];
+    return { fieldErrors: error.fieldErrors, formErrors };
   }
 
   // NextSafeActionError, detected by shape so this module does not import the adapters.

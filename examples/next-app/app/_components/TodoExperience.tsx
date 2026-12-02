@@ -75,6 +75,9 @@ export function TodoExperience({ todos: serverTodos }: { todos: ClientTodo[] }) 
       </form>
 
       {titleError ? <div role="alert" style={{ color: "#d1242f", fontSize: 14 }}>{titleError}</div> : null}
+      {form.formErrors.map((message) => (
+        <div key={message} role="alert" style={{ color: "#d1242f", fontSize: 14 }}>{message}</div>
+      ))}
       {form.formState.status === "error" ? (
         <div role="alert" style={{ color: "#d1242f", fontSize: 14 }}>Could not create the todo. Try again.</div>
       ) : null}

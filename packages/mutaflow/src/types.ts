@@ -1,3 +1,5 @@
+import type { ActionFailure } from "./core/actionFailure.js";
+
 export type FlowStage =
   | "idle"
   | "optimistic"
@@ -225,7 +227,13 @@ export type FlowConfig<
    * which minifiers can rename in production builds, so set it explicitly.
    */
   name?: string;
-  action: FlowAction<TInput, TResult> | FlowActionAdapter<TInput, TResult>;
+  /**
+   * The action may return `actionFailure(...)` for expected failures. `TResult`
+   * is the success type: failures are excluded from it and reported as `FlowActionError`.
+   */
+  action:
+    | FlowAction<TInput, TResult | ActionFailure<any>>
+    | FlowActionAdapter<TInput, TResult | ActionFailure<any>>;
   meta?: TMeta;
   middleware?: FlowMiddleware<TInput, TResult, TMeta>[];
   optimistic?: OptimisticConfig<TInput, TResult, TState>;
