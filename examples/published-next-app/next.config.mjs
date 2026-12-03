@@ -1,6 +1,8 @@
+import path from "node:path";
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  outputFileTracingRoot: new URL("../../", import.meta.url).pathname,
+  outputFileTracingRoot: path.join(import.meta.dirname, "../.."),
 };
 
 export default nextConfig;
