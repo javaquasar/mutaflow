@@ -1,8 +1,8 @@
 "use server";
 
-// On Next.js 16+, also pass `updateTag` so `consistency.immediate` gets
-// read-your-own-writes semantics. Next.js 15 falls back to `revalidateTag`.
-import { revalidatePath, revalidateTag } from "next/cache";
+// `updateTag` (Next.js 16) gives `consistency.immediate` read-your-own-writes
+// semantics. Without it, on Next.js 15, tags are expired with `revalidateTag`.
+import { revalidatePath, revalidateTag, updateTag } from "next/cache";
 
 import { actionFailure, FlowActionError } from "mutaflow";
 import { withFlowContract } from "mutaflow/next/server";
@@ -40,10 +40,17 @@ export const createTodoAction = withFlowContract(
 
     return created;
   },
-  { revalidateTag, revalidatePath },
+  { revalidateTag, updateTag, revalidatePath },
   {
     onApplied: (summary) => {
-      console.log("[mutaflow] applied", JSON.stringify(summary.invalidations));
+      console.log(
+        "[mutaflow] applied",
+        JSON.stringify({
+          updatedTags: summary.updatedTags,
+          revalidatedTags: summary.revalidatedTags,
+          revalidatedPaths: summary.revalidatedPaths,
+        }),
+      );
     },
   },
 );

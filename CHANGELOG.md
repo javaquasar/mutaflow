@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Fixed
+
+- **`mutaflow/next/server` works with Next.js 16.** Next.js 16 requires the second argument of `revalidateTag` (a `cacheLife` profile) and deprecates calls without it.
+  - `NextCacheBindings.revalidateTag` now accepts Next.js 16's `revalidateTag` without a type error; Next.js 15's still fits.
+  - A profile is always passed: `"max"` for stale-while-revalidate, `{ expire: 0 }` (expire now, as before) otherwise. Next.js 15 ignores it.
+  - `revalidateProfile` in the options of `withFlowContract` and `applyNextInvalidations` overrides it. The `NextRevalidateTagProfile` type is exported.
+
+### Examples and tooling
+
+- `examples/next-app` runs on Next.js 16 and passes `updateTag`, so `consistency.immediate` uses it. `npm audit` reports no vulnerabilities there.
+- `examples/published-next-app` stays on Next.js 15 until a release with this fix is on npm.
+
 ## 0.2.0
 
 Mutaflow now covers the whole path of a mutation in a Next.js App Router app:

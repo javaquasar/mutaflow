@@ -27,6 +27,10 @@ That document explains:
 - how `mutaflow/next/server` connects to Next cache APIs
 - how devtools and testkit observe the same runtime
 
+## Next.js Version
+
+This example stays on Next.js 15 until a mutaflow release that supports Next.js 16 is on npm: with Next.js 16, `mutaflow@0.2.0` reports a type error for `revalidateTag`. [examples/next-app](../next-app/README.md) already runs on Next.js 16.
+
 ## Install
 
 ```powershell

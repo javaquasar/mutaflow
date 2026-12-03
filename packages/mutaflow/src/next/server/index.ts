@@ -4,8 +4,19 @@ import type { ConsistencyPreset, FlowContract, InvalidateEntry } from "../../typ
 
 export type NextPathType = "page" | "layout";
 
+/**
+ * The second argument of `revalidateTag`: a `cacheLife` profile name such as
+ * `"max"`, or `{ expire }` in seconds. Next.js 16 requires it; Next.js 15
+ * ignores it.
+ */
+export type NextRevalidateTagProfile = string | { expire?: number };
+
+/**
+ * Pass the functions from `next/cache`. Works with Next.js 15 and 16; on
+ * Next.js 16 also pass `updateTag` for read-your-own-writes.
+ */
 export type NextCacheBindings = {
-  revalidateTag?: (tag: string, profile?: string) => void | Promise<void>;
+  revalidateTag?: (tag: string, profile: NextRevalidateTagProfile) => void | Promise<void>;
   updateTag?: (tag: string) => void | Promise<void>;
   revalidatePath?: (path: string, type?: NextPathType) => void | Promise<void>;
 };
@@ -23,6 +34,11 @@ export type ApplyInvalidationsOptions = {
   strategy?: ConsistencyPreset["strategy"];
   readYourOwnWrites?: boolean;
   pathType?: NextPathType;
+  /**
+   * The profile passed to `revalidateTag`. Defaults to `"max"` for
+   * stale-while-revalidate and to `{ expire: 0 }` (expire now) otherwise.
+   */
+  revalidateProfile?: NextRevalidateTagProfile;
 };
 
 function dedupe(values: string[]) {
@@ -56,7 +72,8 @@ export async function applyNextInvalidations(
     }
 
     if (bindings.revalidateTag) {
-      const profile = strategy === "stale-while-revalidate" ? "max" : undefined;
+      // Always pass a profile: Next.js 16 deprecates the one-argument call.
+      const profile = options.revalidateProfile ?? (strategy === "stale-while-revalidate" ? "max" : { expire: 0 });
       await bindings.revalidateTag(tag, profile);
       revalidatedTags.push(tag);
     }
@@ -93,6 +110,8 @@ export async function applyNextServerConsistency(
 
 export type FlowContractActionOptions = {
   pathType?: NextPathType;
+  /** The profile passed to `revalidateTag`; see `ApplyInvalidationsOptions.revalidateProfile`. */
+  revalidateProfile?: NextRevalidateTagProfile;
   /** Called after the invalidations were applied, e.g. for logging. */
   onApplied?: (summary: NextServerExecutionSummary) => void | Promise<void>;
 };
@@ -147,6 +166,7 @@ export function withFlowContract<TInput, TResult>(
     if (invalidations.length > 0) {
       const summary = await applyNextInvalidations(invalidations, bindings, {
         pathType: options.pathType,
+        revalidateProfile: options.revalidateProfile,
         strategy: consistency?.strategy ?? "manual",
         readYourOwnWrites: consistency?.readYourOwnWrites ?? false,
       });
