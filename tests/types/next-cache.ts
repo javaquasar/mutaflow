@@ -1,0 +1,43 @@
+// Type-level tests: the next/cache functions of Next.js 15 and 16 fit NextCacheBindings.
+import { defineFlowContract } from "mutaflow";
+import {
+  createNextServerHelpers,
+  withFlowContract,
+  type NextCacheBindings,
+  type NextRevalidateTagProfile,
+} from "mutaflow/next/server";
+
+// Next.js 15.5 `next/cache`.
+declare function revalidateTag15(tag: string): undefined;
+declare function revalidatePath15(originalPath: string, type?: "layout" | "page"): undefined;
+
+// Next.js 16 `next/cache`: the profile is required, and updateTag exists.
+type CacheLifeConfig = { expire?: number };
+declare function revalidateTag16(tag: string, profile: string | CacheLifeConfig): undefined;
+declare function updateTag16(tag: string): undefined;
+declare function revalidatePath16(originalPath: string, type?: "layout" | "page"): undefined;
+
+const next15: NextCacheBindings = { revalidateTag: revalidateTag15, revalidatePath: revalidatePath15 };
+const next16: NextCacheBindings = {
+  revalidateTag: revalidateTag16,
+  updateTag: updateTag16,
+  revalidatePath: revalidatePath16,
+};
+
+const contract = defineFlowContract<{ title: string }, { id: string }>({
+  invalidate: ({ result }) => [{ kind: "tag", value: `todos.${result.id}` }],
+});
+
+const action = withFlowContract(contract, async (input: { title: string }) => ({ id: input.title }), next16, {
+  revalidateProfile: { expire: 60 },
+});
+const helpers = createNextServerHelpers(next15);
+
+const profiles: NextRevalidateTagProfile[] = ["max", { expire: 0 }];
+// @ts-expect-error a profile is a cacheLife name or { expire }
+const badProfile: NextRevalidateTagProfile = 60;
+
+// @ts-expect-error revalidateTag must accept a profile that is not a string
+const narrowBindings: NextCacheBindings = { revalidateTag: (tag: string, profile: string) => undefined };
+
+export { next15, next16, action, helpers, profiles, badProfile, narrowBindings };

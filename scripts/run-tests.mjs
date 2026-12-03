@@ -906,14 +906,51 @@ const tests = [
       const calls = [];
       const helpers = createNextServerHelpers({
         updateTag: async (tag) => calls.push(`updateTag:${tag}`),
-        revalidateTag: async (tag, profile) => calls.push(`revalidateTag:${tag}:${profile}`),
+        revalidateTag: async (tag, profile) => calls.push(`revalidateTag:${tag}:${JSON.stringify(profile)}`),
       });
       const action = helpers.withContract(
         defineFlowContract({ invalidate: [tags.todos.list()] }),
         async () => "ok",
       );
       assert.equal(await action({}), "ok");
-      assert.deepEqual(calls, ["revalidateTag:todos.list:undefined"]);
+      // Expire now, like the one-argument call that Next.js 16 deprecates.
+      assert.deepEqual(calls, ['revalidateTag:todos.list:{"expire":0}']);
+    },
+  },
+  {
+    name: "revalidateTag always gets a profile, and the profile can be overridden",
+    run: async () => {
+      const calls = [];
+      // Shaped like Next.js 16: the profile is required, and a missing one is deprecated.
+      const revalidateTag = (tag, profile) => {
+        if (profile === undefined) {
+          throw new Error(`revalidateTag(${tag}) without a profile`);
+        }
+        calls.push(`${tag}:${JSON.stringify(profile)}`);
+      };
+
+      await applyNextServerConsistency(
+        consistency.staleWhileRevalidate({ tags: [tags.todos.list()] }),
+        { revalidateTag },
+      );
+      // immediate without updateTag (Next.js 15) falls back to expiring now.
+      await applyNextServerConsistency(
+        consistency.immediate({ tags: [tags.todos.byId("1")] }),
+        { revalidateTag },
+      );
+      const action = withFlowContract(
+        defineFlowContract({ invalidate: [tags.todos.list()] }),
+        async () => "ok",
+        { revalidateTag },
+        { revalidateProfile: "hours" },
+      );
+      await action({});
+
+      assert.deepEqual(calls, [
+        'todos.list:"max"',
+        'todos.byId.1:{"expire":0}',
+        'todos.list:"hours"',
+      ]);
     },
   },
   {

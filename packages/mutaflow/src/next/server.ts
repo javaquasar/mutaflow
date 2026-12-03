@@ -9,5 +9,6 @@ export type {
   FlowContractActionOptions,
   NextCacheBindings,
   NextPathType,
+  NextRevalidateTagProfile,
   NextServerExecutionSummary,
 } from "./server/index.js";

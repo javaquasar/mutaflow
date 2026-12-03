@@ -52,7 +52,7 @@ export const createPostContract = defineFlowContract<CreatePostInput, Post>({
 });
 ```
 
-The server action applies the contract after it succeeds:
+The server action applies the contract after it succeeds. `updateTag` exists from Next.js 16 and gives `consistency.immediate` read-your-own-writes; on Next.js 15, leave it out and tags are expired with `revalidateTag`:
 
 ```ts
 // app/actions.ts
