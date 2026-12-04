@@ -5,7 +5,7 @@ This example consumes the published npm packages instead of the local workspace 
 ## What It Shows
 
 - `mutaflow` and `@mutaflow/devtools` 0.2 installed from npm
-- a real Next.js App Router page and Server Action
+- a real Next.js 16 App Router page and Server Action, with `updateTag` for read-your-own-writes
 - `useFlowForm` on a plain `<form action>`, with field errors from the client and the server
 - optimistic insert through React `useOptimistic` over Server Component data
 - a flow contract shared by the server action (`withFlowContract`) and the client flow
@@ -26,10 +26,6 @@ That document explains:
 - how reconcile differs from invalidation
 - how `mutaflow/next/server` connects to Next cache APIs
 - how devtools and testkit observe the same runtime
-
-## Next.js Version
-
-This example stays on Next.js 15 until a mutaflow release that supports Next.js 16 is on npm: with Next.js 16, `mutaflow@0.2.0` reports a type error for `revalidateTag`. [examples/next-app](../next-app/README.md) already runs on Next.js 16.
 
 ## Install
 
@@ -59,7 +55,7 @@ Try these from the page:
 
 ## Before a Release Is Published
 
-To try unpublished packages, build and pack them from the repository root, then install the tarballs here:
+To try unpublished packages, build and pack them from the repository root, then install the tarballs here. Use the versions in `packages/*/package.json`:
 
 ```powershell
 npm run build
