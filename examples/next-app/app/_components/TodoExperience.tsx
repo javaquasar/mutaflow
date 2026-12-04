@@ -1,28 +1,17 @@
 "use client";
 
-import { FlowFormValidationError } from "mutaflow";
 import { useFlowForm, useFlowState, useMutationEvents } from "mutaflow/react";
 
 import { events, type ClientTodo } from "../../lib/client-store";
 import { createTodoFlow } from "../../lib/flows";
-import type { CreateTodoInput } from "../../lib/todo-contract";
-
-// Client-side validation runs before the flow, so an empty title never reaches the server.
-// With zod or another Standard Schema library, use `formParser(schema)` instead.
-function parseTodo(formData: FormData): CreateTodoInput {
-  const title = String(formData.get("title") ?? "").trim();
-
-  if (!title) {
-    throw new FlowFormValidationError({ fieldErrors: { title: ["Title is required"] } });
-  }
-
-  return { title };
-}
+import { createTodo } from "../../lib/todos.mutation";
 
 export function TodoExperience({ todos: serverTodos }: { todos: ClientTodo[] }) {
   // serverTodos comes from the Server Component and is refreshed by the
   // contract revalidation; form.state adds the in-flight optimistic items.
-  const form = useFlowForm(createTodoFlow, { parse: parseTodo, state: serverTodos, events, retries: 1 });
+  // createTodo.parse validates the form with the shared schema before the flow
+  // runs, so an empty title never reaches the server.
+  const form = useFlowForm(createTodoFlow, { parse: createTodo.parse, state: serverTodos, events, retries: 1 });
   const todos = form.state;
   const flowState = useFlowState(events, "createTodoAction");
   const mutationEvents = useMutationEvents(events);

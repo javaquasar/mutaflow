@@ -1,0 +1,47 @@
+// Shared by the server action and the client flow: the name, the input schema
+// and the cache contract of the mutation are declared once, here.
+// Keep this module free of "use client" / "use server" so both sides can import it.
+import { z } from "zod";
+
+import { consistency, createInvalidationRegistry, defineMutation, definePaths, defineTags } from "mutaflow/next";
+
+export const createTodoInput = z.object({
+  title: z.string().trim().min(1, "Title is required"),
+});
+
+export type CreateTodoInput = z.infer<typeof createTodoInput>;
+
+export type CreatedTodo = {
+  id: string;
+  title: string;
+};
+
+export const todoInvalidation = createInvalidationRegistry({
+  tags: defineTags((tags) => ({
+    todos: {
+      list: () => tags.todos.list(),
+      byId: (id: string) => tags.todos.byId(id),
+    },
+  })),
+  paths: definePaths((paths) => ({
+    todos: {
+      byId: (id: string) => paths.todos(id),
+    },
+  })),
+});
+
+export const createTodo = defineMutation<CreateTodoInput, CreatedTodo>({
+  // A stable name for events, devtools and monitoring. Function names can be
+  // minified in production builds.
+  name: "createTodoAction",
+  // Validated in the form before the flow runs, and again on the server.
+  input: createTodoInput,
+  consistency: ({ result }) =>
+    consistency.immediate({
+      tags: [
+        todoInvalidation.tags.todos.list(),
+        todoInvalidation.tags.todos.byId(result.id),
+      ],
+      paths: [todoInvalidation.paths.todos.byId(result.id)],
+    }),
+});

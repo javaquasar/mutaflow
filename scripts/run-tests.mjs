@@ -30,6 +30,7 @@ import {
   createInvalidationRegistry,
   createNextSafeActionAdapter,
   createServerActionAdapter,
+  defineMutation,
   definePaths,
   defineTags,
   NextSafeActionError,
@@ -951,6 +952,94 @@ const tests = [
         'todos.byId.1:{"expire":0}',
         'todos.list:"hours"',
       ]);
+    },
+  },
+  {
+    name: "defineMutation validates input on the server before the handler and invalidates nothing on issues",
+    run: async () => {
+      const calls = [];
+      const createTodo = defineMutation({
+        name: "createTodo",
+        input: z.object({ title: z.string().trim().min(1, "Title is required") }),
+        invalidate: [tags.todos.list()],
+      });
+      const action = createTodo.server(
+        async (input) => {
+          calls.push(`handler:${input.title}`);
+          return { id: "todo-1", title: input.title };
+        },
+        { revalidateTag: (tag) => calls.push(`revalidateTag:${tag}`) },
+      );
+
+      // A client can call a server action directly, skipping its validation.
+      const failure = await action({ title: "   " });
+      assert.equal(isActionFailure(failure), true);
+      assert.equal(failure.code, "invalid_input");
+      assert.deepEqual(failure.fieldErrors, { title: ["Title is required"] });
+      assert.deepEqual(calls, []);
+
+      // The handler gets the schema output (trimmed), then the contract is applied.
+      assert.deepEqual(await action({ title: "  Ship it " }), { id: "todo-1", title: "Ship it" });
+      assert.deepEqual(calls, ["handler:Ship it", "revalidateTag:todos.list"]);
+    },
+  },
+  {
+    name: "defineMutation client flow carries the name and reports what the server invalidated",
+    run: async () => {
+      const serverTags = [];
+      const createTodo = defineMutation({
+        name: "createTodo",
+        consistency: ({ result }) => consistency.immediate({ tags: [tags.todos.list(), tags.todos.byId(result.id)] }),
+      });
+      const createTodoAction = createTodo.server(
+        async (input) => input.title === "taken"
+          ? actionFailure({ code: "conflict", fieldErrors: { title: ["Already exists"] } })
+          : { id: `todo-${input.title}`, title: input.title },
+        { updateTag: (tag) => serverTags.push(tag) },
+      );
+      const flow = createTodo.client(createTodoAction, {
+        optimistic: optimistic.insert({ item: (input) => ({ id: "temp", title: input.title }) }),
+        meta: { source: "test" },
+      });
+      assert.equal(flow.config.name, "createTodo");
+      assert.equal(typeof flow.config.optimistic?.apply, "function");
+
+      const events = createMutationEventStore();
+      const result = await runFlow(flow, { title: "a" }, { events });
+      assert.equal(result.status, "success");
+      assert.deepEqual(serverTags, ["todos.list", "todos.byId.todo-a"]);
+      assert.deepEqual(result.invalidations.map((entry) => entry.value), serverTags);
+      assert.ok(events.getEvents().every((event) => event.flowName === "createTodo"));
+
+      // An expected failure comes back as a FlowActionError and invalidates nothing.
+      serverTags.length = 0;
+      const failed = await runFlow(flow, { title: "taken" });
+      assert.equal(failed.status, "error");
+      assert.equal(isFlowActionError(failed.error), true);
+      assert.deepEqual(failed.error.fieldErrors, { title: ["Already exists"] });
+      assert.deepEqual(serverTags, []);
+    },
+  },
+  {
+    name: "defineMutation parse validates FormData with the input schema",
+    run: async () => {
+      const createTodo = defineMutation({
+        name: "createTodo",
+        input: z.object({ title: z.string().trim().min(1, "Title is required") }),
+      });
+      const valid = new FormData();
+      valid.set("title", "  Hello ");
+      assert.deepEqual(await createTodo.parse(valid), { title: "Hello" });
+
+      const invalid = new FormData();
+      invalid.set("title", " ");
+      const error = await createTodo.parse(invalid).then(() => undefined, (caught) => caught);
+      assert.equal(isFlowFormValidationError(error), true);
+      assert.deepEqual(error.fieldErrors, { title: ["Title is required"] });
+
+      // Without a schema, parse returns the form values as they are.
+      const untyped = defineMutation({ name: "untyped" });
+      assert.deepEqual(await untyped.parse(valid), { title: "  Hello " });
     },
   },
   {

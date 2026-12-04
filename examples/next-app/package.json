@@ -14,7 +14,8 @@
     "mutaflow": "file:../../packages/mutaflow",
     "next": "^16.5.0",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

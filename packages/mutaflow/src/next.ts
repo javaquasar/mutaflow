@@ -13,3 +13,5 @@ export {
   NextSafeActionError,
 } from "./next/adapters.js";
 export type { ServerActionAdapterOptions, ServerActionContext } from "./next/adapters.js";
+export { defineMutation } from "./next/mutation.js";
+export type { Mutation, MutationClientOptions, MutationDefinition } from "./next/mutation.js";

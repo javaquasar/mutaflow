@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Added
+
+- **`defineMutation` (experimental)** in `mutaflow/next` declares a mutation once, in a module shared by the server action and the client flow: its name, an input schema (any Standard Schema) and the `invalidate` / `consistency` contract.
+  - `mutation.server(handler, bindings)` validates the input with the schema again on the server, returns issues as an `ActionFailure` with field errors without running the handler, and applies the contract after the handler succeeds.
+  - `mutation.client(serverAction, options)` builds the flow with the mutation's name and contract. `optimistic` and the other flow options go here, and the state type is inferred from them.
+  - `mutation.parse` is the `parse` for `useFlowForm`: it validates the form with the same schema.
+- `examples/next-app` uses `defineMutation` with a zod schema.
+
 ## 0.2.1
 
 Supports Next.js 16 in `mutaflow/next/server`. Only `mutaflow` is released: `@mutaflow/devtools` and `@mutaflow/testkit` stay at 0.2.0 and work with it.
