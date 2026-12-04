@@ -2,7 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 0.2.1
+
+Supports Next.js 16 in `mutaflow/next/server`. Only `mutaflow` is released: `@mutaflow/devtools` and `@mutaflow/testkit` stay at 0.2.0 and work with it.
 
 ### Fixed
 
@@ -14,7 +16,10 @@ All notable changes to this project will be documented in this file.
 ### Examples and tooling
 
 - `examples/next-app` runs on Next.js 16 and passes `updateTag`, so `consistency.immediate` uses it. `npm audit` reports no vulnerabilities there.
-- `examples/published-next-app` stays on Next.js 15 until a release with this fix is on npm.
+- `examples/published-next-app` installs 0.2.0 from npm and stays on Next.js 15 until 0.2.1 is published. CI now builds it from npm, without the workspace.
+- `examples/published-next-app` sets `outputFileTracingRoot` with `path.join(import.meta.dirname, ...)`. The previous `new URL(...).pathname` produced `/C:/...` on Windows, which Turbopack in Next.js 16 rejects.
+- Each package's `build` (and so `prepublishOnly`) removes `dist` first, so files from an older build cannot end up in a published package.
+- `npm audit` fixes for the repository's dev dependencies and for both examples.
 
 ## 0.2.0
 
