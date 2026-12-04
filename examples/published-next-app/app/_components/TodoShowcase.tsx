@@ -76,7 +76,31 @@ export function TodoShowcase({ todos: serverTodos }: { todos: ClientTodo[] }) {
         <p style={{ margin: 0, color: "var(--muted)", lineHeight: 1.6 }}>{scenarioCopy[mode]}</p>
       </div>
 
+      {/* Outside the form: React resets the form after each submission, which
+          would put the select back to its first option while `mode` keeps the
+          chosen scenario. The hidden input below sends `mode` with the form. */}
+      <div style={{ display: "grid", gap: 8 }}>
+        <label htmlFor="scenario" style={{ fontSize: 14, color: "var(--muted)" }}>
+          Scenario
+        </label>
+        <select
+          id="scenario"
+          value={mode}
+          onChange={(event) => setMode(isDemoMode(event.target.value) ? event.target.value : "fast")}
+          style={{
+            padding: "14px 16px",
+            borderRadius: 14,
+            border: "1px solid var(--line)",
+            background: "white",
+          }}
+        >
+          <option value="fast">Fast success</option>
+          <option value="slow">Slow success</option>
+          <option value="error">Server error</option>
+        </select>
+      </div>
       <form action={form.action} style={{ display: "grid", gap: 12 }}>
+        <input type="hidden" name="mode" value={mode} />
         <div style={{ display: "grid", gap: 8 }}>
           <label htmlFor="todo-title" style={{ fontSize: 14, color: "var(--muted)" }}>
             Todo title
@@ -103,27 +127,6 @@ export function TodoShowcase({ todos: serverTodos }: { todos: ClientTodo[] }) {
           ) : null}
         </div>
 
-        <div style={{ display: "grid", gap: 8 }}>
-          <label htmlFor="scenario" style={{ fontSize: 14, color: "var(--muted)" }}>
-            Scenario
-          </label>
-          <select
-            id="scenario"
-            name="mode"
-            value={mode}
-            onChange={(event) => setMode(isDemoMode(event.target.value) ? event.target.value : "fast")}
-            style={{
-              padding: "14px 16px",
-              borderRadius: 14,
-              border: "1px solid var(--line)",
-              background: "white",
-            }}
-          >
-            <option value="fast">Fast success</option>
-            <option value="slow">Slow success</option>
-            <option value="error">Server error</option>
-          </select>
-        </div>
 
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
           <button
