@@ -1,6 +1,8 @@
 "use server";
 
-import { revalidatePath, revalidateTag } from "next/cache";
+// `updateTag` (Next.js 16) gives `consistency.immediate` read-your-own-writes
+// semantics: the page shows the new todo as soon as the action returns.
+import { revalidatePath, revalidateTag, updateTag } from "next/cache";
 
 import { actionFailure, FlowActionError } from "mutaflow";
 import { withFlowContract } from "mutaflow/next/server";
@@ -46,5 +48,5 @@ export const createTodoAction = withFlowContract(
 
     return created;
   },
-  { revalidateTag, revalidatePath },
+  { revalidateTag, updateTag, revalidatePath },
 );

@@ -11,8 +11,8 @@
   },
   "dependencies": {
     "@mutaflow/devtools": "^0.2.0",
-    "mutaflow": "^0.2.0",
-    "next": "^15.3.0",
+    "mutaflow": "^0.2.1",
+    "next": "^16.5.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },

@@ -10,6 +10,11 @@ All notable changes to this project will be documented in this file.
   - `mutation.server(handler, bindings)` validates the input with the schema again on the server, returns issues as an `ActionFailure` with field errors without running the handler, and applies the contract after the handler succeeds.
   - `mutation.client(serverAction, options)` builds the flow with the mutation's name and contract. `optimistic` and the other flow options go here, and the state type is inferred from them.
   - `mutation.parse` is the `parse` for `useFlowForm`: it validates the form with the same schema.
+
+### Examples and tooling
+
+- `examples/published-next-app` runs on Next.js 16 with `mutaflow` 0.2.1 from npm and passes `updateTag`. `npm audit` reports no vulnerabilities there.
+- `examples/published-next-app` keeps the chosen scenario after a submission. React resets a form after its action, which put the scenario select back to "Fast success" while the page still described the chosen scenario. The select now sits outside the form, and a hidden input sends the scenario.
 - `examples/next-app` uses `defineMutation` with a zod schema.
 
 ## 0.2.1
