@@ -47,6 +47,7 @@ import {
 import {
   applyNextInvalidations,
   applyNextServerConsistency,
+  createMutationAction,
   createNextServerHelpers,
   withFlowContract,
 } from "../packages/mutaflow/dist/next/server.js";
@@ -963,7 +964,8 @@ const tests = [
         input: z.object({ title: z.string().trim().min(1, "Title is required") }),
         invalidate: [tags.todos.list()],
       });
-      const action = createTodo.server(
+      const action = createMutationAction(
+        createTodo,
         async (input) => {
           calls.push(`handler:${input.title}`);
           return { id: "todo-1", title: input.title };
@@ -991,7 +993,8 @@ const tests = [
         name: "createTodo",
         consistency: ({ result }) => consistency.immediate({ tags: [tags.todos.list(), tags.todos.byId(result.id)] }),
       });
-      const createTodoAction = createTodo.server(
+      const createTodoAction = createMutationAction(
+        createTodo,
         async (input) => input.title === "taken"
           ? actionFailure({ code: "conflict", fieldErrors: { title: ["Already exists"] } })
           : { id: `todo-${input.title}`, title: input.title },
@@ -1003,6 +1006,7 @@ const tests = [
       });
       assert.equal(flow.config.name, "createTodo");
       assert.equal(typeof flow.config.optimistic?.apply, "function");
+      assert.equal(flow.parse, createTodo.parse);
 
       const events = createMutationEventStore();
       const result = await runFlow(flow, { title: "a" }, { events });
@@ -2087,6 +2091,68 @@ const tests = [
         assert.equal(output(), "error|rolled_back|false|todo-0||");
         assert.equal(form.formState.error.message, "Server unavailable");
         assert.equal(input().value, "Boom");
+      } finally {
+        await rendered.cleanup();
+        globalThis.FormData = previousFormData;
+      }
+    },
+  },
+  {
+    name: "useFlowForm uses the parse of a defineMutation flow and the server validates again",
+    run: async () => {
+      const previousFormData = globalThis.FormData;
+      globalThis.FormData = dom.window.FormData;
+      const handled = [];
+      const serverTags = [];
+      const createTodo = defineMutation({
+        name: "createTodo",
+        input: z.object({ title: z.string().trim().min(1, "Title is required") }),
+        invalidate: [tags.todos.list()],
+      });
+      const createTodoAction = createMutationAction(
+        createTodo,
+        async (input) => {
+          handled.push(input);
+          return { id: "todo-1", title: input.title };
+        },
+        { revalidateTag: (tag) => serverTags.push(tag) },
+      );
+      const flow = createTodo.client(createTodoAction);
+      let form;
+      function TodoForm() {
+        // No parse option: the flow brings the mutation's.
+        form = useFlowForm(flow);
+        return React.createElement(
+          "form",
+          { action: form.action },
+          React.createElement("input", { name: "title", defaultValue: form.values.title ?? "" }),
+          React.createElement("output", null, `${form.formState.status}|${form.fieldErrors.title?.join(";") ?? ""}`),
+        );
+      }
+      const rendered = await renderWithRoot(TodoForm);
+      const output = () => rendered.container.querySelector("output").textContent;
+      async function submit(value) {
+        await act(async () => {
+          rendered.container.querySelector("input").value = value;
+          rendered.container.querySelector("form").requestSubmit();
+          await flush();
+        });
+      }
+
+      try {
+        await submit("  ");
+        assert.equal(output(), "invalid|Title is required");
+        assert.deepEqual(handled, []);
+
+        await submit("  Ship it ");
+        assert.equal(output(), "success|");
+        assert.deepEqual(handled, [{ title: "Ship it" }]);
+        assert.deepEqual(serverTags, ["todos.list"]);
+
+        // Calling the server action directly skips the form, not the validation.
+        const direct = await createTodoAction({ title: "" });
+        assert.equal(direct.code, "invalid_input");
+        assert.deepEqual(handled, [{ title: "Ship it" }]);
       } finally {
         await rendered.cleanup();
         globalThis.FormData = previousFormData;

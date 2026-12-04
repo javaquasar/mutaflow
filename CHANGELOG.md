@@ -7,9 +7,10 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - **`defineMutation` (experimental)** in `mutaflow/next` declares a mutation once, in a module shared by the server action and the client flow: its name, an input schema (any Standard Schema) and the `invalidate` / `consistency` contract.
-  - `mutation.server(handler, bindings)` validates the input with the schema again on the server, returns issues as an `ActionFailure` with field errors without running the handler, and applies the contract after the handler succeeds.
+  - `createMutationAction(mutation, handler, bindings)` in `mutaflow/next/server` validates the input with the schema again on the server, returns issues as an `ActionFailure` (code `"invalid_input"`) with field errors without running the handler, and applies the contract after the handler succeeds.
   - `mutation.client(serverAction, options)` builds the flow with the mutation's name and contract. `optimistic` and the other flow options go here, and the state type is inferred from them.
-  - `mutation.parse` is the `parse` for `useFlowForm`: it validates the form with the same schema.
+  - The flow carries the schema's `parse`, so `useFlowForm(flow, { state })` needs no `parse` option.
+- **`FormFlowDefinition`**: a flow with its own `parse`. `useFlowForm` uses it when the options do not pass one; a plain flow still requires `parse`.
 
 ### Examples and tooling
 

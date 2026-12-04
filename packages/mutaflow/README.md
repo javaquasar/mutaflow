@@ -89,6 +89,50 @@ export function Posts({ posts }: { posts: Post[] }) {
 }
 ```
 
+## One Definition per Mutation (experimental)
+
+`defineMutation` declares what the server action and the client flow share: the name, the input schema (any Standard Schema: zod, valibot, arktype) and the cache contract. Each side builds its part from it, so the two cannot drift apart.
+
+```ts
+// lib/todos.mutation.ts: shared, no "use client" / "use server"
+import { z } from "zod";
+import { consistency, defineMutation, tags } from "mutaflow/next";
+
+export const createTodo = defineMutation<{ title: string }, Todo>({
+  name: "createTodo",
+  input: z.object({ title: z.string().trim().min(1, "Title is required") }),
+  consistency: ({ result }) =>
+    consistency.immediate({ tags: [tags.todos.list(), tags.todos.byId(result.id)] }),
+});
+```
+
+```ts
+// app/actions.ts
+"use server";
+import { revalidatePath, revalidateTag, updateTag } from "next/cache";
+import { createMutationAction } from "mutaflow/next/server";
+
+export const createTodoAction = createMutationAction(
+  createTodo,
+  async (input) => db.todos.insert(input),
+  { revalidateTag, updateTag, revalidatePath },
+);
+```
+
+```tsx
+// lib/flows.ts ("use client") and the form
+export const createTodoFlow = createTodo.client(createTodoAction, {
+  optimistic: optimistic.insert<{ title: string }, Todo>({ item: (input) => ({ id: "temp", ...input }) }),
+});
+
+const form = useFlowForm(createTodoFlow, { state: todos });
+```
+
+- The form is validated with the schema before the flow runs. The server action validates the input again, because it is a public endpoint: issues come back as field errors and the handler does not run.
+- The contract is applied on the server after the handler succeeds, and the flow reports the same invalidations in its events and devtools.
+- The flow brings the schema's `parse`, so `useFlowForm` needs only the server data.
+- The server validates the parsed value, so schema transforms must give the same result twice (`trim()` does).
+
 ## Why Mutaflow
 
 Mutaflow is aimed at teams that like Server Actions but do not want mutation logic to dissolve into ad hoc glue code.
@@ -156,4 +200,4 @@ Mutaflow centralizes that behavior in flow definitions and gives you a more insp
 
 ## Status
 
-`v0.1.2` continues the early-adopter release line with clearer docs and a published-package consumer demo.
+`v0.2` is the early-adopter release line. See the [changelog](https://github.com/javaquasar/mutaflow/blob/main/CHANGELOG.md) for what changed and how to upgrade from 0.1.

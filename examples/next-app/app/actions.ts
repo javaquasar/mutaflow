@@ -5,18 +5,20 @@
 import { revalidatePath, revalidateTag, updateTag } from "next/cache";
 
 import { actionFailure } from "mutaflow";
+import { createMutationAction } from "mutaflow/next/server";
 
 import { insertTodo, titleExists } from "../lib/data";
 import { createTodo, type CreatedTodo, type CreateTodoInput } from "../lib/todos.mutation";
 
-// createTodo.server validates the input with the shared schema (an empty title
-// comes back as a field error without running the handler), then applies the
-// contract after the handler succeeds.
+// createMutationAction validates the input with the shared schema (an empty
+// title comes back as a field error without running the handler), then applies
+// the contract after the handler succeeds.
 //
 // Expected failures are returned, not thrown: in production Next.js replaces
 // the message of a thrown error, so the form could not show it. Nothing is
 // invalidated for a failure.
-export const createTodoAction = createTodo.server(
+export const createTodoAction = createMutationAction(
+  createTodo,
   async (input) => {
     if (await titleExists(input.title)) {
       return actionFailure<CreateTodoInput>({

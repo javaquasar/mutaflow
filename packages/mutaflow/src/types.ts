@@ -268,6 +268,16 @@ export type FlowDefinition<TInput, TResult, TMeta extends FlowMeta = FlowMeta, T
   config: FlowConfig<TInput, TResult, TMeta, TState, any>;
 };
 
+/**
+ * A flow that also reads its input from a form, such as the flow from
+ * `defineMutation(...).client(...)`. `useFlowForm` uses its `parse` when the
+ * options do not pass one.
+ */
+export type FormFlowDefinition<TInput, TResult, TMeta extends FlowMeta = FlowMeta, TState = any> =
+  FlowDefinition<TInput, TResult, TMeta, TState> & {
+    parse(formData: FormData): TInput | Promise<TInput>;
+  };
+
 export type FlowRunOptions<TMeta extends FlowMeta = FlowMeta> = {
   store?: ResourceStore;
   events?: MutationEventStore;
@@ -392,6 +402,11 @@ export type UseFlowFormOptions<TInput, TState, TMeta extends FlowMeta = FlowMeta
    */
   mapError?(error: unknown): { fieldErrors?: { [field: string]: string[] | undefined }; formErrors?: string[] } | undefined;
 };
+
+/** `useFlowForm` options for a `FormFlowDefinition`: `parse` defaults to the flow's own. */
+export type UseFormFlowOptions<TInput, TState, TMeta extends FlowMeta = FlowMeta> =
+  Omit<UseFlowFormOptions<TInput, TState, TMeta>, "parse"> &
+  Partial<Pick<UseFlowFormOptions<TInput, TState, TMeta>, "parse">>;
 
 export type UseFlowFormResult<TInput, TResult, TState, TMeta extends FlowMeta = FlowMeta> =
   UseFlowResult<TInput, TResult, TMeta> & {

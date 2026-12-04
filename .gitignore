@@ -9,3 +9,5 @@ coverage/
 .idea/
 *dist/.next/
 **/.next/
+**/test-results/
+**/playwright-report/

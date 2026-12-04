@@ -1,8 +1,9 @@
 // Type-level tests for defineMutation.
 import { z } from "zod";
 
-import { actionFailure, optimistic, type ActionFailure, type FlowDefinition } from "mutaflow";
+import { actionFailure, createFlow, optimistic, type ActionFailure, type FlowDefinition } from "mutaflow";
 import { consistency, defineMutation, tags } from "mutaflow/next";
+import { createMutationAction } from "mutaflow/next/server";
 import { useFlowForm } from "mutaflow/react";
 
 const createTodoInput = z.object({ title: z.string().trim().min(1) });
@@ -29,7 +30,8 @@ defineMutation<CreateTodoInput, Todo>({
 });
 
 // Server: the handler gets the input and may return a failure keyed by input fields.
-const createTodoAction = createTodo.server(
+const createTodoAction = createMutationAction(
+  createTodo,
   async (input) => input.title === "taken"
     ? actionFailure<CreateTodoInput>({ fieldErrors: { title: ["Taken"] } })
     : { id: "1", title: input.title },
@@ -38,7 +40,7 @@ const createTodoAction = createTodo.server(
 const serverResult: Promise<Todo | ActionFailure<CreateTodoInput>> = createTodoAction({ title: "a" });
 
 // @ts-expect-error the handler must return the mutation result
-createTodo.server(async () => ({ other: 1 }), {});
+createMutationAction(createTodo, async () => ({ other: 1 }), {});
 
 // Client: the state type comes from the optimistic patch.
 const createTodoFlow = createTodo.client(createTodoAction, {
@@ -51,8 +53,16 @@ const flowCheck: FlowDefinition<CreateTodoInput, Todo, any, ClientTodo[]> = crea
 // @ts-expect-error the server action must take the mutation input
 createTodo.client(async (input: { count: number }) => ({ id: "1", title: String(input.count) }));
 
+// A plain flow has no parse of its own.
+const plainFlow = createFlow({ action: createTodoAction });
+
 function TodoForm({ todos }: { todos: ClientTodo[] }) {
-  const form = useFlowForm(createTodoFlow, { parse: createTodo.parse, state: todos });
+  // The mutation flow brings its parse.
+  const form = useFlowForm(createTodoFlow, { state: todos });
+  useFlowForm(createTodoFlow);
+  useFlowForm(plainFlow, { parse: createTodo.parse });
+  // @ts-expect-error a plain flow needs a parse option
+  useFlowForm(plainFlow, { state: todos });
   const state: ClientTodo[] = form.state;
   const titleError: string[] | undefined = form.fieldErrors.title;
   // @ts-expect-error field errors are keyed by input fields

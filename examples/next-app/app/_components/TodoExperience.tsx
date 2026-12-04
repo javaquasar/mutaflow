@@ -4,14 +4,13 @@ import { useFlowForm, useFlowState, useMutationEvents } from "mutaflow/react";
 
 import { events, type ClientTodo } from "../../lib/client-store";
 import { createTodoFlow } from "../../lib/flows";
-import { createTodo } from "../../lib/todos.mutation";
 
 export function TodoExperience({ todos: serverTodos }: { todos: ClientTodo[] }) {
   // serverTodos comes from the Server Component and is refreshed by the
   // contract revalidation; form.state adds the in-flight optimistic items.
-  // createTodo.parse validates the form with the shared schema before the flow
-  // runs, so an empty title never reaches the server.
-  const form = useFlowForm(createTodoFlow, { parse: createTodo.parse, state: serverTodos, events, retries: 1 });
+  // The flow brings createTodo's parse: the form is validated with the shared
+  // schema before the flow runs, so an empty title never reaches the server.
+  const form = useFlowForm(createTodoFlow, { state: serverTodos, events, retries: 1 });
   const todos = form.state;
   const flowState = useFlowState(events, "createTodoAction");
   const mutationEvents = useMutationEvents(events);

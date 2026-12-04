@@ -1,9 +1,8 @@
-import { actionFailure, type ActionFailure, type ActionFailureInit } from "../core/actionFailure.js";
+import type { ActionFailure } from "../core/actionFailure.js";
 import { createFlow } from "../core/createFlow.js";
-import { formDataToObject, formParser, issuesToFormErrors, type StandardSchemaLike } from "../core/form.js";
-import type { FlowConfig, FlowContract, FlowDefinition, FlowMeta } from "../types.js";
+import { formDataToObject, formParser, type StandardSchemaLike } from "../core/form.js";
+import type { FlowConfig, FlowContract, FlowMeta, FormFlowDefinition } from "../types.js";
 import { createServerActionAdapter } from "./adapters.js";
-import { withFlowContract, type FlowContractActionOptions, type NextCacheBindings } from "./server/index.js";
 
 /**
  * What the server action and the client flow of one mutation share. Declare it
@@ -13,10 +12,10 @@ export type MutationDefinition<TInput, TResult> = FlowContract<TInput, TResult> 
   /** Stable flow name for events, devtools, spans and Sentry tags. */
   name: string;
   /**
-   * Validates the input on the client (`parse`, before the flow runs) and again
-   * on the server (`server`, before the handler runs). Any Standard Schema:
-   * zod, valibot, arktype. The server validates the parsed value, so transforms
-   * such as `trim()` must give the same result when applied twice.
+   * Validates the input in the form (`parse`, before the flow runs) and again
+   * in the server action (`createMutationAction`, before the handler runs).
+   * Any Standard Schema: zod, valibot, arktype. The server validates the parsed
+   * value, so transforms such as `trim()` must give the same result twice.
    */
   input?: StandardSchemaLike<TInput>;
 };
@@ -28,32 +27,26 @@ export type MutationClientOptions<TInput, TResult, TMeta extends FlowMeta, TStat
 >;
 
 export type Mutation<TInput, TResult> = {
+  readonly kind: "mutaflow.mutation";
   readonly name: string;
-  /** The `invalidate` / `consistency` contract, applied by `server` and reported by `client`. */
+  /** The `invalidate` / `consistency` contract, applied by the server action and reported by the flow. */
   readonly contract: FlowContract<TInput, TResult>;
   readonly input?: StandardSchemaLike<TInput>;
   /**
-   * `parse` for `useFlowForm`: validates the form with the input schema and
-   * throws `FlowFormValidationError` on issues. Without a schema it returns the
-   * form values unvalidated.
+   * Reads the input from a form and validates it with the input schema,
+   * throwing `FlowFormValidationError` on issues. Without a schema it returns
+   * the form values unvalidated.
    */
   parse(formData: FormData): Promise<TInput>;
   /**
-   * Wraps the handler as the server action. The input is validated with the
-   * schema first; issues are returned as an `ActionFailure` with field errors
-   * and the handler does not run. After the handler succeeds, the contract is
-   * applied through the `next/cache` bindings.
+   * Builds the client flow for the server action, with the mutation's name and
+   * contract. The flow carries `parse`, so `useFlowForm(flow, { state })` needs
+   * no `parse` option.
    */
-  server(
-    handler: (input: TInput) => Promise<TResult | ActionFailure<any>>,
-    bindings: NextCacheBindings,
-    options?: FlowContractActionOptions,
-  ): (input: TInput) => Promise<TResult | ActionFailure<TInput>>;
-  /** Builds the client flow for the server action, with the mutation's name and contract. */
   client<TMeta extends FlowMeta = FlowMeta, TState = any>(
     serverAction: (input: TInput) => Promise<TResult | ActionFailure<any>>,
     options?: MutationClientOptions<TInput, TResult, TMeta, TState>,
-  ): FlowDefinition<TInput, TResult, TMeta, TState>;
+  ): FormFlowDefinition<TInput, TResult, TMeta, TState>;
 };
 
 /**
@@ -67,14 +60,14 @@ export type Mutation<TInput, TResult> = {
  *   consistency: ({ result }) => consistency.immediate({ tags: [tags.todos.byId(result.id)] }),
  * });
  *
- * // app/actions.ts ("use server")
- * export const createTodoAction = createTodo.server(insertTodo, { revalidateTag, updateTag, revalidatePath });
+ * // app/actions.ts ("use server"), with mutaflow/next/server
+ * export const createTodoAction = createMutationAction(createTodo, insertTodo, { revalidateTag, updateTag, revalidatePath });
  *
  * // lib/flows.ts ("use client")
  * export const createTodoFlow = createTodo.client(createTodoAction, { optimistic: optimistic.insert(...) });
  *
  * // component
- * const form = useFlowForm(createTodoFlow, { parse: createTodo.parse, state: todos });
+ * const form = useFlowForm(createTodoFlow, { state: todos });
  * ```
  */
 export function defineMutation<TInput, TResult>(definition: MutationDefinition<TInput, TResult>): Mutation<TInput, TResult> {
@@ -82,50 +75,28 @@ export function defineMutation<TInput, TResult>(definition: MutationDefinition<T
   const contract: FlowContract<TInput, TResult> = { invalidate, consistency };
   const parseWithSchema = schema ? formParser(schema) : undefined;
 
+  async function parse(formData: FormData): Promise<TInput> {
+    return parseWithSchema
+      ? parseWithSchema(formData)
+      : (formDataToObject(formData) as TInput);
+  }
+
   return {
+    kind: "mutaflow.mutation",
     name,
     contract,
     input: schema,
-
-    async parse(formData) {
-      return parseWithSchema
-        ? parseWithSchema(formData)
-        : (formDataToObject(formData) as TInput);
-    },
-
-    server(handler, bindings, options) {
-      const validated = async (input: TInput): Promise<TResult | ActionFailure<any>> => {
-        if (!schema) {
-          return handler(input);
-        }
-
-        // Server actions are public endpoints: never trust the client's validation.
-        const result = await schema["~standard"].validate(input);
-
-        if (result.issues) {
-          const { fieldErrors, formErrors } = issuesToFormErrors(result.issues);
-
-          return actionFailure<TInput>({
-            code: "invalid_input",
-            // Issue paths come from the schema of TInput, so they are input fields.
-            fieldErrors: fieldErrors as ActionFailureInit<TInput>["fieldErrors"],
-            formErrors,
-          });
-        }
-
-        return handler(result.value);
-      };
-
-      return withFlowContract(contract, validated, bindings, options);
-    },
+    parse,
 
     client(serverAction, options) {
-      return createFlow({
+      const flow = createFlow({
         ...options,
         ...contract,
         name,
         action: createServerActionAdapter(serverAction, { name }),
       });
+
+      return { ...flow, parse };
     },
   };
 }
