@@ -1,6 +1,7 @@
 export {
   applyNextInvalidations,
   applyNextServerConsistency,
+  createMutationAction,
   createNextServerHelpers,
   withFlowContract,
 } from "./server/index.js";

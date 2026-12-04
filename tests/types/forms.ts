@@ -39,10 +39,8 @@ function Forms(serverTodos: Todo[], serverUsers: User[]) {
   // @ts-expect-error the optimistic state must match the flow
   useFlowForm(todoFlow, { parse: parseTodo, state: serverUsers });
 
-  useFlowForm(todoFlow, {
-    // @ts-expect-error parse must produce the flow input
-    parse: formParser(z.object({ name: z.string() })),
-  });
+  // @ts-expect-error parse must produce the flow input
+  useFlowForm(todoFlow, { parse: formParser(z.object({ name: z.string() })) });
 
   // Plain parse functions work too, and state is optional.
   const plain = useFlowForm(todoFlow, {

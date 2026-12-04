@@ -39,7 +39,7 @@ jobs:
         run: npm test
 
   examples:
-    name: Build the Next.js example
+    name: Build and test the Next.js example
     runs-on: ubuntu-latest
     env:
       NEXT_TELEMETRY_DISABLED: "1"
@@ -71,6 +71,24 @@ jobs:
       - name: Build the example
         run: npm run build
         working-directory: examples/next-app
+
+      - name: Install the Playwright browser
+        run: npx playwright install --with-deps chromium
+        working-directory: examples/next-app
+
+      # Drives the built app in a browser: form validation, optimistic insert,
+      # server validation and the conflict path of the defineMutation flow.
+      - name: End-to-end tests
+        run: npm run test:e2e
+        working-directory: examples/next-app
+
+      - name: Upload the Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: examples/next-app/playwright-report/
+          retention-days: 7
 
   published-example:
     name: Build the published-packages example

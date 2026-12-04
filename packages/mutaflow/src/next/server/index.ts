@@ -1,6 +1,14 @@
-import { isActionFailure, isFlowActionError, type ActionFailure } from "../../core/actionFailure.js";
+import {
+  actionFailure,
+  isActionFailure,
+  isFlowActionError,
+  type ActionFailure,
+  type ActionFailureInit,
+} from "../../core/actionFailure.js";
 import { resolveFlowContract } from "../../core/contract.js";
+import { issuesToFormErrors } from "../../core/form.js";
 import type { ConsistencyPreset, FlowContract, InvalidateEntry } from "../../types.js";
+import type { Mutation } from "../mutation.js";
 
 export type NextPathType = "page" | "layout";
 
@@ -176,6 +184,56 @@ export function withFlowContract<TInput, TResult>(
 
     return result;
   };
+}
+
+/**
+ * Experimental. The server action of a `defineMutation` mutation.
+ *
+ * The input is validated with the mutation's schema first: a server action is
+ * a public endpoint, and the form's validation can be skipped. Issues are
+ * returned as an `ActionFailure` (code `"invalid_input"`) with field errors,
+ * and the handler does not run. After the handler succeeds, the mutation's
+ * contract is applied like `withFlowContract` does.
+ *
+ * ```ts
+ * "use server";
+ * export const createTodoAction = createMutationAction(
+ *   createTodo,
+ *   async (input) => insertTodo(input.title),
+ *   { revalidateTag, updateTag, revalidatePath },
+ * );
+ * ```
+ */
+export function createMutationAction<TInput, TResult>(
+  mutation: Mutation<TInput, TResult>,
+  handler: (input: TInput) => Promise<TResult | ActionFailure<any>>,
+  bindings: NextCacheBindings,
+  options: FlowContractActionOptions = {},
+): (input: TInput) => Promise<TResult | ActionFailure<TInput>> {
+  const schema = mutation.input;
+
+  async function validated(input: TInput): Promise<TResult | ActionFailure<any>> {
+    if (!schema) {
+      return handler(input);
+    }
+
+    const result = await schema["~standard"].validate(input);
+
+    if (result.issues) {
+      const { fieldErrors, formErrors } = issuesToFormErrors(result.issues);
+
+      return actionFailure<TInput>({
+        code: "invalid_input",
+        // Issue paths come from the schema of TInput, so they are input fields.
+        fieldErrors: fieldErrors as ActionFailureInit<TInput>["fieldErrors"],
+        formErrors,
+      });
+    }
+
+    return handler(result.value);
+  }
+
+  return withFlowContract(mutation.contract, validated, bindings, options);
 }
 
 export function createNextServerHelpers(bindings: NextCacheBindings) {

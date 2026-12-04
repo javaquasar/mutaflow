@@ -6,8 +6,10 @@ import type {
   FlowDefinition,
   FlowFormState,
   FlowMeta,
+  FormFlowDefinition,
   UseFlowFormOptions,
   UseFlowFormResult,
+  UseFormFlowOptions,
 } from "../types.js";
 import { useFlowController } from "./useFlow.js";
 import { createTransitionExecutor } from "./useOptimisticFlow.js";
@@ -98,7 +100,8 @@ function textValues(formData: FormData): Record<string, string> {
 /**
  * Runs a flow from a `<form action>` through React `useActionState`.
  *
- * - `parse` turns `FormData` into the flow input. When it throws
+ * - `parse` turns `FormData` into the flow input. A `FormFlowDefinition` (the
+ *   flow from `defineMutation(...).client(...)`) brings its own. When it throws
  *   `FlowFormValidationError` (see `formParser(schema)`), the flow does not run and
  *   `fieldErrors` / `formErrors` are set.
  * - Validation errors from the action (next-safe-action, or anything `mapError`
@@ -117,9 +120,23 @@ function textValues(formData: FormData): Record<string, string> {
  * ```
  */
 export function useFlowForm<TInput, TResult, TState = undefined, TMeta extends FlowMeta = FlowMeta>(
+  flow: FormFlowDefinition<TInput, TResult, TMeta, FlowStateFor<TState>>,
+  options?: UseFormFlowOptions<TInput, TState, TMeta>,
+): UseFlowFormResult<TInput, TResult, TState, TMeta>;
+export function useFlowForm<TInput, TResult, TState = undefined, TMeta extends FlowMeta = FlowMeta>(
   flow: FlowDefinition<TInput, TResult, TMeta, FlowStateFor<TState>>,
   options: UseFlowFormOptions<TInput, TState, TMeta>,
+): UseFlowFormResult<TInput, TResult, TState, TMeta>;
+export function useFlowForm<TInput, TResult, TState = undefined, TMeta extends FlowMeta = FlowMeta>(
+  flow: FlowDefinition<TInput, TResult, TMeta, FlowStateFor<TState>> & Partial<Pick<FormFlowDefinition<TInput, TResult>, "parse">>,
+  options: UseFormFlowOptions<TInput, TState, TMeta> = {},
 ): UseFlowFormResult<TInput, TResult, TState, TMeta> {
+  const parse = options.parse ?? flow.parse;
+
+  if (!parse) {
+    throw new Error("useFlowForm: pass `parse` in the options, or a flow that has one (see defineMutation).");
+  }
+
   const apply = flow.config.optimistic?.apply;
   const optimistic = Boolean(apply) && options.state !== undefined;
   const [optimisticState, addOptimistic] = useOptimistic(
@@ -154,7 +171,7 @@ export function useFlowForm<TInput, TResult, TState = undefined, TMeta extends F
       let input: TInput;
 
       try {
-        input = await options.parse(formData);
+        input = await parse(formData);
       } catch (error) {
         return failure(error, values);
       }
