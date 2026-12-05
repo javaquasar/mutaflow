@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+## 0.3.0
+
+One definition per mutation for the server action and the client flow, a helper to use flow contracts with next-safe-action, and server-side tracing. All three packages are released at 0.3.0. Nothing is removed or renamed, so code written for 0.2 keeps working.
+
+### Upgrading from 0.2
+
+- Update the packages together: `@mutaflow/devtools` and `@mutaflow/testkit` 0.3.0 require `mutaflow` ^0.3.0. In 0.x a caret range does not cross minor versions, so devtools and testkit 0.2 do not accept `mutaflow` 0.3.
+
 ### Added
 
 - **`defineMutation` (experimental)** in `mutaflow/next` declares a mutation once, in a module shared by the server action and the client flow: its name, an input schema (any Standard Schema) and the `invalidate` / `consistency` contract.

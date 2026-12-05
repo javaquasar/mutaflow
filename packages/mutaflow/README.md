@@ -261,4 +261,4 @@ Mutaflow centralizes that behavior in flow definitions and gives you a more insp
 
 ## Status
 
-`v0.2` is the early-adopter release line. See the [changelog](https://github.com/javaquasar/mutaflow/blob/main/CHANGELOG.md) for what changed and how to upgrade from 0.1.
+`v0.3` is the early-adopter release line. `defineMutation` is experimental: its API may still change in a minor release. See the [changelog](https://github.com/javaquasar/mutaflow/blob/main/CHANGELOG.md) for what changed in each release.

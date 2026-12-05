@@ -9,17 +9,15 @@ A Mutaflow release is considered ready only when:
 - `CHANGELOG.md` clearly explains what shipped
 - the CI workflow is green
 
-## v0.2.0 Scope
+## v0.3.0 Scope
 
-`v0.2.0` covers the whole path of a mutation in a Next.js App Router app:
-- `useFlowForm` and `formParser` for `<form action>` with typed field errors
-- the Server Action failure protocol (`actionFailure`, `FlowActionError`)
-- flow contracts shared by the server action and the client flow
-- `useOptimisticFlow` over Server Component data
-- typed resources (`defineResource`)
-- event sinks for OpenTelemetry and Sentry
+`v0.3.0` makes one definition per mutation the recommended path in a Next.js App Router app:
+- `defineMutation` (experimental), `createMutationAction` and a flow that carries its own `parse`
+- `applyFlowContract` for server actions built by next-safe-action or by hand
+- OpenTelemetry spans for server actions, and `createNextCacheRecorder` in the testkit
+- releases from GitHub Actions with npm Trusted Publishing
 
-Breaking changes are listed under "Upgrading from 0.1" in [CHANGELOG.md](CHANGELOG.md).
+All three packages move to 0.3.0 together, because the peer range `^0.2.0` does not accept `mutaflow` 0.3.
 
 ## Before Publish
 
