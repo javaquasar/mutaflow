@@ -128,17 +128,11 @@ export function Posts({ posts }: { posts: Post[] }) {
 
 ### Mutaflow vs `next-safe-action`
 
-`next-safe-action` focuses on safe action definition, schemas, and invocation.
+`next-safe-action` builds the server action: input validation, middleware with typed context, server error handling.
 
-Mutaflow focuses on what happens around a mutation after the action exists:
-- optimistic behavior
-- rollback and reconcile
-- invalidation and consistency
-- lifecycle hooks and middleware
-- grouped devtools
-- test assertions for mutation flows
+Mutaflow organizes what happens around the call: optimistic updates, retries and cancellation, cache invalidation declared once for both sides, form field errors, and an event log for devtools and tests.
 
-They can work together. Mutaflow is designed to complement `next-safe-action`, not replace it.
+They work together: `mutaflow/next-safe-action` wraps a safe action into a flow. See the [feature table and an example](packages/mutaflow/README.md#mutaflow-vs-next-safe-action).
 
 ### Mutaflow vs Handwritten Server Action Glue
 
