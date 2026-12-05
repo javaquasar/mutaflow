@@ -114,7 +114,7 @@ export function Posts({ posts }: { posts: Post[] }) {
 - typed forms: `useFlowForm` on top of `useActionState`, with Standard Schema parsing and field errors from the client and from next-safe-action
 - a failure protocol for Server Actions: return `actionFailure(...)` so field errors and messages survive production builds, where Next.js hides thrown error messages
 - lifecycle hooks and middleware
-- a bounded mutation event log with sinks: `mutaflow/otel` (one span per run) and `mutaflow/sentry` (breadcrumbs and issues)
+- a bounded mutation event log with sinks: `mutaflow/otel` (one span per run) and `mutaflow/sentry` (breadcrumbs and issues), plus an optional span per server action call with the tags and paths it invalidated
 - `mutaflow/next`, `mutaflow/next/server`, and `mutaflow/next-safe-action`
 - `@mutaflow/devtools`
 - `@mutaflow/testkit`

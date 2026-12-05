@@ -120,6 +120,91 @@ export function expectInvalidations(
   assertDeepEqual(invalidations, expected, "Expected invalidations to match.");
 }
 
+export type NextCacheCall =
+  | { fn: "updateTag"; value: string }
+  | { fn: "revalidateTag"; value: string; profile: unknown }
+  | { fn: "revalidatePath"; value: string; type?: "page" | "layout" };
+
+export type NextCacheRecorder = {
+  /** Pass these to `withFlowContract`, `createMutationAction` or `applyFlowContract` instead of `next/cache`. */
+  bindings: {
+    revalidateTag: (tag: string, profile: string | { expire?: number }) => void;
+    updateTag?: (tag: string) => void;
+    revalidatePath: (path: string, type?: "page" | "layout") => void;
+  };
+  /** Every call, in order. */
+  calls: NextCacheCall[];
+  readonly updatedTags: string[];
+  readonly revalidatedTags: string[];
+  readonly revalidatedPaths: string[];
+  clear(): void;
+};
+
+/**
+ * Fake `next/cache` functions that record what a server action invalidated,
+ * so you can test the action without Next.js:
+ *
+ * ```ts
+ * const cache = createNextCacheRecorder();
+ * const action = createMutationAction(createTodo, insertTodo, cache.bindings);
+ * await action({ title: "Ship" });
+ * expectNextCache(cache, { updatedTags: ["todos.list"] });
+ * ```
+ *
+ * Pass `{ updateTag: false }` to act like Next.js 15, which has no `updateTag`.
+ */
+export function createNextCacheRecorder(options: { updateTag?: boolean } = {}): NextCacheRecorder {
+  const calls: NextCacheCall[] = [];
+  const values = (fn: NextCacheCall["fn"]) => calls.filter((call) => call.fn === fn).map((call) => call.value);
+
+  return {
+    bindings: {
+      revalidateTag: (tag, profile) => {
+        calls.push({ fn: "revalidateTag", value: tag, profile });
+      },
+      ...(options.updateTag === false
+        ? {}
+        : { updateTag: (tag: string) => {
+          calls.push({ fn: "updateTag", value: tag });
+        } }),
+      revalidatePath: (path, type) => {
+        calls.push(type ? { fn: "revalidatePath", value: path, type } : { fn: "revalidatePath", value: path });
+      },
+    },
+    calls,
+    get updatedTags() {
+      return values("updateTag");
+    },
+    get revalidatedTags() {
+      return values("revalidateTag");
+    },
+    get revalidatedPaths() {
+      return values("revalidatePath");
+    },
+    clear() {
+      calls.length = 0;
+    },
+  };
+}
+
+/** Checks what a server action invalidated. Omitted lists are not checked; pass `[]` to expect none. */
+export function expectNextCache(
+  recorder: NextCacheRecorder,
+  expected: { updatedTags?: string[]; revalidatedTags?: string[]; revalidatedPaths?: string[] },
+) {
+  const actual = {
+    updatedTags: recorder.updatedTags,
+    revalidatedTags: recorder.revalidatedTags,
+    revalidatedPaths: recorder.revalidatedPaths,
+  };
+  const comparable = {
+    updatedTags: expected.updatedTags ?? actual.updatedTags,
+    revalidatedTags: expected.revalidatedTags ?? actual.revalidatedTags,
+    revalidatedPaths: expected.revalidatedPaths ?? actual.revalidatedPaths,
+  };
+  assertDeepEqual(actual, comparable, "Expected Next.js cache calls to match.");
+}
+
 export function expectConsistency(
   source: RunFlowAndCollectEventsResult<unknown> | FlowRunResult<unknown>,
   expected: Partial<ConsistencyPreset>,

@@ -65,10 +65,12 @@ import {
   serializeEventLog,
 } from "../packages/devtools/dist/index.js";
 import {
+  createNextCacheRecorder,
   createTestStore,
   expectConsistency,
   expectEvents,
   expectInvalidations,
+  expectNextCache,
   expectOptimisticState,
   expectReconciled,
   expectResource,
@@ -1797,6 +1799,133 @@ const tests = [
       assert.deepEqual(full.result, { name: "loop", self: "[Circular]" });
       assert.equal("stack" in full.error, false);
       assert.doesNotThrow(() => JSON.stringify(full));
+    },
+  },
+  {
+    name: "server actions record a span with the outcome and what the cache got",
+    run: async () => {
+      const spans = [];
+      let active = 0;
+      function recordSpan(name, options) {
+        const span = { name, options, attributes: {}, status: undefined, exceptions: [], ended: false };
+        spans.push(span);
+        return {
+          setAttributes(attributes) {
+            Object.assign(span.attributes, attributes);
+          },
+          addEvent() {},
+          setStatus(status) {
+            span.status = status;
+          },
+          recordException(exception) {
+            span.exceptions.push(exception);
+          },
+          end() {
+            span.ended = true;
+          },
+        };
+      }
+      // Shaped like @opentelemetry/api: startActiveSpan runs the action inside the span.
+      const tracer = {
+        startSpan: recordSpan,
+        startActiveSpan(name, options, fn) {
+          active += 1;
+          return fn(recordSpan(name, options));
+        },
+      };
+
+      const createTodo = defineMutation({
+        name: "createTodo",
+        input: z.object({ title: z.string().trim().min(1, "Title is required") }),
+        consistency: ({ result }) => consistency.immediate({ tags: [tags.todos.byId(result.id)], paths: [paths.todos()] }),
+      });
+      const cache = createNextCacheRecorder();
+      const action = createMutationAction(
+        createTodo,
+        async (input) => {
+          if (input.title === "boom") {
+            throw new Error("db down");
+          }
+          return { id: "todo-1", title: input.title };
+        },
+        cache.bindings,
+        { tracer },
+      );
+
+      await action({ title: "Ship" });
+      assert.equal(active, 1);
+      assert.equal(spans[0].name, "mutaflow server createTodo");
+      assert.deepEqual(spans[0].options.attributes, { "mutaflow.flow.name": "createTodo", "mutaflow.side": "server" });
+      assert.deepEqual(spans[0].attributes, {
+        "mutaflow.status": "success",
+        "mutaflow.consistency": "immediate",
+        "mutaflow.invalidations": ["tag:todos.byId.todo-1", "path:/todos"],
+        "mutaflow.updated_tags": ["todos.byId.todo-1"],
+        "mutaflow.revalidated_tags": [],
+        "mutaflow.revalidated_paths": ["/todos"],
+      });
+      assert.equal(spans[0].ended, true);
+      assert.equal(spans[0].status, undefined);
+
+      // An expected failure is recorded on the span, not as a span error.
+      await action({ title: "  " });
+      assert.deepEqual(spans[1].attributes, {
+        "mutaflow.status": "failure",
+        "mutaflow.failure.code": "invalid_input",
+        "mutaflow.failure.fields": ["title"],
+      });
+      assert.equal(spans[1].status, undefined);
+
+      // A thrown error is a span error, and it is rethrown.
+      await assert.rejects(action({ title: "boom" }), /db down/);
+      assert.equal(spans[2].attributes["mutaflow.status"], "error");
+      assert.equal(spans[2].status.code, 2);
+      assert.equal(spans[2].exceptions[0].message, "db down");
+      assert.equal(spans[2].ended, true);
+
+      // A tracer without startActiveSpan, and withFlowContract named after the function.
+      const plain = withFlowContract(
+        defineFlowContract({ invalidate: [tags.todos.list()] }),
+        async function archiveTodos() {
+          return "ok";
+        },
+        cache.bindings,
+        { tracer: { startSpan: recordSpan } },
+      );
+      await plain({});
+      assert.equal(spans[3].name, "mutaflow server archiveTodos");
+      assert.equal(spans[3].ended, true);
+    },
+  },
+  {
+    name: "testkit records what a server action did to the Next.js cache",
+    run: async () => {
+      const createTodo = defineMutation({
+        name: "createTodo",
+        consistency: ({ result }) => consistency.immediate({ tags: [tags.todos.list(), tags.todos.byId(result.id)] }),
+        invalidate: [paths.todos()],
+      });
+      const handler = async (input) => ({ id: "todo-9", title: input.title });
+
+      const cache = createNextCacheRecorder();
+      await createMutationAction(createTodo, handler, cache.bindings)({ title: "Ship" });
+      expectNextCache(cache, {
+        updatedTags: ["todos.list", "todos.byId.todo-9"],
+        revalidatedTags: [],
+        revalidatedPaths: ["/todos"],
+      });
+      assert.deepEqual(cache.calls.at(-1), { fn: "revalidatePath", value: "/todos" });
+      assert.throws(() => expectNextCache(cache, { updatedTags: [] }), /Expected Next.js cache calls to match/);
+
+      // Like Next.js 15: no updateTag, so the tags are revalidated and expire now.
+      const next15 = createNextCacheRecorder({ updateTag: false });
+      assert.equal(next15.bindings.updateTag, undefined);
+      await createMutationAction(createTodo, handler, next15.bindings)({ title: "Ship" });
+      expectNextCache(next15, { updatedTags: [], revalidatedTags: ["todos.list", "todos.byId.todo-9"] });
+      assert.deepEqual(next15.calls[0], { fn: "revalidateTag", value: "todos.list", profile: { expire: 0 } });
+
+      next15.clear();
+      assert.deepEqual(next15.calls, []);
     },
   },
   {
