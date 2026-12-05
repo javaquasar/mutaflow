@@ -116,13 +116,53 @@ export async function applyNextServerConsistency(
   });
 }
 
-export type FlowContractActionOptions = {
+export type ApplyFlowContractOptions = {
   pathType?: NextPathType;
   /** The profile passed to `revalidateTag`; see `ApplyInvalidationsOptions.revalidateProfile`. */
   revalidateProfile?: NextRevalidateTagProfile;
+};
+
+export type FlowContractActionOptions = ApplyFlowContractOptions & {
   /** Called after the invalidations were applied, e.g. for logging. */
   onApplied?: (summary: NextServerExecutionSummary) => void | Promise<void>;
 };
+
+/**
+ * Applies a flow contract on the server for a mutation that succeeded: resolves
+ * its `invalidate` and `consistency` for the input and the result, and calls
+ * the Next.js cache functions. `withFlowContract` and `createMutationAction`
+ * use it; call it directly when something else builds the action, such as
+ * next-safe-action:
+ *
+ * ```ts
+ * "use server";
+ * export const createTodoAction = actionClient
+ *   .inputSchema(createTodoInput)
+ *   .action(async ({ parsedInput }) => {
+ *     const todo = await insertTodo(parsedInput);
+ *     await applyFlowContract(createTodoContract, parsedInput, todo, { revalidateTag, updateTag, revalidatePath });
+ *     return todo;
+ *   });
+ * ```
+ *
+ * Returns what was applied. Call it only after the mutation succeeded.
+ */
+export async function applyFlowContract<TInput, TResult>(
+  contract: FlowContract<TInput, TResult>,
+  input: TInput,
+  result: TResult,
+  bindings: NextCacheBindings,
+  options: ApplyFlowContractOptions = {},
+): Promise<NextServerExecutionSummary> {
+  const { invalidations, consistency } = resolveFlowContract(contract, input, result);
+
+  return applyNextInvalidations(invalidations, bindings, {
+    pathType: options.pathType,
+    revalidateProfile: options.revalidateProfile,
+    strategy: consistency?.strategy ?? "manual",
+    readYourOwnWrites: consistency?.readYourOwnWrites ?? false,
+  });
+}
 
 /**
  * Wraps a server action so that the invalidations declared in a flow contract
@@ -169,16 +209,9 @@ export function withFlowContract<TInput, TResult>(
       return result as ActionFailure<TInput>;
     }
 
-    const { invalidations, consistency } = resolveFlowContract(contract, input, result);
+    const summary = await applyFlowContract(contract, input, result as TResult, bindings, options);
 
-    if (invalidations.length > 0) {
-      const summary = await applyNextInvalidations(invalidations, bindings, {
-        pathType: options.pathType,
-        revalidateProfile: options.revalidateProfile,
-        strategy: consistency?.strategy ?? "manual",
-        readYourOwnWrites: consistency?.readYourOwnWrites ?? false,
-      });
-
+    if (summary.invalidations.length > 0) {
       await options.onApplied?.(summary);
     }
 
@@ -244,6 +277,14 @@ export function createNextServerHelpers(bindings: NextCacheBindings) {
       options: FlowContractActionOptions = {},
     ) {
       return withFlowContract(contract, action, bindings, options);
+    },
+    applyContract<TInput, TResult>(
+      contract: FlowContract<TInput, TResult>,
+      input: TInput,
+      result: TResult,
+      options: ApplyFlowContractOptions = {},
+    ) {
+      return applyFlowContract(contract, input, result, bindings, options);
     },
     applyConsistency(
       preset: ConsistencyPreset,

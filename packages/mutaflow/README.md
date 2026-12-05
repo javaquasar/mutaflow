@@ -186,7 +186,7 @@ The two libraries solve different halves of a mutation, and they work together.
 
 **Choose Mutaflow** when the client side of a mutation gets complex: optimistic UI, retries, several caches to keep fresh, forms with server field errors, or when you want to see and test what each mutation did.
 
-**Use both** to keep `next-safe-action` for the action and its middleware, and let Mutaflow run the flow around it. The contract is shared as usual; the action applies it after the work is done:
+**Use both** to keep `next-safe-action` for the action and its middleware, and let Mutaflow run the flow around it. The contract is shared as usual, and the action applies it with `applyFlowContract` after the work is done:
 
 ```ts
 // lib/todos.contract.ts (shared)
@@ -199,8 +199,7 @@ export const createTodoContract = defineFlowContract<CreateTodoInput, Todo>({
 // app/actions.ts
 "use server";
 import { createSafeActionClient } from "next-safe-action";
-import { resolveFlowContract } from "mutaflow";
-import { applyNextInvalidations } from "mutaflow/next/server";
+import { applyFlowContract } from "mutaflow/next/server";
 import { revalidatePath, revalidateTag, updateTag } from "next/cache";
 
 const actionClient = createSafeActionClient();
@@ -210,11 +209,7 @@ export const createTodoAction = actionClient
   .action(async ({ parsedInput }) => {
     const todo = await db.todos.insert(parsedInput);
 
-    const { invalidations, consistency } = resolveFlowContract(createTodoContract, parsedInput, todo);
-    await applyNextInvalidations(invalidations, { revalidateTag, updateTag, revalidatePath }, {
-      strategy: consistency?.strategy,
-      readYourOwnWrites: consistency?.readYourOwnWrites,
-    });
+    await applyFlowContract(createTodoContract, parsedInput, todo, { revalidateTag, updateTag, revalidatePath });
 
     return todo;
   });

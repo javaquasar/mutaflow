@@ -335,6 +335,8 @@ export const createTodoFlow = createFlow({
 });
 ```
 
+When something else builds the server action, such as next-safe-action, apply the contract inside it with `applyFlowContract(contract, input, result, bindings)` after the mutation succeeded. `withFlowContract` calls the same function.
+
 ## Where Devtools And Testkit Get Their Data
 
 They are not bolted onto the flow as separate systems. They observe the same event stream and resource state that the flow already produces during execution.

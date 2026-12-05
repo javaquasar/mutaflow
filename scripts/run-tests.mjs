@@ -45,6 +45,7 @@ import {
   unwrapNextSafeActionResult,
 } from "../packages/mutaflow/dist/next-safe-action.js";
 import {
+  applyFlowContract,
   applyNextInvalidations,
   applyNextServerConsistency,
   createMutationAction,
@@ -885,6 +886,51 @@ const tests = [
       ]);
       assert.equal(summaries.length, 1);
       assert.equal(summaries[0].strategy, "immediate");
+    },
+  },
+  {
+    name: "applyFlowContract applies a contract for a finished mutation, e.g. inside next-safe-action",
+    run: async () => {
+      const calls = [];
+      const contract = defineFlowContract({
+        invalidate: ({ input }) => [paths.todos(input.listId)],
+        consistency: ({ result }) => consistency.immediate({ tags: [tags.todos.byId(result.id)] }),
+      });
+      const bindings = {
+        updateTag: async (tag) => calls.push(`updateTag:${tag}`),
+        revalidateTag: async (tag) => calls.push(`revalidateTag:${tag}`),
+        revalidatePath: async (path, type) => calls.push(`revalidatePath:${path}:${type}`),
+      };
+
+      // Shaped like a next-safe-action body: do the work, apply the contract, return the data.
+      const safeActionBody = async ({ parsedInput }) => {
+        const todo = { id: "todo-7", title: parsedInput.title };
+        await applyFlowContract(contract, parsedInput, todo, bindings, { pathType: "page" });
+        return todo;
+      };
+
+      assert.deepEqual(await safeActionBody({ parsedInput: { listId: "inbox", title: "Ship" } }), {
+        id: "todo-7",
+        title: "Ship",
+      });
+      assert.deepEqual(calls, ["updateTag:todos.byId.todo-7", "revalidatePath:/todos/inbox:page"]);
+
+      // The server helpers bind it too, and it returns what was applied.
+      calls.length = 0;
+      const summary = await createNextServerHelpers(bindings).applyContract(
+        defineFlowContract({ invalidate: [tags.todos.list()] }),
+        {},
+        "ok",
+      );
+      assert.deepEqual(calls, ["revalidateTag:todos.list"]);
+      assert.equal(summary.strategy, "manual");
+      assert.deepEqual(summary.revalidatedTags, ["todos.list"]);
+
+      // An empty contract calls nothing.
+      calls.length = 0;
+      const empty = await applyFlowContract(defineFlowContract({}), {}, "ok", bindings);
+      assert.deepEqual(calls, []);
+      assert.deepEqual(empty.invalidations, []);
     },
   },
   {
