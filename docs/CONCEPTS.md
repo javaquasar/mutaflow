@@ -112,6 +112,20 @@ export const events = createMutationEventStore({
 - A sink is any `(event) => void`. A sink that throws does not affect the flow; the error goes to `onSinkError`.
 - `serializeMutationEvent(event)` turns an event into JSON for your own log. It keeps error messages, stacks and causes, which `JSON.stringify` drops.
 
+The server side of a mutation can be traced too. Pass the same tracer to `withFlowContract` or `createMutationAction`:
+
+```ts
+"use server";
+export const createTodoAction = createMutationAction(createTodo, insertTodo, { revalidateTag, updateTag, revalidatePath }, {
+  tracer: trace.getTracer("app"),
+});
+```
+
+- Each call becomes a span `mutaflow server <name>`, with the same `mutaflow.flow.name` as the client span, so the two can be found together.
+- On success the span carries the consistency strategy and the tags and paths that went to `updateTag`, `revalidateTag` and `revalidatePath`. That is what the server applied, not only what the contract declared.
+- An `actionFailure` (validation, conflict) is an expected outcome: the span gets `mutaflow.status = "failure"`, the failure code and the field names, without the error status. A thrown error sets the error status and records the exception.
+- The span is started with `startActiveSpan`, so the database calls inside the handler are its children. With Next.js instrumentation (`instrumentation.ts`, `@vercel/otel`) it is a child of the request span. The client and the server spans are in one trace only if the browser propagates the trace context; otherwise match them by `mutaflow.flow.name` and time.
+
 Neither SDK is a dependency of `mutaflow`: the sinks accept anything with the same shape as an OpenTelemetry `Tracer` or the Sentry SDK. Sinks and the serializer leave out `input` and `result` by default, because they often hold user data. Terminal events (`flow:success`, `flow:error`, `flow:cancelled`) carry `durationMs`.
 
 ## Lifecycle Overview
@@ -334,6 +348,8 @@ export const createTodoFlow = createFlow({
   ...createTodoContract,
 });
 ```
+
+When something else builds the server action, such as next-safe-action, apply the contract inside it with `applyFlowContract(contract, input, result, bindings)` after the mutation succeeded. `withFlowContract` calls the same function.
 
 ## Where Devtools And Testkit Get Their Data
 

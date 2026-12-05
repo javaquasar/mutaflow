@@ -7,6 +7,7 @@ import {
 } from "../../core/actionFailure.js";
 import { resolveFlowContract } from "../../core/contract.js";
 import { issuesToFormErrors } from "../../core/form.js";
+import type { OtelAttributes, OtelSpanLike, OtelTracerLike } from "../../otel.js";
 import type { ConsistencyPreset, FlowContract, InvalidateEntry } from "../../types.js";
 import type { Mutation } from "../mutation.js";
 
@@ -116,13 +117,110 @@ export async function applyNextServerConsistency(
   });
 }
 
-export type FlowContractActionOptions = {
+export type ApplyFlowContractOptions = {
   pathType?: NextPathType;
   /** The profile passed to `revalidateTag`; see `ApplyInvalidationsOptions.revalidateProfile`. */
   revalidateProfile?: NextRevalidateTagProfile;
+};
+
+export type FlowContractActionOptions = ApplyFlowContractOptions & {
   /** Called after the invalidations were applied, e.g. for logging. */
   onApplied?: (summary: NextServerExecutionSummary) => void | Promise<void>;
+  /**
+   * Records each call as an OpenTelemetry span named `mutaflow server <name>`:
+   * the outcome, the failure code and fields, and the tags and paths that were
+   * updated or revalidated. Pass `trace.getTracer(...)` from `@opentelemetry/api`.
+   * With Next.js instrumentation the span is a child of the request span.
+   * Input and result are not recorded.
+   */
+  tracer?: OtelTracerLike;
+  /** The name in spans. Defaults to the mutation name or the action's function name. */
+  name?: string;
 };
+
+// SpanStatusCode.ERROR from @opentelemetry/api.
+const SPAN_STATUS_ERROR = 2;
+
+function compactAttributes(attributes: OtelAttributes): OtelAttributes {
+  return Object.fromEntries(Object.entries(attributes).filter(([, value]) => value !== undefined));
+}
+
+async function traceServerAction<T>(
+  tracer: OtelTracerLike | undefined,
+  name: string,
+  run: (span: OtelSpanLike | undefined) => Promise<T>,
+): Promise<T> {
+  if (!tracer) {
+    return run(undefined);
+  }
+
+  const spanName = `mutaflow server ${name}`;
+  const attributes = { "mutaflow.flow.name": name, "mutaflow.side": "server" };
+
+  async function inSpan(span: OtelSpanLike): Promise<T> {
+    try {
+      return await run(span);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      span.setAttributes({ "mutaflow.status": "error" });
+      span.recordException(error instanceof Error ? error : message);
+      span.setStatus({ code: SPAN_STATUS_ERROR, message });
+      throw error;
+    } finally {
+      span.end();
+    }
+  }
+
+  return tracer.startActiveSpan
+    ? tracer.startActiveSpan(spanName, { attributes }, inSpan)
+    : inSpan(tracer.startSpan(spanName, { attributes }));
+}
+
+function recordFailure(span: OtelSpanLike | undefined, failure: ActionFailure<any>) {
+  // An expected outcome (validation, conflict), not a span error.
+  span?.setAttributes(compactAttributes({
+    "mutaflow.status": "failure",
+    "mutaflow.failure.code": failure.code,
+    "mutaflow.failure.fields": Object.keys(failure.fieldErrors ?? {}),
+  }));
+}
+
+/**
+ * Applies a flow contract on the server for a mutation that succeeded: resolves
+ * its `invalidate` and `consistency` for the input and the result, and calls
+ * the Next.js cache functions. `withFlowContract` and `createMutationAction`
+ * use it; call it directly when something else builds the action, such as
+ * next-safe-action:
+ *
+ * ```ts
+ * "use server";
+ * export const createTodoAction = actionClient
+ *   .inputSchema(createTodoInput)
+ *   .action(async ({ parsedInput }) => {
+ *     const todo = await insertTodo(parsedInput);
+ *     await applyFlowContract(createTodoContract, parsedInput, todo, { revalidateTag, updateTag, revalidatePath });
+ *     return todo;
+ *   });
+ * ```
+ *
+ * Returns what was applied. Call it only after the mutation succeeded.
+ */
+export async function applyFlowContract<TInput, TResult>(
+  contract: FlowContract<TInput, TResult>,
+  input: TInput,
+  result: TResult,
+  bindings: NextCacheBindings,
+  options: ApplyFlowContractOptions = {},
+): Promise<NextServerExecutionSummary> {
+  const { invalidations, consistency } = resolveFlowContract(contract, input, result);
+
+  return applyNextInvalidations(invalidations, bindings, {
+    pathType: options.pathType,
+    revalidateProfile: options.revalidateProfile,
+    strategy: consistency?.strategy ?? "manual",
+    readYourOwnWrites: consistency?.readYourOwnWrites ?? false,
+  });
+}
 
 /**
  * Wraps a server action so that the invalidations declared in a flow contract
@@ -150,39 +248,48 @@ export function withFlowContract<TInput, TResult>(
   bindings: NextCacheBindings,
   options: FlowContractActionOptions = {},
 ): (input: TInput) => Promise<TResult | ActionFailure<TInput>> {
-  return async function flowContractAction(input: TInput): Promise<TResult | ActionFailure<TInput>> {
-    let result: TResult | ActionFailure<any>;
+  const name = options.name || action.name || "serverAction";
 
-    try {
-      result = await action(input);
-    } catch (error) {
-      // Returned, not thrown: Next.js hides the message of thrown errors in production.
-      if (isFlowActionError(error)) {
-        return error.toFailure() as ActionFailure<TInput>;
+  return function flowContractAction(input: TInput): Promise<TResult | ActionFailure<TInput>> {
+    return traceServerAction(options.tracer, name, async (span) => {
+      let result: TResult | ActionFailure<any>;
+
+      try {
+        result = await action(input);
+      } catch (error) {
+        // Returned, not thrown: Next.js hides the message of thrown errors in production.
+        if (isFlowActionError(error)) {
+          const failure = error.toFailure() as ActionFailure<TInput>;
+          recordFailure(span, failure);
+          return failure;
+        }
+
+        throw error;
       }
 
-      throw error;
-    }
+      // The mutation did not happen, so there is nothing to invalidate.
+      if (isActionFailure(result)) {
+        recordFailure(span, result);
+        return result as ActionFailure<TInput>;
+      }
 
-    // The mutation did not happen, so there is nothing to invalidate.
-    if (isActionFailure(result)) {
-      return result as ActionFailure<TInput>;
-    }
+      const summary = await applyFlowContract(contract, input, result as TResult, bindings, options);
 
-    const { invalidations, consistency } = resolveFlowContract(contract, input, result);
+      span?.setAttributes(compactAttributes({
+        "mutaflow.status": "success",
+        "mutaflow.consistency": summary.strategy,
+        "mutaflow.invalidations": summary.invalidations.map((entry) => `${entry.kind}:${entry.value}`),
+        "mutaflow.updated_tags": summary.updatedTags,
+        "mutaflow.revalidated_tags": summary.revalidatedTags,
+        "mutaflow.revalidated_paths": summary.revalidatedPaths,
+      }));
 
-    if (invalidations.length > 0) {
-      const summary = await applyNextInvalidations(invalidations, bindings, {
-        pathType: options.pathType,
-        revalidateProfile: options.revalidateProfile,
-        strategy: consistency?.strategy ?? "manual",
-        readYourOwnWrites: consistency?.readYourOwnWrites ?? false,
-      });
+      if (summary.invalidations.length > 0) {
+        await options.onApplied?.(summary);
+      }
 
-      await options.onApplied?.(summary);
-    }
-
-    return result;
+      return result;
+    });
   };
 }
 
@@ -233,7 +340,7 @@ export function createMutationAction<TInput, TResult>(
     return handler(result.value);
   }
 
-  return withFlowContract(mutation.contract, validated, bindings, options);
+  return withFlowContract(mutation.contract, validated, bindings, { name: mutation.name, ...options });
 }
 
 export function createNextServerHelpers(bindings: NextCacheBindings) {
@@ -244,6 +351,14 @@ export function createNextServerHelpers(bindings: NextCacheBindings) {
       options: FlowContractActionOptions = {},
     ) {
       return withFlowContract(contract, action, bindings, options);
+    },
+    applyContract<TInput, TResult>(
+      contract: FlowContract<TInput, TResult>,
+      input: TInput,
+      result: TResult,
+      options: ApplyFlowContractOptions = {},
+    ) {
+      return applyFlowContract(contract, input, result, bindings, options);
     },
     applyConsistency(
       preset: ConsistencyPreset,

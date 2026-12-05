@@ -21,6 +21,7 @@ npm install mutaflow @mutaflow/testkit
 - `expectOptimisticState(...)`
 - `expectRollback(...)`
 - `expectReconciled(...)`
+- `createNextCacheRecorder(...)` and `expectNextCache(...)`: test what a server action invalidated, without Next.js
 
 ## Example
 
@@ -69,6 +70,29 @@ expectReconciled(run, "todos:list", [
   { id: "todo:Ship", title: "Ship", pending: false },
 ]);
 ```
+
+## Testing Server Actions
+
+`createNextCacheRecorder()` gives fake `next/cache` functions that record every call. Pass them to `createMutationAction`, `withFlowContract` or `applyFlowContract`:
+
+```ts
+import { createNextCacheRecorder, expectNextCache } from "@mutaflow/testkit";
+import { createMutationAction } from "mutaflow/next/server";
+
+const cache = createNextCacheRecorder();
+const action = createMutationAction(createTodo, insertTodo, cache.bindings);
+
+await action({ title: "Ship" });
+
+expectNextCache(cache, {
+  updatedTags: ["todos.list"],
+  revalidatedPaths: ["/todos"],
+});
+```
+
+- `cache.calls` lists every call in order, with the `revalidateTag` profile and the `revalidatePath` type.
+- Lists left out of `expectNextCache` are not checked; pass `[]` to expect none.
+- `createNextCacheRecorder({ updateTag: false })` acts like Next.js 15, which has no `updateTag`.
 
 ## Status
 
