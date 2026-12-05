@@ -14,6 +14,7 @@ All notable changes to this project will be documented in this file.
 
 ### Examples and tooling
 
+- Releases are published by GitHub Actions through npm Trusted Publishing, with provenance. Publishing a GitHub release runs the checks and publishes the packages whose version is not on npm yet; see `RELEASING.md`.
 - `examples/published-next-app` runs on Next.js 16 with `mutaflow` 0.2.1 from npm and passes `updateTag`. `npm audit` reports no vulnerabilities there.
 - `examples/published-next-app` keeps the chosen scenario after a submission. React resets a form after its action, which put the scenario select back to "Fast success" while the page still described the chosen scenario. The select now sits outside the form, and a hidden input sends the scenario.
 - `examples/next-app` uses `defineMutation` with a zod schema.

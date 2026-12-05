@@ -38,17 +38,46 @@ Breaking changes are listed under "Upgrading from 0.1" in [CHANGELOG.md](CHANGEL
 9. Confirm GitHub URLs and npm metadata are correct
 10. Pack the packages and build `examples/published-next-app` against the tarballs, as its README describes
 
-## Publish Order
+## Publish
 
-1. Publish `mutaflow`
-2. Publish `@mutaflow/devtools`
-3. Publish `@mutaflow/testkit`
+Releases are published by GitHub Actions ([.github/workflows/release.yml](.github/workflows/release.yml)) through npm Trusted Publishing. There is no npm token: npm accepts GitHub's OIDC token from that workflow, and adds provenance, so each version on npm links to the commit and the workflow run that built it.
 
-Check `npm whoami` first. The account must own each package (`npm owner ls <package>`): npm answers `E404 Not Found` on publish, not 403, when it does not. `npm login` reuses the npmjs.com session open in the browser, so sign out there first to switch accounts.
+1. Bump the versions and update `CHANGELOG.md` in a pull request, and merge it.
+2. Create the release from `main`, with a tag matching the `mutaflow` version:
+
+   ```powershell
+   gh release create v0.3.0 --target main --title "v0.3.0" --notes-file <notes.md>
+   ```
+
+3. The `Release` workflow checks that the tag matches the version, runs typecheck, build and tests, and publishes `mutaflow`, `@mutaflow/devtools` and `@mutaflow/testkit` in that order. A package whose version is already on npm is skipped, so bump only what changed.
+
+A prerelease version such as `0.3.0-beta.1` is published under the `next` dist-tag, so `npm install mutaflow` keeps installing the stable version.
+
+To check a release without publishing, run the workflow by hand (Actions → Release → Run workflow) with "dry-run" checked, or locally:
+
+```powershell
+npm run build
+$env:DRY_RUN = "true"; node scripts/publish.mjs
+```
+
+### One-time setup
+
+For each of `mutaflow`, `@mutaflow/devtools` and `@mutaflow/testkit`, on npmjs.com as an owner of the package: Settings → Trusted Publisher → GitHub Actions, with
+
+- Organization or user: `javaquasar`
+- Repository: `mutaflow`
+- Workflow filename: `release.yml`
+- Environment name: `npm`
+
+The account must own the package (`npm owner ls <package>`). The scoped packages belong to the `mutaflow` account. After the first release through the workflow, the package settings can also require two-factor authentication and disallow tokens, so only the workflow can publish.
+
+In the repository settings, the `npm` environment can be limited to the `main` branch and tags, and can require a reviewer before the publish job runs.
+
+### Publishing by hand
+
+If the workflow cannot be used, publish from a clean `main` in this order. Check `npm whoami` first: npm answers `E404 Not Found` on publish, not 403, when the account does not own the package. `npm login` reuses the npmjs.com session open in the browser, so sign out there first to switch accounts.
 
 `build` (and so `prepublishOnly`) removes `dist` first, so files from an older build of another branch cannot end up in a package.
-
-Commands:
 
 ```powershell
 npm publish --workspace mutaflow --access public
@@ -58,12 +87,10 @@ npm publish --workspace @mutaflow/testkit --access public
 
 ## After Publish
 
-1. Create Git tag `v0.2.0`
-2. Create GitHub release notes
-3. Verify npm package pages
-4. Verify install from a clean sample app
-5. Run `npm install` in `examples/published-next-app` to point its lockfile at the published version, then commit it
-6. Verify README images render correctly on GitHub and npm
+1. Verify the npm package pages, including the provenance badge
+2. Verify install from a clean sample app
+3. Run `npm install` in `examples/published-next-app` to point its lockfile at the published version, then commit it
+4. Verify README images render correctly on GitHub and npm
 
 ## Discipline
 
