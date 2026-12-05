@@ -114,7 +114,7 @@ export function Posts({ posts }: { posts: Post[] }) {
 - typed forms: `useFlowForm` on top of `useActionState`, with Standard Schema parsing and field errors from the client and from next-safe-action
 - a failure protocol for Server Actions: return `actionFailure(...)` so field errors and messages survive production builds, where Next.js hides thrown error messages
 - lifecycle hooks and middleware
-- a bounded mutation event log with sinks: `mutaflow/otel` (one span per run) and `mutaflow/sentry` (breadcrumbs and issues)
+- a bounded mutation event log with sinks: `mutaflow/otel` (one span per run) and `mutaflow/sentry` (breadcrumbs and issues), plus an optional span per server action call with the tags and paths it invalidated
 - `mutaflow/next`, `mutaflow/next/server`, and `mutaflow/next-safe-action`
 - `@mutaflow/devtools`
 - `@mutaflow/testkit`
@@ -128,17 +128,11 @@ export function Posts({ posts }: { posts: Post[] }) {
 
 ### Mutaflow vs `next-safe-action`
 
-`next-safe-action` focuses on safe action definition, schemas, and invocation.
+`next-safe-action` builds the server action: input validation, middleware with typed context, server error handling.
 
-Mutaflow focuses on what happens around a mutation after the action exists:
-- optimistic behavior
-- rollback and reconcile
-- invalidation and consistency
-- lifecycle hooks and middleware
-- grouped devtools
-- test assertions for mutation flows
+Mutaflow organizes what happens around the call: optimistic updates, retries and cancellation, cache invalidation declared once for both sides, form field errors, and an event log for devtools and tests.
 
-They can work together. Mutaflow is designed to complement `next-safe-action`, not replace it.
+They work together: `mutaflow/next-safe-action` wraps a safe action into a flow. See the [feature table and an example](packages/mutaflow/README.md#mutaflow-vs-next-safe-action).
 
 ### Mutaflow vs Handwritten Server Action Glue
 

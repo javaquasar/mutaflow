@@ -1,9 +1,11 @@
 // Type-level tests: the next/cache functions of Next.js 15 and 16 fit NextCacheBindings.
 import { defineFlowContract } from "mutaflow";
 import {
+  applyFlowContract,
   createNextServerHelpers,
   withFlowContract,
   type NextCacheBindings,
+  type NextServerExecutionSummary,
   type NextRevalidateTagProfile,
 } from "mutaflow/next/server";
 
@@ -41,3 +43,18 @@ const badProfile: NextRevalidateTagProfile = 60;
 const narrowBindings: NextCacheBindings = { revalidateTag: (tag: string, profile: string) => undefined };
 
 export { next15, next16, action, helpers, profiles, badProfile, narrowBindings };
+
+// applyFlowContract checks the input and the result against the contract.
+async function applyInsideSafeAction(parsedInput: { title: string }) {
+  const todo = { id: parsedInput.title };
+  const summary: NextServerExecutionSummary = await applyFlowContract(contract, parsedInput, todo, next16, { pathType: "page" });
+  await createNextServerHelpers(next15).applyContract(contract, parsedInput, todo);
+
+  // @ts-expect-error the result must match the contract
+  await applyFlowContract(contract, parsedInput, { title: "no id" }, next16);
+  // @ts-expect-error the input must match the contract
+  await applyFlowContract(contract, { name: "wrong" }, todo, next16);
+
+  return summary;
+}
+void applyInsideSafeAction;
