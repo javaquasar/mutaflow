@@ -1,4 +1,5 @@
 export {
+  applyFlowContract,
   applyNextInvalidations,
   applyNextServerConsistency,
   createMutationAction,
@@ -6,6 +7,7 @@ export {
   withFlowContract,
 } from "./server/index.js";
 export type {
+  ApplyFlowContractOptions,
   ApplyInvalidationsOptions,
   FlowContractActionOptions,
   NextCacheBindings,

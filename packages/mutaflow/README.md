@@ -160,17 +160,78 @@ It gives one place to describe:
 
 ### Mutaflow vs `next-safe-action`
 
-`next-safe-action` helps define and invoke safe actions.
+The two libraries solve different halves of a mutation, and they work together.
 
-Mutaflow helps orchestrate the mutation lifecycle after the action exists.
+- **`next-safe-action`** builds the server action: input validation, middleware with typed context (auth, rate limits), server error handling, and hooks to call the action from the client.
+- **Mutaflow** organizes what happens around the call: the optimistic update, retries and cancellation, which cache tags and paths the mutation invalidates, field errors in forms, and an event log you can inspect in devtools and assert on in tests.
 
-Use Mutaflow when you need:
-- optimistic mutations
-- rollback and reconcile
-- invalidation and consistency
-- lifecycle hooks
-- mutation devtools
-- mutation test helpers
+| | `next-safe-action` | Mutaflow |
+|---|---|---|
+| Input validation on the server | yes, any Standard Schema (`inputSchema`) | yes, with `createMutationAction` (experimental) or by hand |
+| Server middleware and typed context (auth, metadata) | yes (`use`, `metadata`) | no: check auth in the action |
+| Output validation, bind args | yes | no |
+| Error handling | `serverError`, `validationErrors`, `returnValidationErrors`, `handleServerError` | `actionFailure` / `FlowActionError`: field errors and messages survive production builds |
+| Client hooks | `useAction`, `useOptimisticAction` | `useFlow`, `useOptimisticFlow`, `useFlowForm` |
+| Optimistic updates | `useOptimisticAction` with an `updateFn` | `useOptimisticFlow` on server data, or a resource store with rollback and reconcile |
+| Forms | through its react-hook-form adapter | `useFlowForm` on `useActionState`: schema parsing in the form, field errors from the client and the server |
+| Retries and cancellation | no | yes, per flow |
+| Cache invalidation | you call `revalidateTag` / `revalidatePath` in the action | declared once in a contract and applied by the server action; the client flow reports what was invalidated |
+| One definition for server and client | no | `defineMutation` (experimental): name, schema and contract shared by both sides |
+| Lifecycle hooks | `onExecute`, `onSuccess`, `onError`, `onSettled` | `beforeRun`, `onSuccess`, `afterSuccess`, `onError`, `onSettled`, plus client middleware and an event log |
+| Devtools, OpenTelemetry, Sentry | no | `@mutaflow/devtools`, `mutaflow/otel`, `mutaflow/sentry` |
+| Test helpers | no | `@mutaflow/testkit` |
+| Maturity | v8, widely used | v0.x, the API may still change |
+
+**Choose `next-safe-action` alone** when you mainly need safe, validated actions with auth middleware, and the client only calls them and shows the result.
+
+**Choose Mutaflow** when the client side of a mutation gets complex: optimistic UI, retries, several caches to keep fresh, forms with server field errors, or when you want to see and test what each mutation did.
+
+**Use both** to keep `next-safe-action` for the action and its middleware, and let Mutaflow run the flow around it. The contract is shared as usual, and the action applies it with `applyFlowContract` after the work is done:
+
+```ts
+// lib/todos.contract.ts (shared)
+export const createTodoContract = defineFlowContract<CreateTodoInput, Todo>({
+  consistency: ({ result }) => consistency.immediate({ tags: [tags.todos.byId(result.id)] }),
+});
+```
+
+```ts
+// app/actions.ts
+"use server";
+import { createSafeActionClient } from "next-safe-action";
+import { applyFlowContract } from "mutaflow/next/server";
+import { revalidatePath, revalidateTag, updateTag } from "next/cache";
+
+const actionClient = createSafeActionClient();
+
+export const createTodoAction = actionClient
+  .inputSchema(createTodoInput)
+  .action(async ({ parsedInput }) => {
+    const todo = await db.todos.insert(parsedInput);
+
+    await applyFlowContract(createTodoContract, parsedInput, todo, { revalidateTag, updateTag, revalidatePath });
+
+    return todo;
+  });
+```
+
+```ts
+// lib/flows.ts
+"use client";
+import { createNextSafeActionFlow } from "mutaflow/next-safe-action";
+
+export const createTodoFlow = createNextSafeActionFlow({
+  name: "createTodo",
+  action: createTodoAction,
+  ...createTodoContract,
+  optimistic: optimistic.insert({
+    position: "start",
+    item: (input: CreateTodoInput) => ({ ...input, id: "temp", pending: true }),
+  }),
+});
+```
+
+`createNextSafeActionFlow` turns `serverError` and `validationErrors` into a typed `NextSafeActionError`, and `useFlowForm` maps `validationErrors` (flattened or formatted) to form fields. In this setup, report expected errors the `next-safe-action` way (`returnValidationErrors`), not with `actionFailure`: `next-safe-action` would return an `actionFailure` as successful `data`.
 
 ### Mutaflow vs Handwritten Server Action Glue
 
@@ -200,4 +261,4 @@ Mutaflow centralizes that behavior in flow definitions and gives you a more insp
 
 ## Status
 
-`v0.2` is the early-adopter release line. See the [changelog](https://github.com/javaquasar/mutaflow/blob/main/CHANGELOG.md) for what changed and how to upgrade from 0.1.
+`v0.3` is the early-adopter release line. `defineMutation` is experimental: its API may still change in a minor release. See the [changelog](https://github.com/javaquasar/mutaflow/blob/main/CHANGELOG.md) for what changed in each release.

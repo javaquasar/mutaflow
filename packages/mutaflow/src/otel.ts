@@ -24,6 +24,15 @@ export interface OtelSpanLike {
 
 export interface OtelTracerLike {
   startSpan(name: string, options?: { attributes?: OtelAttributes; startTime?: number }): OtelSpanLike;
+  /**
+   * Optional. When present, server spans use it, so spans started inside the
+   * action (database calls, fetches) become children of the mutation span.
+   */
+  startActiveSpan?<F extends (span: OtelSpanLike) => unknown>(
+    name: string,
+    options: { attributes?: OtelAttributes },
+    fn: F,
+  ): ReturnType<F>;
 }
 
 export type OpenTelemetrySinkOptions = {
