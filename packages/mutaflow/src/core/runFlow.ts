@@ -21,7 +21,7 @@ import type {
   MutationEvent,
 } from "../types.js";
 
-function getFlowName<TInput, TResult, TMeta extends FlowMeta>(flow: FlowDefinition<TInput, TResult, TMeta>): string {
+export function getFlowName<TInput, TResult, TMeta extends FlowMeta>(flow: FlowDefinition<TInput, TResult, TMeta>): string {
   if (flow.config.name) {
     return flow.config.name;
   }

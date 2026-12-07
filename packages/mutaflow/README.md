@@ -234,6 +234,36 @@ function NoteEditor({ note }: { note: Note }) {
 
 Typing "hello" while the first save is in flight sends "h", then "hello": the runs for "he", "hel" and "hell" end as `cancelled` with `reason: "superseded"` and never reach the server.
 
+## Mutation State Anywhere
+
+A "Saving…" badge in the header or a spinner on a list row often lives far from the component that started the mutation. `useMutationState` reads the runs of a flow from the event store, in any component:
+
+```tsx
+import { useMutationState } from "mutaflow/react";
+
+function TodoSaveStatus({ id }: { id: string }) {
+  // `key` uses the flow's concurrency key: only the runs for this todo.
+  const { pending, latest } = useMutationState(toggleTodoFlow, { events, key: id });
+
+  if (pending) return <span>Saving…</span>;
+  if (latest?.status === "error") return <span>Not saved</span>;
+  return null;
+}
+
+function SavingSummary() {
+  const { pendingRuns } = useMutationState(toggleTodoFlow, { events });
+  return <span>{pendingRuns.length > 0 ? "Saving…" : "All changes saved"}</span>;
+}
+```
+
+It returns:
+
+- `pending`: whether a run is in flight, including runs waiting for their turn under `concurrency`;
+- `pendingRuns`: those runs, oldest first, each with its `flowId`, `input` and `startedAt`;
+- `latest`: the run that ended last, with its `status` (`"success"`, `"error"` or `"cancelled"`), `result` or `error`, and `settledAt`. Runs skipped by `concurrency` are left out: they never reached the server.
+
+Filter with `key` (needs `concurrency: { mode, key }` on the flow) or with `match: (input) => boolean`. Pass the same `events` store the flow runs with (`useFlow`, `useOptimisticFlow` and `useFlowForm` take it as `events`). Runs are told apart by the flow name, so give flows that share a store distinct names. Outside React, `getMutationState(events.getEvents(), flow, { key })` computes the same summary.
+
 ## Why Mutaflow
 
 Mutaflow is aimed at teams that like Server Actions but do not want mutation logic to dissolve into ad hoc glue code.
@@ -277,6 +307,7 @@ The two libraries solve different halves of a mutation, and they work together.
 | Forms | through its react-hook-form adapter | `useFlowForm` on `useActionState`: schema parsing in the form, field errors from the client and the server |
 | Retries and cancellation | no | yes, per flow |
 | Concurrent runs of one mutation | no | `concurrency`: queue, drop or keep the latest run, per key |
+| Mutation state outside the component that started it | no | `useMutationState(flow, { key })` |
 | Cache invalidation | you call `revalidateTag` / `revalidatePath` in the action | declared once in a contract and applied by the server action; the client flow reports what was invalidated |
 | One definition for server and client | no | `defineMutation` (experimental): name, schema and contract shared by both sides |
 | Lifecycle hooks | `onExecute`, `onSuccess`, `onError`, `onSettled` | `beforeRun`, `onSuccess`, `afterSuccess`, `onError`, `onSettled`, plus client middleware and an event log |

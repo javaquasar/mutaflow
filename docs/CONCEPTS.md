@@ -169,6 +169,7 @@ React components do not just read mutation status. They can also read the optimi
 - `useFlow(...)` controls mutation execution against a resource store
 - `useResource(...)` reads the current resource state from a store
 - `useFlowState(...)` reads the current stage from the event stream
+- `useMutationState(flow, { events, key })` reads whether a flow, or one key of it, has runs in flight and how the last run ended, in any component
 - `useMutationEvents(...)` exposes raw events for debugging and devtools
 
 ```mermaid
@@ -177,6 +178,7 @@ flowchart LR
     UI --> UF["useFlow(...)"]
     UI --> UR["useResource(...)"]
     UI --> UFS["useFlowState(...)"]
+    UI --> UMS["useMutationState(...)"]
     UI --> UME["useMutationEvents(...)"]
 
     UOF --> FLOW["Flow runtime"]
@@ -186,6 +188,7 @@ flowchart LR
     FLOW --> EVENTS["Event store"]
     UR --> STORE
     UFS --> EVENTS
+    UMS --> EVENTS
     UME --> EVENTS
 ```
 
@@ -269,6 +272,7 @@ Next.js already sends the Server Actions of a page one at a time, in order. They
 - Runs are scheduled per flow across all components, and runs with different keys never wait for each other.
 - `defineMutation(...).client(action, { concurrency })` takes the same option.
 - `useFlowForm` submissions of one form are already queued by React's `useActionState`; `concurrency` coordinates runs across forms and components.
+- `useMutationState(flow, { events, key })` shows the runs of one key anywhere in the tree, e.g. "Saving…" next to the todo being toggled.
 
 ## Why Optimistic Updates Feel Fast
 

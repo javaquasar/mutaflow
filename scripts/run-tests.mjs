@@ -17,6 +17,7 @@ import { isMutationSkippedError, MutationSkippedError } from "../packages/mutafl
 import { defineFlowContract, resolveFlowContract } from "../packages/mutaflow/dist/core/contract.js";
 import { createFlow } from "../packages/mutaflow/dist/core/createFlow.js";
 import { createMutationEventStore } from "../packages/mutaflow/dist/core/events.js";
+import { getMutationState } from "../packages/mutaflow/dist/core/mutationState.js";
 import { serializeMutationEvent } from "../packages/mutaflow/dist/core/serialize.js";
 import { formDataToObject, formParser, isFlowFormValidationError } from "../packages/mutaflow/dist/core/form.js";
 import { useFlowForm } from "../packages/mutaflow/dist/react/useFlowForm.js";
@@ -57,6 +58,7 @@ import { useFlow } from "../packages/mutaflow/dist/react/useFlow.js";
 import { useOptimisticFlow } from "../packages/mutaflow/dist/react/useOptimisticFlow.js";
 import { useFlowState } from "../packages/mutaflow/dist/react/useFlowState.js";
 import { useMutationEvents } from "../packages/mutaflow/dist/react/useMutationEvents.js";
+import { useMutationState } from "../packages/mutaflow/dist/react/useMutationState.js";
 import { useResource } from "../packages/mutaflow/dist/react/useResource.js";
 import {
   MutationDevtoolsPanel,
@@ -136,6 +138,105 @@ function createAbortError() {
 }
 
 const tests = [
+  {
+    name: "getMutationState reports pending runs per key and the last run that reached the action",
+    run: async () => {
+      const events = createMutationEventStore();
+      const pending = [];
+      const flow = createFlow({
+        name: "toggleTodo",
+        concurrency: { mode: "latest", key: (input) => input.id },
+        action: (input) => {
+          const deferred = createDeferred();
+          pending.push(deferred);
+          return deferred.promise.then(() => ({ id: input.id, done: input.done }));
+        },
+      });
+      const other = createFlow({ name: "renameTodo", action: async (input) => input });
+
+      const a = runFlow(flow, { id: 1, done: true }, { events });
+      const b = runFlow(flow, { id: 1, done: false }, { events });
+      const c = runFlow(flow, { id: 1, done: true }, { events });
+      const d = runFlow(flow, { id: 2, done: true }, { events });
+      await runFlow(other, { id: 1 }, { events });
+      await flush();
+
+      let state = getMutationState(events.getEvents(), flow, { key: 1 });
+      assert.equal(state.pending, true);
+      // b was skipped by `latest`; a is in flight and c waits for it.
+      assert.deepEqual(state.pendingRuns.map((run) => run.input.done), [true, true]);
+      assert.equal(state.latest, undefined);
+      assert.equal((await b).status, "cancelled");
+      assert.equal(getMutationState(events.getEvents(), flow, { key: "2" }).pendingRuns.length, 1);
+      assert.equal(getMutationState(events.getEvents(), flow).pendingRuns.length, 3);
+
+      pending[0].resolve();
+      await a;
+      await flush();
+      pending[2].resolve();
+      await c;
+      state = getMutationState(events.getEvents(), flow, { key: 1 });
+      assert.equal(state.pending, false);
+      assert.equal(state.latest.status, "success");
+      assert.deepEqual(state.latest.result, { id: 1, done: true });
+      assert.equal(typeof state.latest.settledAt, "number");
+
+      const onlyDone = getMutationState(events.getEvents(), flow, { match: (input) => input.id === 2 });
+      assert.equal(onlyDone.pending, true);
+      pending[1].reject(new Error("offline"));
+      await d;
+      const failed = getMutationState(events.getEvents(), flow, { key: 2 });
+      assert.equal(failed.latest.status, "error");
+      assert.equal(failed.latest.error.message, "offline");
+
+      assert.throws(
+        () => getMutationState(events.getEvents(), other, { key: 1 }),
+        /needs a flow with `concurrency: \{ mode, key \}`/,
+      );
+    },
+  },
+  {
+    name: "useMutationState updates a component that did not start the run",
+    run: async () => {
+      const events = createMutationEventStore();
+      const deferred = createDeferred();
+      const flow = createFlow({
+        name: "saveNote",
+        concurrency: { mode: "latest", key: (input) => input.id },
+        action: () => deferred.promise,
+      });
+
+      function Badge() {
+        const state = useMutationState(flow, { events, key: "n1" });
+        return React.createElement(
+          "div",
+          { id: "badge" },
+          state.pending ? "saving" : state.latest ? state.latest.status : "idle",
+        );
+      }
+
+      const rendered = await renderWithRoot(Badge);
+      const badge = () => rendered.container.querySelector("#badge").textContent;
+      try {
+        assert.equal(badge(), "idle");
+        let run;
+        await act(async () => {
+          run = runFlow(flow, { id: "n1" }, { events });
+          runFlow(flow, { id: "n2" }, { events });
+          await flush();
+        });
+        assert.equal(badge(), "saving");
+        await act(async () => {
+          deferred.resolve("ok");
+          await run;
+          await flush();
+        });
+        assert.equal(badge(), "success");
+      } finally {
+        await rendered.cleanup();
+      }
+    },
+  },
   {
     name: "concurrency queue runs the actions of one key in order and other keys in parallel",
     run: async () => {

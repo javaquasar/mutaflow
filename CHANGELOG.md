@@ -7,10 +7,12 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - **`concurrency` on flows**: `"parallel"` (default), `"queue"`, `"drop"` or `"latest"`, optionally per key (`{ mode, key: (input) => input.id }`). `"latest"` keeps only the newest waiting run (quick toggles, autosave), `"drop"` ignores double submits, and `"queue"` runs the actions of one key in order (for actions that are not Server Actions: Next.js already sends those one at a time, but sends every one of them). The optimistic update is shown at once and only the server call waits; no mode aborts a call in flight. Skipped runs end as `cancelled` with a `MutationSkippedError` (`reason: "busy" | "superseded"`, `isMutationSkippedError`) and roll back their optimistic update. `defineMutation(...).client()` takes it too.
+- **`useMutationState(flow, { events, key | match })`** in `mutaflow/react` reads the runs of a flow from the event store, in any component: `pending`, `pendingRuns` (input, `flowId`, `startedAt`) and `latest`, the run that ended last with its status and result or error. Runs skipped by `concurrency` are left out of `latest`. `key` uses the flow's concurrency key. `getMutationState(events, flow, filter)` in `mutaflow` is the same summary without React.
 
 ### Examples and tooling
 
 - `examples/next-app` has a "done" checkbox per todo, toggled through a flow with `concurrency: "latest"` per todo. Its end-to-end test clicks four times and checks that two calls reach the server and the last click wins.
+- Each todo shows "Saving…" while its toggle is in flight, and the list shows how many todos are being saved, both read with `useMutationState` in components that do not run the toggle.
 
 ### Fixed
 
