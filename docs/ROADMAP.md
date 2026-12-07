@@ -34,11 +34,11 @@ A Server Action cannot be stopped once it was sent, so no mode aborts a call in 
 
 **Others.** None of them has it built in.
 
-## 3. Undo window
+## 3. Undo window (done, unreleased)
 
 **Problem.** "Deleted. Undo" needs the mutation to wait before it reaches the server, while the UI already shows the result.
 
-**Feature.** `undo: { delayMs: 5000 }` applies the optimistic state at once and holds the server call; `cancel(flowId)` within the window undoes it without a request. Built on the same scheduling as concurrency.
+**Feature.** `undo: { delayMs: 5000 }` applies the optimistic state at once and holds the server call; `cancel(flowId)` within the window undoes it without a request. `useMutationState` reports which runs are still `undoable`, for the toast.
 
 **Others.** None of them has it built in.
 

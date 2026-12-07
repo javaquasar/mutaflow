@@ -63,6 +63,7 @@ export type ResourceStore = {
 export type MutationEventType =
   | "flow:start"
   | "flow:optimistic-applied"
+  | "flow:undo-window"
   | "flow:retrying"
   | "flow:success"
   | "flow:error"
@@ -87,6 +88,8 @@ export type MutationEvent = {
   redirectTo?: string;
   /** Milliseconds since the run started. Set on `flow:success`, `flow:error` and `flow:cancelled`. */
   durationMs?: number;
+  /** On `flow:undo-window`: when the window ends and the action is called (epoch milliseconds). */
+  undoUntil?: number;
 };
 
 export type MutationEventListener = () => void;
@@ -241,6 +244,12 @@ export type FlowConcurrency<TInput> =
     key?: (input: TInput) => string | number;
   };
 
+/** See `FlowConfig.undo`. */
+export type FlowUndo = {
+  /** How long the action waits, in milliseconds. */
+  delayMs: number;
+};
+
 export type FlowConfig<
   TInput,
   TResult,
@@ -256,6 +265,17 @@ export type FlowConfig<
   name?: string;
   /** How concurrent runs of this flow are scheduled; see `FlowConcurrencyMode`. Defaults to `"parallel"`. */
   concurrency?: FlowConcurrency<TInput>;
+  /**
+   * Holds the action for `delayMs` after the optimistic update is shown, so the
+   * user can take the change back ("Deleted. Undo"): cancelling the run within
+   * the window (`cancel(flowId)` or the run's `signal`) rolls back the
+   * optimistic update, and the action is never called. The run emits
+   * `flow:undo-window` with `undoUntil` when the window opens.
+   *
+   * The held change lives in the page: if the page is closed within the
+   * window, the action is not called.
+   */
+  undo?: FlowUndo;
   /**
    * The action may return `actionFailure(...)` for expected failures. `TResult`
    * is the success type: failures are excluded from it and reported as `FlowActionError`.

@@ -69,3 +69,21 @@ export const toggleTodo = defineMutation<ToggleTodoInput, ToggledTodo>({
       ],
     }),
 });
+
+export const deleteTodoInput = z.object({
+  id: z.string().min(1),
+});
+
+export type DeleteTodoInput = z.infer<typeof deleteTodoInput>;
+
+export const deleteTodo = defineMutation<DeleteTodoInput, { id: string }>({
+  name: "deleteTodoAction",
+  input: deleteTodoInput,
+  consistency: ({ result }) =>
+    consistency.immediate({
+      tags: [
+        todoInvalidation.tags.todos.list(),
+        todoInvalidation.tags.todos.byId(result.id),
+      ],
+    }),
+});

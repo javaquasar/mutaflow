@@ -32,6 +32,7 @@ export type {
   FlowBaseContext,
   FlowConcurrency,
   FlowConcurrencyMode,
+  FlowUndo,
   FlowConfig,
   FlowContract,
   FlowDefinition,

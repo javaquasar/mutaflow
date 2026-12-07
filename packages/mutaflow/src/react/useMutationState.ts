@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { getMutationState, type MutationState, type MutationStateFilter } from "../core/mutationState.js";
 import type { FlowDefinition, FlowMeta, MutationEventStore } from "../types.js";
@@ -20,9 +20,25 @@ export function useMutationState<TInput, TResult, TMeta extends FlowMeta = FlowM
 ): MutationState<TInput, TResult> {
   const events = useMutationEvents(options.events);
   const { key, match } = options;
+  // Bumped when an undo window ends, which no event reports.
+  const [clock, setClock] = useState(0);
 
-  return useMemo(
+  const state = useMemo(
     () => getMutationState(events, flow, { key, match }),
-    [events, flow, key, match],
+    // `clock` recomputes `undoable` when a window ends.
+    [events, flow, key, match, clock],
   );
+
+  useEffect(() => {
+    const ends = state.pendingRuns.flatMap((run) => (run.undoable && run.undoUntil !== undefined ? [run.undoUntil] : []));
+
+    if (ends.length === 0) {
+      return undefined;
+    }
+
+    const timer = setTimeout(() => setClock((value) => value + 1), Math.max(0, Math.min(...ends) - Date.now()) + 1);
+    return () => clearTimeout(timer);
+  }, [state]);
+
+  return state;
 }

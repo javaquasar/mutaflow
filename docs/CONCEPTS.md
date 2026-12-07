@@ -245,6 +245,10 @@ export const createTodoAction = withFlowContract(createTodoContract, async (inpu
 
 Throw an ordinary error for anything unexpected. It still settles the run as an error and reaches Sentry.
 
+## Undo Window
+
+A flow with `undo: { delayMs }` shows its optimistic update and then waits before it calls the action. Cancelling the run within that window rolls the update back, and nothing is sent to the server. The run emits `flow:undo-window` with `undoUntil`, and `useMutationState` reports `undoable` per run. See the README section "Undo Window".
+
 ## Retries Without Duplicates
 
 A retry cannot tell whether the call before it failed before or after the mutation happened on the server. Every run has a random `mutationId`, the same for all its attempts. `defineMutation(...).client()` sends it to the server action, and `createMutationAction(..., { idempotency: { store } })` keeps the result per id: a repeated id gets the stored result, and the handler runs once. A failed call frees the id, so a retry runs again. See the README section "Idempotent Retries".
