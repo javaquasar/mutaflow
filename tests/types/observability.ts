@@ -48,3 +48,24 @@ void next15Cache;
 
 // @ts-expect-error the tracer must be able to start spans
 withFlowContract(defineFlowContract({}), async () => "ok", cache.bindings, { tracer: {} });
+
+// The browser span continues on the server: the real `trace` and `context`
+// APIs fit `continueTrace`, and the sink exposes the run's traceparent.
+import { context as otelContext } from "@opentelemetry/api";
+import { createOpenTelemetrySink as createSink, formatTraceparent, parseTraceparent } from "mutaflow/otel";
+
+const continued = withFlowContract(
+  defineFlowContract<{ title: string }, { id: string }>({ invalidate: [] }),
+  async (input: { title: string }) => ({ id: input.title }),
+  cache.bindings,
+  { tracer: trace.getTracer("mutaflow-type-test"), continueTrace: { trace, context: otelContext } },
+);
+export const callContinued = () => continued({ title: "a" }, { flowId: "f", mutationId: "m", traceparent: "00-…", attempt: 1 });
+
+const tracingSink = createSink({ tracer: trace.getTracer("mutaflow-type-test") });
+export const runTraceparent: string | undefined = tracingSink.traceparent("flow_1");
+export const parsed = parseTraceparent("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01");
+export const formatted: string | undefined = parsed && formatTraceparent(parsed);
+
+// @ts-expect-error continueTrace needs both APIs
+withFlowContract(defineFlowContract({}), async () => "ok", cache.bindings, { continueTrace: { trace } });

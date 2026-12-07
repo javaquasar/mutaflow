@@ -58,6 +58,22 @@ export function createMutationEventStore(options: MutationEventStoreOptions = {}
       notify();
     },
 
+    traceparent(flowId) {
+      for (const sink of sinks) {
+        try {
+          const value = sink.traceparent?.(flowId);
+
+          if (value) {
+            return value;
+          }
+        } catch {
+          // Tracing must not break the flow.
+        }
+      }
+
+      return undefined;
+    },
+
     subscribe(listener) {
       listeners.add(listener);
 

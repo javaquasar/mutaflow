@@ -98,7 +98,14 @@ export type MutationEventListener = () => void;
  * Receives every event as it is emitted, e.g. to forward it to OpenTelemetry,
  * Sentry or a log. A sink that throws does not affect the flow.
  */
-export type MutationEventSink = (event: MutationEvent) => void;
+export type MutationEventSink = ((event: MutationEvent) => void) & {
+  /**
+   * Optional. The W3C `traceparent` of the span a tracing sink keeps for a run
+   * in flight. The flow sends it with the action call, so the server can
+   * continue the trace. `createOpenTelemetrySink` provides it.
+   */
+  traceparent?: (flowId: string) => string | undefined;
+};
 
 export type MutationEventStoreOptions = {
   /**
@@ -116,6 +123,8 @@ export type MutationEventStore = {
   getEvents: () => MutationEvent[];
   clear: () => void;
   subscribe: (listener: MutationEventListener) => () => void;
+  /** The `traceparent` of a run in flight, from the first sink that provides one. */
+  traceparent?: (flowId: string) => string | undefined;
 };
 
 export type FlowActionContext = {
@@ -126,6 +135,11 @@ export type FlowActionContext = {
    * response does not repeat the mutation.
    */
   mutationId: string;
+  /**
+   * The W3C trace context of the run's client span, when the event store has a
+   * tracing sink (`createOpenTelemetrySink`). The server action continues it.
+   */
+  traceparent?: string;
   attempt: number;
   signal: AbortSignal;
 };

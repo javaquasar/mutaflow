@@ -203,6 +203,11 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
     }));
   }
 
+  function traceContext(): { traceparent?: string } {
+    const traceparent = events?.traceparent?.(flowId);
+    return traceparent ? { traceparent } : {};
+  }
+
   function contextFor(attempt: number): FlowBaseContext<TInput, TResult, TMeta> {
     return {
       flow,
@@ -482,6 +487,7 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
             async () => unwrapActionResult(await action(input, {
               flowId,
               mutationId,
+              ...traceContext(),
               attempt,
               signal: controller.signal,
             })),

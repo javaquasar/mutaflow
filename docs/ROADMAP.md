@@ -50,11 +50,11 @@ A Server Action cannot be stopped once it was sent, so no mode aborts a call in 
 
 **Others.** TanStack Query has `useMutationState`. `next-safe-action` does not.
 
-## 5. One trace from the browser to the server
+## 5. One trace from the browser to the server (done, unreleased)
 
 **Problem.** The client span and the server span of a mutation are separate traces unless the browser is instrumented.
 
-**Feature.** The flow forwards the trace context with the call, and `createMutationAction` continues it, so one mutation is one trace.
+**Feature.** The flow forwards the trace context with the call, and `createMutationAction` continues it (`continueTrace: { trace, context }`), so one mutation is one trace. Without `continueTrace` the server span links to the client span.
 
 ## Later
 

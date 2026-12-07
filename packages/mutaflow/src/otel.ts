@@ -14,7 +14,21 @@ export type OtelAttributeValue =
 
 export type OtelAttributes = { [key: string]: OtelAttributeValue | undefined };
 
+/** `SpanContext` from `@opentelemetry/api`. */
+export type OtelSpanContext = {
+  traceId: string;
+  spanId: string;
+  traceFlags: number;
+  isRemote?: boolean;
+};
+
+export type OtelLink = { context: OtelSpanContext; attributes?: OtelAttributes };
+
+export type OtelSpanOptions = { attributes?: OtelAttributes; startTime?: number; links?: OtelLink[] };
+
 export interface OtelSpanLike {
+  /** Optional here; real spans have it. Needed to send the trace to the server. */
+  spanContext?(): OtelSpanContext;
   setAttributes(attributes: OtelAttributes): unknown;
   addEvent(name: string, attributes?: OtelAttributes, startTime?: number): unknown;
   setStatus(status: { code: number; message?: string }): unknown;
@@ -23,16 +37,29 @@ export interface OtelSpanLike {
 }
 
 export interface OtelTracerLike {
-  startSpan(name: string, options?: { attributes?: OtelAttributes; startTime?: number }): OtelSpanLike;
+  /** `context` is an OpenTelemetry `Context`, passed only with `continueTrace` on the server. */
+  startSpan(name: string, options?: OtelSpanOptions, context?: unknown): OtelSpanLike;
   /**
    * Optional. When present, server spans use it, so spans started inside the
    * action (database calls, fetches) become children of the mutation span.
    */
   startActiveSpan?<F extends (span: OtelSpanLike) => unknown>(
     name: string,
-    options: { attributes?: OtelAttributes },
+    options: OtelSpanOptions,
     fn: F,
   ): ReturnType<F>;
+}
+
+/** `trace` from `@opentelemetry/api`: only the two functions used here. */
+export interface OtelTraceApiLike {
+  setSpanContext(context: any, spanContext: OtelSpanContext): any;
+  setSpan(context: any, span: any): any;
+}
+
+/** `context` from `@opentelemetry/api`: only the two functions used here. */
+export interface OtelContextApiLike {
+  active(): any;
+  with(context: any, fn: () => any): any;
 }
 
 export type OpenTelemetrySinkOptions = {
@@ -74,6 +101,36 @@ function compact(attributes: OtelAttributes): OtelAttributes {
   return output;
 }
 
+const TRACEPARENT = /^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;
+const INVALID_TRACE_ID = "0".repeat(32);
+const INVALID_SPAN_ID = "0".repeat(16);
+
+/** Formats a span context as a W3C `traceparent` header value. */
+export function formatTraceparent(spanContext: OtelSpanContext): string | undefined {
+  const { traceId, spanId, traceFlags } = spanContext;
+
+  if (traceId === INVALID_TRACE_ID || spanId === INVALID_SPAN_ID || !/^[0-9a-f]{32}$/.test(traceId) || !/^[0-9a-f]{16}$/.test(spanId)) {
+    return undefined;
+  }
+
+  return `00-${traceId}-${spanId}-${(traceFlags & 0xff).toString(16).padStart(2, "0")}`;
+}
+
+/** Parses a W3C `traceparent` (version 00). Returns `undefined` for anything else. */
+export function parseTraceparent(value: unknown): OtelSpanContext | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+
+  const match = TRACEPARENT.exec(value);
+
+  if (!match || match[1] === INVALID_TRACE_ID || match[2] === INVALID_SPAN_ID) {
+    return undefined;
+  }
+
+  return { traceId: match[1]!, spanId: match[2]!, traceFlags: parseInt(match[3]!, 16), isRemote: true };
+}
+
 /**
  * Records each flow run as one span. Intermediate events (optimistic update,
  * retries, rollback, reconcile) become span events. The span ends with the run
@@ -86,7 +143,9 @@ function compact(attributes: OtelAttributes): OtelAttributes {
  * });
  * ```
  */
-export function createOpenTelemetrySink(options: OpenTelemetrySinkOptions): MutationEventSink {
+export function createOpenTelemetrySink(options: OpenTelemetrySinkOptions): MutationEventSink & {
+  traceparent: (flowId: string) => string | undefined;
+} {
   const { tracer } = options;
   const spans = new Map<string, OtelSpanLike>();
 
@@ -105,7 +164,7 @@ export function createOpenTelemetrySink(options: OpenTelemetrySinkOptions): Muta
     return span;
   }
 
-  return (event) => {
+  const sink = (event: MutationEvent) => {
     // A run that fails before `flow:start` (in `beforeRun`) still gets a span.
     const span = spans.get(event.flowId) ?? startSpan(event);
 
@@ -142,4 +201,13 @@ export function createOpenTelemetrySink(options: OpenTelemetrySinkOptions): Muta
 
     span.end(event.timestamp);
   };
+
+  return Object.assign(sink, {
+    // Read by the flow when it calls the action, so the server span can
+    // continue this trace.
+    traceparent(flowId: string) {
+      const spanContext = spans.get(flowId)?.spanContext?.();
+      return spanContext ? formatTraceparent(spanContext) : undefined;
+    },
+  });
 }

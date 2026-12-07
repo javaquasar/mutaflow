@@ -22,7 +22,7 @@ import { serializeMutationEvent } from "../packages/mutaflow/dist/core/serialize
 import { formDataToObject, formParser, isFlowFormValidationError } from "../packages/mutaflow/dist/core/form.js";
 import { useFlowForm } from "../packages/mutaflow/dist/react/useFlowForm.js";
 import { z } from "zod";
-import { createOpenTelemetrySink } from "../packages/mutaflow/dist/otel.js";
+import { createOpenTelemetrySink, formatTraceparent, parseTraceparent } from "../packages/mutaflow/dist/otel.js";
 import { createSentrySink } from "../packages/mutaflow/dist/sentry.js";
 import { runFlow } from "../packages/mutaflow/dist/core/runFlow.js";
 import { createResourceStore } from "../packages/mutaflow/dist/core/store.js";
@@ -139,6 +139,113 @@ function createAbortError() {
 }
 
 const tests = [
+  {
+    name: "a flow sends the traceparent of its client span to the server action",
+    run: async () => {
+      let next = 0;
+      const tracer = {
+        startSpan() {
+          next += 1;
+          const spanId = String(next).padStart(16, "a");
+          return {
+            spanContext: () => ({ traceId: "0af7651916cd43dd8448eb211c80319c", spanId, traceFlags: 1 }),
+            setAttributes() {},
+            addEvent() {},
+            setStatus() {},
+            recordException() {},
+            end() {},
+          };
+        },
+      };
+      const sink = createOpenTelemetrySink({ tracer });
+      const events = createMutationEventStore({ sinks: [() => {}, sink] });
+
+      const received = [];
+      const mutation = defineMutation({ name: "traced" });
+      const flow = mutation.client(async (input, context) => {
+        received.push(context.traceparent);
+        return input;
+      });
+      const result = await runFlow(flow, { a: 1 }, { events });
+      assert.equal(result.status, "success");
+      assert.deepEqual(received, ["00-0af7651916cd43dd8448eb211c80319c-aaaaaaaaaaaaaaa1-01"]);
+      // The span ended with the run.
+      assert.equal(sink.traceparent(result.flowId), undefined);
+
+      // No tracing sink: no traceparent in the context.
+      const contexts = [];
+      await runFlow(createFlow({ action: async (_input, context) => contexts.push(context) }), {}, {
+        events: createMutationEventStore(),
+      });
+      assert.equal("traceparent" in contexts[0], false);
+
+      assert.equal(parseTraceparent("00-00000000000000000000000000000000-aaaaaaaaaaaaaaa1-01"), undefined);
+      assert.equal(parseTraceparent("01-0af7651916cd43dd8448eb211c80319c-aaaaaaaaaaaaaaa1-01"), undefined);
+      assert.equal(parseTraceparent("<script>"), undefined);
+      assert.equal(formatTraceparent({ traceId: "0".repeat(32), spanId: "a".repeat(16), traceFlags: 1 }), undefined);
+    },
+  },
+  {
+    name: "a server action links to the client span, or continues its trace with continueTrace",
+    run: async () => {
+      const started = [];
+      const tracer = {
+        startSpan(name, options, parent) {
+          const record = { name, options, parent, ended: false };
+          started.push(record);
+          return {
+            setAttributes() {},
+            addEvent() {},
+            setStatus() {},
+            recordException() {},
+            end() {
+              record.ended = true;
+            },
+          };
+        },
+      };
+      const traceparent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+      const clientSpan = { traceId: "0af7651916cd43dd8448eb211c80319c", spanId: "b7ad6b7169203331", traceFlags: 1, isRemote: true };
+      const contract = defineFlowContract({});
+
+      const linked = withFlowContract(contract, async () => "ok", {}, { tracer, name: "save" });
+      assert.equal(await linked({}, { traceparent }), "ok");
+      assert.deepEqual(started[0].options.links, [{ context: clientSpan }]);
+      assert.equal(started[0].parent, undefined);
+
+      await linked({}, { traceparent: "not a traceparent" });
+      assert.equal(started[1].options.links, undefined);
+
+      const calls = [];
+      let activeInHandler;
+      const api = {
+        trace: {
+          setSpanContext: (ctx, spanContext) => ({ ctx, spanContext }),
+          setSpan: (ctx, span) => ({ parent: ctx, span }),
+        },
+        context: {
+          active: () => "root",
+          with: (ctx, fn) => {
+            calls.push(ctx);
+            activeInHandler = ctx;
+            return fn();
+          },
+        },
+      };
+      const continued = withFlowContract(contract, async () => "ok", {}, { tracer, name: "save", continueTrace: api });
+      assert.equal(await continued({}, { traceparent }), "ok");
+      assert.deepEqual(started[2].parent, { ctx: "root", spanContext: clientSpan });
+      assert.equal(started[2].options.attributes["mutaflow.trace.continued"], true);
+      assert.equal(started[2].ended, true);
+      assert.equal(activeInHandler.parent, started[2].parent);
+      assert.equal(calls.length, 1);
+
+      // Without a traceparent, continueTrace changes nothing.
+      await continued({});
+      assert.equal(started[3].parent, undefined);
+      assert.equal(calls.length, 1);
+    },
+  },
   {
     name: "useMutationState shows the undo window and re-renders when it ends",
     run: async () => {

@@ -7,7 +7,14 @@ import {
 } from "../../core/actionFailure.js";
 import { resolveFlowContract } from "../../core/contract.js";
 import { issuesToFormErrors } from "../../core/form.js";
-import type { OtelAttributes, OtelSpanLike, OtelTracerLike } from "../../otel.js";
+import {
+  parseTraceparent,
+  type OtelAttributes,
+  type OtelContextApiLike,
+  type OtelSpanLike,
+  type OtelTraceApiLike,
+  type OtelTracerLike,
+} from "../../otel.js";
 import type { ConsistencyPreset, FlowContract, InvalidateEntry } from "../../types.js";
 import type { ServerActionContext } from "../adapters.js";
 import type { Mutation } from "../mutation.js";
@@ -148,6 +155,17 @@ export type FlowContractActionOptions<TInput = any> = ApplyFlowContractOptions &
    * Input and result are not recorded.
    */
   tracer?: OtelTracerLike;
+  /**
+   * Makes the server span a child of the browser span of the same mutation, so
+   * one mutation is one trace. Pass `{ trace, context }` from
+   * `@opentelemetry/api`. The flow sends the `traceparent` when its event
+   * store has `createOpenTelemetrySink`. Without this option, the server span
+   * links to the browser span and stays in the request's trace.
+   *
+   * The trace id comes from the client: enable it where you trust client
+   * trace context, as you would for a `traceparent` request header.
+   */
+  continueTrace?: { trace: OtelTraceApiLike; context: OtelContextApiLike };
   /** The name in spans. Defaults to the mutation name or the action's function name. */
   name?: string;
   /**
@@ -179,6 +197,7 @@ async function traceServerAction<T>(
   tracer: OtelTracerLike | undefined,
   name: string,
   run: (span: OtelSpanLike | undefined) => Promise<T>,
+  options: { traceparent?: unknown; continueTrace?: FlowContractActionOptions["continueTrace"] } = {},
 ): Promise<T> {
   if (!tracer) {
     return run(undefined);
@@ -186,6 +205,7 @@ async function traceServerAction<T>(
 
   const spanName = `mutaflow server ${name}`;
   const attributes = { "mutaflow.flow.name": name, "mutaflow.side": "server" };
+  const clientSpan = parseTraceparent(options.traceparent);
 
   async function inSpan(span: OtelSpanLike): Promise<T> {
     try {
@@ -201,9 +221,19 @@ async function traceServerAction<T>(
     }
   }
 
+  if (clientSpan && options.continueTrace) {
+    // A child of the browser span, active while the handler runs.
+    const { trace, context } = options.continueTrace;
+    const parent = trace.setSpanContext(context.active(), clientSpan);
+    const span = tracer.startSpan(spanName, { attributes: { ...attributes, "mutaflow.trace.continued": true } }, parent);
+    return context.with(trace.setSpan(parent, span), () => inSpan(span));
+  }
+
+  const spanOptions = clientSpan ? { attributes, links: [{ context: clientSpan }] } : { attributes };
+
   return tracer.startActiveSpan
-    ? tracer.startActiveSpan(spanName, { attributes }, inSpan)
-    : inSpan(tracer.startSpan(spanName, { attributes }));
+    ? tracer.startActiveSpan(spanName, spanOptions, inSpan)
+    : inSpan(tracer.startSpan(spanName, spanOptions));
 }
 
 function recordFailure(span: OtelSpanLike | undefined, failure: ActionFailure<any>) {
@@ -402,7 +432,7 @@ export function withFlowContract<TInput, TResult>(
       }
 
       return (await execute(span, input)).value;
-    });
+    }, { traceparent: context?.traceparent, continueTrace: options.continueTrace });
   };
 }
 
