@@ -83,13 +83,25 @@ function report(pkg) {
   return `${lines.join("\n")}\n`;
 }
 
+/** The committed report, or undefined when there is none yet. Read once, not checked first. */
+function readReport(file) {
+  try {
+    return readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
 let changed = 0;
 mkdirSync(join(root, "api"), { recursive: true });
 
 for (const pkg of packages) {
   const file = join(root, "api", `${pkg}.api.md`);
   const next = report(pkg);
-  const current = existsSync(file) ? readFileSync(file, "utf8").replace(/\r\n/g, "\n") : undefined;
+  const current = readReport(file);
 
   if (current === next) {
     continue;
