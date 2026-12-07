@@ -1,6 +1,6 @@
 {
   "name": "@mutaflow/devtools",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Devtools prototype for Mutaflow mutation timelines",
   "license": "MIT",
   "repository": {
@@ -36,7 +36,7 @@
     "prepublishOnly": "npm run build"
   },
   "peerDependencies": {
-    "mutaflow": "^0.3.0",
+    "mutaflow": "^0.4.0",
     "react": ">=19.0.0"
   },
   "devDependencies": {

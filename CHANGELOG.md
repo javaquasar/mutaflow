@@ -2,7 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 0.4.0
+
+Control over what reaches the server: concurrency per key, an undo window, and retries that do not repeat a mutation. Mutation state anywhere in the tree with `useMutationState`, one trace from the click to the server handler, and security checks before every release. All three packages are released at 0.4.0.
+
+### Upgrading from 0.3
+
+- Update the packages together: `@mutaflow/devtools` and `@mutaflow/testkit` 0.4.0 require `mutaflow` ^0.4.0.
+- A server action passed to `defineMutation(...).client()` now receives a second argument, `{ flowId, mutationId, traceparent?, attempt }`. Actions built with `createMutationAction` use it; an action of your own that takes a second parameter of its own should move it into the input.
+- `MutationEventType` has a new member, `"flow:undo-window"`. A `switch` over event types that TypeScript checks for exhaustiveness needs a case for it.
+- Nothing is removed or renamed.
 
 ### Added
 
