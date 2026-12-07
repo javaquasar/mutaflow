@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 import { DevtoolsPanel } from "./_components/DevtoolsPanel";
 import { TodoExperience } from "./_components/TodoExperience";
 import { listTodos } from "../lib/data";
@@ -25,6 +27,9 @@ export default async function Page() {
         <p style={{ margin: 0, color: "#425466", maxWidth: 760 }}>
           This example shows a real App Router page using a server action, optimistic updates through React <code>useOptimistic</code>,
           event-driven flow tracking, and a prototype timeline inspector from <code>@mutaflow/devtools</code>.
+        </p>
+        <p style={{ margin: 0 }}>
+          <Link href="/pay/demo-order">Payment example</Link>: one charge per order, whatever the clicks and the network do.
         </p>
       </section>
 

@@ -38,11 +38,82 @@ jobs:
       - name: Build and test
         run: npm test
 
+  public-api:
+    name: Public API and package exports
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          cache: npm
+
+      - run: npm ci
+
+      # Every export of every entry point, compared with the reports in api/.
+      # A pull request that changes the public API has to update them, so the
+      # change shows up in review. Run `npm run api:update` to do it.
+      - name: Public API matches api/
+        run: npm run api:check
+
+      # Each entry point resolves to its types and code for TypeScript with
+      # moduleResolution node16 and bundler (the packages are ESM-only).
+      - name: Package exports resolve
+        run: npm run check:exports
+
+  redis:
+    name: Redis idempotency store against Redis ${{ matrix.redis }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest and newest Redis the store is checked with; Valkey speaks the same protocol.
+        redis: ["redis:6.2-alpine", "redis:8-alpine", "valkey/valkey:8-alpine"]
+    services:
+      redis:
+        image: ${{ matrix.redis }}
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping || valkey-cli ping"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      REDIS_URL: redis://localhost:6379
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          cache: npm
+
+      - run: npm ci
+
+      # The conformance checks and two "server instances" (ioredis and
+      # node-redis) sharing one store; skipped only when REDIS_URL is unset.
+      - name: Redis tests
+        run: npm run test:redis
+
   examples:
     name: Build and test the Next.js example
     runs-on: ubuntu-latest
     env:
       NEXT_TELEMETRY_DISABLED: "1"
+    # The example keeps mutation ids in Redis when REDIS_URL is set (see
+    # lib/idempotency.ts); the end-to-end tests run against this one.
+    services:
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 20
     steps:
       - uses: actions/checkout@v4
 
@@ -77,10 +148,14 @@ jobs:
         working-directory: examples/next-app
 
       # Drives the built app in a browser: form validation, optimistic insert,
-      # server validation and the conflict path of the defineMutation flow.
+      # server validation, the conflict path of the defineMutation flow, and
+      # payments that must charge once (double clicks, lost responses, two tabs)
+      # with the Redis idempotency store.
       - name: End-to-end tests
         run: npm run test:e2e
         working-directory: examples/next-app
+        env:
+          REDIS_URL: redis://localhost:6379
 
       - name: Upload the Playwright report
         if: failure()

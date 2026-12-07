@@ -362,3 +362,188 @@ function readResource(
 }
 
 
+
+/** One check of `idempotencyStoreConformance`. `run` throws when the store breaks the contract. */
+export type IdempotencyStoreCheck = {
+  name: string;
+  run: () => Promise<void>;
+};
+
+export type IdempotencyStoreConformanceOptions = {
+  /**
+   * A TTL short enough to wait out in a test. Default: 300 ms. Redis keeps
+   * millisecond TTLs; a store with a coarser clock needs a longer one.
+   */
+  shortTtlMs?: number;
+  /** Prefix for the keys the checks use, so they do not collide with real data. Default: a random one per run. */
+  keyPrefix?: string;
+};
+
+type ConformanceRecord =
+  | { state: "pending"; fingerprint: string }
+  | { state: "done"; fingerprint: string; result: unknown };
+
+/** The `IdempotencyStore` contract from `mutaflow/next/server`, restated so the testkit needs no server import. */
+export type IdempotencyStoreUnderTest = {
+  claim(key: string, fingerprint: string, ttlMs: number): Promise<ConformanceRecord | undefined>;
+  get(key: string): Promise<ConformanceRecord | undefined>;
+  complete(key: string, record: Extract<ConformanceRecord, { state: "done" }>, ttlMs: number): Promise<void>;
+  release(key: string): Promise<void>;
+};
+
+function fail(message: string): never {
+  throw new Error(`IdempotencyStore conformance: ${message}`);
+}
+
+function sameJson(actual: unknown, expected: unknown, what: string) {
+  const a = JSON.stringify(actual);
+  const e = JSON.stringify(expected);
+
+  if (a !== e) {
+    fail(`${what}: expected ${e}, got ${a}`);
+  }
+}
+
+/**
+ * The checks every `IdempotencyStore` must pass: an atomic `claim`, records
+ * that round-trip, `release`, and TTLs. Run them with any test runner against
+ * your own store (Redis, a database table):
+ *
+ * ```ts
+ * import { idempotencyStoreConformance } from "@mutaflow/testkit";
+ *
+ * for (const check of idempotencyStoreConformance(() => createRedisIdempotencyStore(redis))) {
+ *   test(check.name, check.run);
+ * }
+ * ```
+ */
+export function idempotencyStoreConformance(
+  createStore: () => IdempotencyStoreUnderTest | Promise<IdempotencyStoreUnderTest>,
+  options: IdempotencyStoreConformanceOptions = {},
+): IdempotencyStoreCheck[] {
+  const shortTtlMs = options.shortTtlMs ?? 300;
+  const prefix = options.keyPrefix ?? `mutaflow-conformance:${Math.random().toString(36).slice(2, 10)}`;
+  const long = 60_000;
+  let counter = 0;
+  const key = (label: string) => `${prefix}:${label}:${(counter += 1)}`;
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  return [
+    {
+      name: "claim takes a new key and reports the pending record to later claims",
+      async run() {
+        const store = await createStore();
+        const k = key("claim");
+
+        if ((await store.claim(k, "fp-1", long)) !== undefined) {
+          fail("claim on a new key must return undefined");
+        }
+
+        sameJson(await store.claim(k, "fp-2", long), { state: "pending", fingerprint: "fp-1" }, "second claim");
+        sameJson(await store.get(k), { state: "pending", fingerprint: "fp-1" }, "get after claim");
+      },
+    },
+    {
+      name: "get returns undefined for a key that was never claimed",
+      async run() {
+        const store = await createStore();
+        const value = await store.get(key("missing"));
+
+        if (value !== undefined) {
+          fail(`get on a missing key must return undefined, got ${JSON.stringify(value)}`);
+        }
+      },
+    },
+    {
+      name: "complete stores the result, and claim and get return it",
+      async run() {
+        const store = await createStore();
+        const k = key("complete");
+        const result = { id: "order-1", total: 12.5, items: [{ sku: "a", qty: 2 }], note: "Grüße ✓", paid: true, refund: null };
+
+        await store.claim(k, "fp", long);
+        await store.complete(k, { state: "done", fingerprint: "fp", result }, long);
+
+        sameJson(await store.get(k), { state: "done", fingerprint: "fp", result }, "get after complete");
+        sameJson(await store.claim(k, "fp", long), { state: "done", fingerprint: "fp", result }, "claim after complete");
+      },
+    },
+    {
+      name: "release frees the key for the next claim",
+      async run() {
+        const store = await createStore();
+        const k = key("release");
+
+        await store.claim(k, "fp", long);
+        await store.release(k);
+
+        if ((await store.get(k)) !== undefined) {
+          fail("get after release must return undefined");
+        }
+
+        if ((await store.claim(k, "fp", long)) !== undefined) {
+          fail("claim after release must take the key");
+        }
+      },
+    },
+    {
+      name: "claim is atomic: of many concurrent claims, exactly one takes the key",
+      async run() {
+        const store = await createStore();
+        const k = key("race");
+        const results = await Promise.all(Array.from({ length: 25 }, (_, index) => store.claim(k, `fp-${index}`, long)));
+        const winners = results.filter((result) => result === undefined).length;
+
+        if (winners !== 1) {
+          fail(`expected exactly one claim to take the key, ${winners} did`);
+        }
+      },
+    },
+    {
+      name: "keys are independent",
+      async run() {
+        const store = await createStore();
+        const a = key("a");
+        const b = key("b");
+
+        await store.claim(a, "fp-a", long);
+
+        if ((await store.claim(b, "fp-b", long)) !== undefined) {
+          fail("claiming one key must not affect another");
+        }
+
+        await store.release(a);
+        sameJson(await store.get(b), { state: "pending", fingerprint: "fp-b" }, "the other key after release");
+      },
+    },
+    {
+      name: "a pending claim expires after its TTL",
+      async run() {
+        const store = await createStore();
+        const k = key("ttl-pending");
+
+        await store.claim(k, "fp", shortTtlMs);
+        await wait(shortTtlMs * 2 + 50);
+
+        if ((await store.claim(k, "fp", long)) !== undefined) {
+          fail("a claim past its TTL must be taken again");
+        }
+      },
+    },
+    {
+      name: "a stored result expires after its TTL",
+      async run() {
+        const store = await createStore();
+        const k = key("ttl-done");
+
+        await store.claim(k, "fp", long);
+        await store.complete(k, { state: "done", fingerprint: "fp", result: 1 }, shortTtlMs);
+        await wait(shortTtlMs * 2 + 50);
+
+        if ((await store.get(k)) !== undefined) {
+          fail("a result past its TTL must be gone");
+        }
+      },
+    },
+  ];
+}

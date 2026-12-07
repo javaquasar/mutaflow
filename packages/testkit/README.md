@@ -94,6 +94,23 @@ expectNextCache(cache, {
 - Lists left out of `expectNextCache` are not checked; pass `[]` to expect none.
 - `createNextCacheRecorder({ updateTag: false })` acts like Next.js 15, which has no `updateTag`.
 
+## Checking an Idempotency Store
+
+`idempotencyStoreConformance(createStore)` returns the checks every `IdempotencyStore` must pass: an atomic `claim` (of 25 concurrent claims, one wins), records that round-trip, `release`, and TTLs. Run them with your test runner against your own store, e.g. one over a database table:
+
+```ts
+import test from "node:test";
+import { idempotencyStoreConformance } from "@mutaflow/testkit";
+
+for (const check of idempotencyStoreConformance(() => createPostgresIdempotencyStore(pool))) {
+  test(check.name, check.run);
+}
+```
+
+- `shortTtlMs` (default 300) is the TTL the expiry checks wait out; raise it for a store with a coarse clock.
+- The keys start with `keyPrefix` (random by default), so the checks can run against a shared server.
+- The stores in `mutaflow/next/server` and `mutaflow/redis` pass the same checks in this repository's CI.
+
 ## Status
 
 This is an early test helper package for the current Mutaflow runtime.

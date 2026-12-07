@@ -45,6 +45,10 @@
     "./sentry": {
       "types": "./dist/sentry.d.ts",
       "import": "./dist/sentry.js"
+    },
+    "./redis": {
+      "types": "./dist/redis.d.ts",
+      "import": "./dist/redis.js"
     }
   },
   "files": [

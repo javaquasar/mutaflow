@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@mutaflow/devtools": "file:../../packages/devtools",
+    "ioredis": "^6.1.1",
     "mutaflow": "file:../../packages/mutaflow",
     "next": "^16.5.0",
     "react": "^19.2.0",

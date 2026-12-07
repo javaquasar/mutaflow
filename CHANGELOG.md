@@ -4,7 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Added
+
+- **`mutaflow/redis`**: `createRedisIdempotencyStore(client, { prefix?, serializer? })`, an `IdempotencyStore` in Redis for apps with several server instances. It takes an ioredis or node-redis client, or a function that sends a raw command; mutaflow has no Redis dependency. `claim` is an atomic `SET NX PX`.
+- **`idempotencyStoreConformance(createStore)`** in `@mutaflow/testkit`: the checks every `IdempotencyStore` must pass (atomic claim, round-trip, release, TTL), for stores of your own.
+
 ### Examples and tooling
+
+- `examples/next-app` has a payment page, `/pay/[orderId]`: `drop` for double clicks, idempotency for a lost response or a retry that arrives while the first call runs, and an order check for a second tab. End-to-end tests count the card charges in each case. With `REDIS_URL` set, the example keeps mutation ids in Redis; CI runs its end-to-end tests that way.
+- The Redis store and the memory store run the conformance checks in CI, against Redis 6.2 and 8 and Valkey 8, through ioredis and node-redis.
+- `api/` holds a report of the public API of each package, generated from the built type declarations. CI fails when the API differs from it, so every API change shows up in review: run `npm run api:update` and commit the result. CI also checks that each entry point resolves with `@arethetypeswrong/cli`.
 
 - Pull requests run dependency review again: a pull request that adds a dependency with a moderate or higher advisory fails. Dependabot alerts and private vulnerability reporting are enabled for the repository.
 - `examples/published-next-app` installs `mutaflow` and `@mutaflow/devtools` 0.4 from npm.
