@@ -263,7 +263,15 @@ export type ResolvedFlowContract = {
   consistency?: ConsistencyPreset;
 };
 
-export type FlowDefinition<TInput, TResult, TMeta extends FlowMeta = FlowMeta, TState = any> = {
+// The variance is declared, not measured: TypeScript can cache a wrong variance
+// for this type while it infers generics from a `FormFlowDefinition`, and then
+// stop reporting mismatched result or state types anywhere in the program.
+export type FlowDefinition<
+  in out TInput,
+  in out TResult,
+  in out TMeta extends FlowMeta = FlowMeta,
+  in out TState = any,
+> = {
   kind: "mutaflow.flow";
   config: FlowConfig<TInput, TResult, TMeta, TState, any>;
 };

@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Fixed
+
+- **Type checks of flows stay strict next to `defineMutation`.** After `runFlow` (or another function that infers its types from a flow) was called with a `defineMutation(...).client()` flow, TypeScript could stop reporting a mismatched result or optimistic state type for any `FlowDefinition` in the program. `FlowDefinition` now declares the variance of its type parameters.
+
 ## 0.3.0
 
 One definition per mutation for the server action and the client flow, a helper to use flow contracts with next-safe-action, and server-side tracing. All three packages are released at 0.3.0. Nothing is removed or renamed, so code written for 0.2 keeps working.
