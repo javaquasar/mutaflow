@@ -66,6 +66,26 @@ function createFlowId() {
   return `flow_${Math.random().toString(36).slice(2, 10)}`;
 }
 
+/**
+ * 128 random bits. Unlike the flow id, it identifies the mutation on the
+ * server, across all clients, so it must not collide.
+ */
+export function createMutationId(): string {
+  const crypto = globalThis.crypto;
+
+  // randomUUID needs a secure context; getRandomValues does not.
+  if (typeof crypto?.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+
+  if (typeof crypto?.getRandomValues === "function") {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  }
+
+  return Array.from({ length: 4 }, () => Math.random().toString(16).slice(2, 10).padEnd(8, "0")).join("");
+}
+
 function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === "AbortError";
 }
@@ -123,6 +143,7 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
   const { store, events, signal, retries = 0 } = options;
   const { optimistic, reconcile } = flow.config;
   const flowId = options.flowId ?? createFlowId();
+  const mutationId = options.mutationId ?? createMutationId();
   const optimisticTarget = optimistic?.target;
   const reconcileTarget = reconcile?.target;
   const controller = new AbortController();
@@ -412,6 +433,7 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
             // so middleware and the rest of the run see it as a failure.
             async () => unwrapActionResult(await action(input, {
               flowId,
+              mutationId,
               attempt,
               signal: controller.signal,
             })),

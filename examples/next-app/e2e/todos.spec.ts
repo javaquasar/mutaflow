@@ -42,6 +42,40 @@ test("a new todo shows optimistically, then persists with the real id", async ({
   await expect(page.getByRole("listitem").first()).toHaveText(title);
 });
 
+test("a retry after a lost response does not create the todo twice", async ({ page }) => {
+  const title = uniqueTitle("Lost response");
+  await page.goto("/");
+
+  // The first create call reaches the server, which inserts the todo, but its
+  // response never reaches the browser. The form retries once with the same
+  // mutation id.
+  let calls = 0;
+  await page.route("**/*", async (route) => {
+    const request = route.request();
+    if (request.method() !== "POST" || !request.headers()["next-action"]) {
+      return route.continue();
+    }
+    calls += 1;
+    if (calls === 1) {
+      await route.fetch();
+      return route.abort("failed");
+    }
+    return route.continue();
+  });
+
+  await page.getByPlaceholder("Create a todo through a real server action").fill(title);
+  await page.getByRole("button", { name: "Create todo" }).click();
+
+  await expect(page.getByRole("listitem").filter({ hasText: title })).toHaveText(title);
+  // Without idempotency the retry would insert again, or fail with "already exists".
+  await expect(fieldError(page)).toHaveCount(0);
+  expect(calls).toBe(2);
+
+  await page.unroute("**/*");
+  await page.reload();
+  await expect(page.getByRole("listitem").filter({ hasText: title })).toHaveCount(1);
+});
+
 test("a duplicate title comes back from the server as a field error and keeps the input", async ({ page }) => {
   const title = uniqueTitle("Duplicate");
   await page.goto("/");

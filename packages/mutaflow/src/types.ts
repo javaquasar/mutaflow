@@ -117,6 +117,12 @@ export type MutationEventStore = {
 
 export type FlowActionContext = {
   flowId: string;
+  /**
+   * A random id for this run, the same for every attempt (see `retries`).
+   * A server can use it as an idempotency key, so that a retry after a lost
+   * response does not repeat the mutation.
+   */
+  mutationId: string;
   attempt: number;
   signal: AbortSignal;
 };
@@ -313,6 +319,8 @@ export type FlowRunOptions<TMeta extends FlowMeta = FlowMeta> = {
   store?: ResourceStore;
   events?: MutationEventStore;
   flowId?: string;
+  /** The idempotency key sent with every attempt. Defaults to a random id per run. */
+  mutationId?: string;
   retries?: number;
   signal?: AbortSignal;
   meta?: Partial<TMeta> & FlowMeta;
