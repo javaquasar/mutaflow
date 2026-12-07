@@ -15,7 +15,7 @@ Include the affected package and version, what an attacker can do, and the small
 The [Security workflow](.github/workflows/security.yml) runs on every pull request, on `main`, weekly, and before every release. A release is published only when it passes:
 
 - **Security tests** ([tests/security.test.mjs](tests/security.test.mjs)): form field names cannot pollute prototypes, mutation actions validate input on the server, idempotency keys are isolated per scope and action, client trace context is validated, telemetry leaves out input and results, and the published packages contain only built code, docs and the license.
-- **Dependency scan**: `npm audit` (moderate and above fails) and `npm audit signatures`.
+- **Dependency scan**: `npm audit` (moderate and above fails), `npm audit signatures`, and dependency review on pull requests.
 - **CodeQL** with the `security-extended` queries: a finding of medium severity or above fails.
 
 Packages are published from GitHub Actions with npm Trusted Publishing and provenance, so every version on npm links to the commit and workflow run that built it.

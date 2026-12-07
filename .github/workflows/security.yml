@@ -75,6 +75,19 @@ jobs:
         run: npm audit --audit-level=high
         working-directory: examples/published-next-app
 
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Fails a pull request that adds or upgrades to a dependency with a
+      # known vulnerability, in any lockfile (the examples included).
+      - uses: actions/dependency-review-action@v5
+        with:
+          fail-on-severity: moderate
+
   codeql:
     name: CodeQL static analysis
     runs-on: ubuntu-latest

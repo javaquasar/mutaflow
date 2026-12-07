@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Examples and tooling
+
+- Pull requests run dependency review again: a pull request that adds a dependency with a moderate or higher advisory fails. Dependabot alerts and private vulnerability reporting are enabled for the repository.
+- `examples/published-next-app` installs `mutaflow` and `@mutaflow/devtools` 0.4 from npm.
+
 ## 0.4.0
 
 Control over what reaches the server: concurrency per key, an undo window, and retries that do not repeat a mutation. Mutation state anywhere in the tree with `useMutationState`, one trace from the click to the server handler, and security checks before every release. All three packages are released at 0.4.0.
