@@ -6,7 +6,11 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
-- **`concurrency` on flows**: `"parallel"` (default), `"queue"`, `"drop"` or `"latest"`, optionally per key (`{ mode, key: (input) => input.id }`). Queue runs of one key in order, ignore double submits, or keep only the newest waiting run for autosave. The optimistic update is shown at once and only the server call waits; no mode aborts a call in flight. Skipped runs end as `cancelled` with a `MutationSkippedError` (`reason: "busy" | "superseded"`, `isMutationSkippedError`) and roll back their optimistic update. `defineMutation(...).client()` takes it too.
+- **`concurrency` on flows**: `"parallel"` (default), `"queue"`, `"drop"` or `"latest"`, optionally per key (`{ mode, key: (input) => input.id }`). `"latest"` keeps only the newest waiting run (quick toggles, autosave), `"drop"` ignores double submits, and `"queue"` runs the actions of one key in order (for actions that are not Server Actions: Next.js already sends those one at a time, but sends every one of them). The optimistic update is shown at once and only the server call waits; no mode aborts a call in flight. Skipped runs end as `cancelled` with a `MutationSkippedError` (`reason: "busy" | "superseded"`, `isMutationSkippedError`) and roll back their optimistic update. `defineMutation(...).client()` takes it too.
+
+### Examples and tooling
+
+- `examples/next-app` has a "done" checkbox per todo, toggled through a flow with `concurrency: "latest"` per todo. Its end-to-end test clicks four times and checks that two calls reach the server and the last click wins.
 
 ### Fixed
 

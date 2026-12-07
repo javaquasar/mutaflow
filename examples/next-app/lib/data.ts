@@ -3,6 +3,7 @@ import { unstable_cache } from "next/cache";
 export type TodoRecord = {
   id: string;
   title: string;
+  done: boolean;
   createdAt: string;
 };
 
@@ -14,6 +15,7 @@ const todos: TodoRecord[] = globalStore.__mutaflowExampleTodos ??= [
   {
     id: "todo-initial",
     title: "Read Mutaflow source",
+    done: false,
     createdAt: new Date("2026-03-25T09:00:00.000Z").toISOString(),
   },
 ];
@@ -30,6 +32,7 @@ export async function insertTodo(title: string): Promise<TodoRecord> {
   const todo = {
     id: `todo-${Date.now()}`,
     title,
+    done: false,
     createdAt: new Date().toISOString(),
   } satisfies TodoRecord;
 
@@ -40,4 +43,18 @@ export async function insertTodo(title: string): Promise<TodoRecord> {
 export async function titleExists(title: string): Promise<boolean> {
   const normalized = title.trim().toLowerCase();
   return todos.some((todo) => todo.title.trim().toLowerCase() === normalized);
+}
+
+// Slow on purpose, so quick clicks pile up behind the first call.
+export async function setTodoDone(id: string, done: boolean): Promise<TodoRecord | null> {
+  await new Promise((resolve) => setTimeout(resolve, 400));
+
+  const todo = todos.find((item) => item.id === id);
+
+  if (!todo) {
+    return null;
+  }
+
+  todo.done = done;
+  return todo;
 }

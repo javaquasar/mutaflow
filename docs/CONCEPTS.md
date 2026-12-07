@@ -244,22 +244,24 @@ Throw an ordinary error for anything unexpected. It still settles the run as an 
 
 ## Concurrent Runs Of One Mutation
 
-By default every run of a flow calls its action at once. When runs of the same mutation must not race, set `concurrency`, optionally per key:
+By default every run of a flow calls its action at once. Set `concurrency`, optionally per key, to decide which runs reach the server:
 
 ```ts
 export const toggleTodoFlow = createFlow({
   name: "toggleTodo",
   action: createServerActionAdapter(toggleTodoAction),
-  concurrency: { mode: "queue", key: (input) => input.id },
+  concurrency: { mode: "latest", key: (input) => input.id },
 });
 ```
 
 | Mode | What happens | Use it for |
 |---|---|---|
 | `"parallel"` (default) | every run calls its action at once | independent mutations |
-| `"queue"` | runs with the same key call the server one after another, in order | toggles, reordering, counters |
+| `"latest"` | one call at a time; of the runs waiting, only the newest is kept | toggles clicked quickly, autosave, filters as you type |
 | `"drop"` | a run is skipped while one with the same key is in flight | double clicks on "Create" or "Pay" |
-| `"latest"` | one call at a time; of the runs waiting, only the newest is kept | autosave, filters as you type |
+| `"queue"` | runs with the same key call the action one after another, in order | actions that are not Server Actions (`fetch`, route handlers) and must not overlap |
+
+Next.js already sends the Server Actions of a page one at a time, in order. They never overlap, but nothing is skipped either: five quick clicks are five calls, each waiting for the one before. `"latest"` and `"drop"` decide which of those calls are worth making; `"queue"` adds nothing for Server Actions.
 
 - The optimistic update is shown at once; only the server call waits for its turn.
 - A Server Action cannot be stopped once it was sent, so no mode aborts a call in flight.

@@ -45,3 +45,27 @@ export const createTodo = defineMutation<CreateTodoInput, CreatedTodo>({
       paths: [todoInvalidation.paths.todos.byId(result.id)],
     }),
 });
+
+export const toggleTodoInput = z.object({
+  id: z.string().min(1),
+  done: z.boolean(),
+});
+
+export type ToggleTodoInput = z.infer<typeof toggleTodoInput>;
+
+export type ToggledTodo = {
+  id: string;
+  done: boolean;
+};
+
+export const toggleTodo = defineMutation<ToggleTodoInput, ToggledTodo>({
+  name: "toggleTodoAction",
+  input: toggleTodoInput,
+  consistency: ({ result }) =>
+    consistency.immediate({
+      tags: [
+        todoInvalidation.tags.todos.list(),
+        todoInvalidation.tags.todos.byId(result.id),
+      ],
+    }),
+});

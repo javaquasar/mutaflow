@@ -4,23 +4,23 @@ Where Mutaflow goes after 0.3: features that solve real mutation problems in Nex
 
 ## 1. Concurrency per mutation key (done, unreleased)
 
-**Problem.** Every run starts at once. A double click creates two todos. Two quick toggles of the same checkbox can reach the server out of order and leave the wrong value. An autosave field sends one request per keystroke, and the responses race.
+**Problem.** Every run reaches the server. Next.js sends the Server Actions of a page one at a time, so they do not race, but they pile up: a double click creates two todos, four quick clicks on a checkbox are four calls in a row, and an autosave field sends one call per keystroke, each waiting for the one before.
 
 **Feature.** A `concurrency` option on the flow, optionally per key:
 
 ```ts
 createFlow({
   action: toggleTodoAction,
-  concurrency: { mode: "queue", key: (input) => input.id },
+  concurrency: { mode: "latest", key: (input) => input.id },
 });
 ```
 
 | Mode | Behavior | For |
 |---|---|---|
 | `"parallel"` (default) | every run starts at once, as today | independent mutations |
-| `"queue"` | runs with the same key reach the server one after another, in order | toggles, reordering, counters |
+| `"latest"` | while one run is in flight, only the newest waiting run is kept | quick toggles, autosave, search-as-you-type filters |
 | `"drop"` | a run is ignored while one with the same key is in flight | double submits, "Pay" buttons |
-| `"latest"` | while one run is in flight, only the newest waiting run is kept | autosave, search-as-you-type filters |
+| `"queue"` | runs with the same key reach the action one after another, in order | actions that are not Server Actions and must not overlap |
 
 A Server Action cannot be stopped once it was sent, so no mode aborts a call in flight: a run is only held back or skipped before its call starts. Skipped runs end as `cancelled` with a `MutationSkippedError`, and their optimistic state is rolled back.
 

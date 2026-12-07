@@ -5,6 +5,7 @@ import { createMutationEventStore } from "mutaflow";
 export type ClientTodo = {
   id: string;
   title: string;
+  done: boolean;
   pending?: boolean;
 };
 

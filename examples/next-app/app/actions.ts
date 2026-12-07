@@ -7,8 +7,8 @@ import { revalidatePath, revalidateTag, updateTag } from "next/cache";
 import { actionFailure } from "mutaflow";
 import { createMutationAction } from "mutaflow/next/server";
 
-import { insertTodo, titleExists } from "../lib/data";
-import { createTodo, type CreatedTodo, type CreateTodoInput } from "../lib/todos.mutation";
+import { insertTodo, setTodoDone, titleExists } from "../lib/data";
+import { createTodo, toggleTodo, type CreatedTodo, type CreateTodoInput } from "../lib/todos.mutation";
 
 // createMutationAction validates the input with the shared schema (an empty
 // title comes back as a field error without running the handler), then applies
@@ -47,4 +47,19 @@ export const createTodoAction = createMutationAction(
       );
     },
   },
+);
+
+// Runs one at a time per todo: the client flow queues the calls (see lib/flows.ts).
+export const toggleTodoAction = createMutationAction(
+  toggleTodo,
+  async (input) => {
+    const todo = await setTodoDone(input.id, input.done);
+
+    if (!todo) {
+      return actionFailure({ code: "not_found", formErrors: ["This todo no longer exists"] });
+    }
+
+    return { id: todo.id, done: todo.done };
+  },
+  { revalidateTag, updateTag, revalidatePath },
 );
