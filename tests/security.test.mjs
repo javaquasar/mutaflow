@@ -186,7 +186,11 @@ for (const pkg of ["mutaflow", "devtools", "testkit"]) {
       encoding: "utf8",
       shell: process.platform === "win32",
     });
-    const files = JSON.parse(output)[0].files.map((file) => file.path.replace(/\\/g, "/"));
+    // npm 10 and 11 print an array of packs, npm 12 an object keyed by package name.
+    const parsed = JSON.parse(output);
+    const pack = Array.isArray(parsed) ? parsed[0] : Object.values(parsed)[0];
+    assert.ok(pack?.files, `unexpected npm pack output: ${output.slice(0, 200)}`);
+    const files = pack.files.map((file) => file.path.replace(/\\/g, "/"));
 
     assert.ok(files.length > 0);
     for (const file of files) {

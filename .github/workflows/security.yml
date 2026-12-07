@@ -28,6 +28,10 @@ jobs:
           node-version: 24.x
           cache: npm
 
+      # The same npm as the publish job, whose `npm pack` the tests inspect.
+      - name: Update npm
+        run: npm install --global npm@latest
+
       - run: npm ci
 
       # Prototype pollution through form fields, server-side input validation,
