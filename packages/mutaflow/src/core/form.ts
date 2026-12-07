@@ -29,6 +29,10 @@ export function isFlowFormValidationError(error: unknown): error is FlowFormVali
  * value, a repeated field (checkbox groups, multi-selects) becomes an array.
  * Files are kept as `File` objects.
  */
+function setField(target: Record<string, unknown>, key: string, value: unknown) {
+  Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true });
+}
+
 export function formDataToObject(formData: FormData): Record<string, FormDataEntryValue | FormDataEntryValue[]> {
   const output: Record<string, FormDataEntryValue | FormDataEntryValue[]> = {};
 
@@ -38,14 +42,17 @@ export function formDataToObject(formData: FormData): Record<string, FormDataEnt
       continue;
     }
 
-    const existing = output[key];
+    // Field names are user input: read only own properties, and define them
+    // instead of assigning, so "constructor", "toString" or "__proto__" are
+    // plain fields and never reach Object.prototype or the object's prototype.
+    const existing = Object.prototype.hasOwnProperty.call(output, key) ? output[key] : undefined;
 
     if (existing === undefined) {
-      output[key] = value;
+      setField(output, key, value);
     } else if (Array.isArray(existing)) {
       existing.push(value);
     } else {
-      output[key] = [existing, value];
+      setField(output, key, [existing, value]);
     }
   }
 

@@ -14,12 +14,16 @@ All notable changes to this project will be documented in this file.
 
 ### Examples and tooling
 
+- **Security checks gate every release.** A new `Security` workflow runs security tests (`npm run test:security`: prototype pollution through form fields, server-side input validation, idempotency key isolation, trace context validation, no user data in telemetry, the contents of the published packages), a dependency scan (`npm audit` at moderate and above, `npm audit signatures`) and CodeQL with the `security-extended` queries. It runs on pull requests, on `main`, weekly, and before publishing: `release.yml` publishes only after it passes. `SECURITY.md` explains how to report a vulnerability.
+
 - `examples/next-app` has a "done" checkbox per todo, toggled through a flow with `concurrency: "latest"` per todo. Its end-to-end test clicks four times and checks that two calls reach the server and the last click wins.
 - `examples/next-app` deletes todos with a 3-second undo window and a "Deleted. Undo" toast built on `useMutationState`. End-to-end tests check that an undone delete sends nothing and that a delete that is not undone reaches the server.
 - The create action of `examples/next-app` uses `idempotency`. An end-to-end test drops the response of the first call: the form's retry gets the stored todo, and there is one todo and no "already exists" error.
 - Each todo shows "Saving…" while its toggle is in flight, and the list shows how many todos are being saved, both read with `useMutationState` in components that do not run the toggle.
 
 ### Fixed
+
+- **Form fields named like `Object.prototype` members.** `formDataToObject` (and so `formParser`, `useFlowForm` and `defineMutation(...).parse`) turned a field named `constructor` or `toString` into an array with the inherited function, and a field named `__proto__` replaced the prototype of the result. Field names are now always plain own properties.
 
 - **Type checks of flows stay strict next to `defineMutation`.** After `runFlow` (or another function that infers its types from a flow) was called with a `defineMutation(...).client()` flow, TypeScript could stop reporting a mismatched result or optimistic state type for any `FlowDefinition` in the program. `FlowDefinition` now declares the variance of its type parameters.
 - Rolling back a run that has no `rollback` no longer restores its snapshot over the optimistic update of a newer run of the same resource.
