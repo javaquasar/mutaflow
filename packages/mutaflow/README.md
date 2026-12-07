@@ -273,6 +273,39 @@ What the server does with a call that has a mutation id:
 - `withFlowContract` takes the same option. With `createServerActionAdapter`, pass `forwardContext: true` to send the id.
 - The result is stored as returned by the handler, so a store that serializes it must keep it the same as the Server Action response would (JSON-like data).
 
+## Undo Window
+
+"Deleted. Undo" needs the change on screen at once while the server call waits. `undo: { delayMs }` holds the action after the optimistic update; cancelling the run within the window rolls it back, and the action is never called:
+
+```tsx
+export const deleteTodoFlow = deleteTodo.client(deleteTodoAction, {
+  undo: { delayMs: 3_000 },
+  optimistic: { apply: (todos: Todo[], input: { id: string }) => todos.filter((todo) => todo.id !== input.id) },
+});
+
+function Todos({ todos }: { todos: Todo[] }) {
+  const remove = useOptimisticFlow(deleteTodoFlow, todos, { events });
+  // Runs in their window; useMutationState re-renders when a window ends.
+  const undoable = useMutationState(deleteTodoFlow, { events }).pendingRuns.filter((run) => run.undoable);
+
+  return (
+    <>
+      {remove.state.map((todo) => (
+        <button key={todo.id} onClick={() => remove.run({ id: todo.id })}>Delete {todo.title}</button>
+      ))}
+      {undoable.map((run) => (
+        <button key={run.flowId} onClick={() => remove.cancel(run.flowId)}>Undo</button>
+      ))}
+    </>
+  );
+}
+```
+
+- The run emits `flow:undo-window` with `undoUntil`. `useMutationState` reports it per run as `undoUntil` and `undoable`.
+- Cancel with `cancel(flowId)` from `useFlow`, `useOptimisticFlow` or `useFlowForm`, or with the run's `signal`. An undone run ends as `cancelled` with `attempts: 0`.
+- After the window the run goes on as usual: `concurrency`, `retries` and the contract apply.
+- The held change lives in the page. If the page is closed within the window, the action is not called.
+
 ## Mutation State Anywhere
 
 A "Saving…" badge in the header or a spinner on a list row often lives far from the component that started the mutation. `useMutationState` reads the runs of a flow from the event store, in any component:
@@ -298,7 +331,7 @@ function SavingSummary() {
 It returns:
 
 - `pending`: whether a run is in flight, including runs waiting for their turn under `concurrency`;
-- `pendingRuns`: those runs, oldest first, each with its `flowId`, `input` and `startedAt`;
+- `pendingRuns`: those runs, oldest first, each with its `flowId`, `input` and `startedAt`, and for a flow with `undo`, `undoUntil` and `undoable`;
 - `latest`: the run that ended last, with its `status` (`"success"`, `"error"` or `"cancelled"`), `result` or `error`, and `settledAt`. Runs skipped by `concurrency` are left out: they never reached the server.
 
 Filter with `key` (needs `concurrency: { mode, key }` on the flow) or with `match: (input) => boolean`. Pass the same `events` store the flow runs with (`useFlow`, `useOptimisticFlow` and `useFlowForm` take it as `events`). Runs are told apart by the flow name, so give flows that share a store distinct names. Outside React, `getMutationState(events.getEvents(), flow, { key })` computes the same summary.
@@ -345,6 +378,7 @@ The two libraries solve different halves of a mutation, and they work together.
 | Optimistic updates | `useOptimisticAction` with an `updateFn` | `useOptimisticFlow` on server data, or a resource store with rollback and reconcile |
 | Forms | through its react-hook-form adapter | `useFlowForm` on `useActionState`: schema parsing in the form, field errors from the client and the server |
 | Retries and cancellation | no | yes, per flow |
+| Undo window ("Deleted. Undo") before the call is sent | no | `undo: { delayMs }` |
 | A retry does not repeat a mutation that already happened | no | `idempotency` on the server action, per mutation id |
 | Concurrent runs of one mutation | no | `concurrency`: queue, drop or keep the latest run, per key |
 | Mutation state outside the component that started it | no | `useMutationState(flow, { key })` |

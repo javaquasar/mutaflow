@@ -86,6 +86,27 @@ export function createMutationId(): string {
   return Array.from({ length: 4 }, () => Math.random().toString(16).slice(2, 10).padEnd(8, "0")).join("");
 }
 
+/** Resolves after `ms`, or rejects with an AbortError when the signal aborts first. */
+function holdFor(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(createAbortError());
+      return;
+    }
+
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(createAbortError());
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === "AbortError";
 }
@@ -391,6 +412,33 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
         cancelled: controller.signal.aborted || isAbortError(error),
         rolledBack: false,
       });
+    }
+
+    // Undo window: the change is shown, the action waits. Cancelling now
+    // takes the change back without a request.
+    const undoDelayMs = flow.config.undo?.delayMs ?? 0;
+
+    if (undoDelayMs > 0) {
+      emit({
+        type: "flow:undo-window",
+        attempt: 1,
+        stage: "optimistic",
+        target: optimisticTarget,
+        undoUntil: Date.now() + undoDelayMs,
+      });
+
+      try {
+        await holdFor(undoDelayMs, controller.signal);
+      } catch (error) {
+        const rolledBack = rollbackOptimistic(error, true, 1);
+
+        return await settleWithError(error, {
+          attempt: 1,
+          attempts: 0,
+          cancelled: true,
+          rolledBack,
+        });
+      }
     }
 
     // Phase 2: the action. Only this phase is retried and rolled back.

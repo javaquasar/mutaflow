@@ -38,6 +38,7 @@ const eventTypes: Array<MutationEventType | "all"> = [
   "all",
   "flow:start",
   "flow:optimistic-applied",
+  "flow:undo-window",
   "flow:retrying",
   "flow:success",
   "flow:error",

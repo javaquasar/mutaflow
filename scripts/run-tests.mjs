@@ -140,6 +140,127 @@ function createAbortError() {
 
 const tests = [
   {
+    name: "useMutationState shows the undo window and re-renders when it ends",
+    run: async () => {
+      const events = createMutationEventStore();
+      const deferred = createDeferred();
+      const flow = createFlow({ name: "archive", undo: { delayMs: 150 }, action: () => deferred.promise });
+
+      function Toast() {
+        const { pendingRuns } = useMutationState(flow, { events });
+        const run = pendingRuns[0];
+        return React.createElement("div", { id: "toast" }, run ? (run.undoable ? "undo" : "saving") : "none");
+      }
+
+      const rendered = await renderWithRoot(Toast);
+      const text = () => rendered.container.querySelector("#toast").textContent;
+      try {
+        let run;
+        await act(async () => {
+          run = runFlow(flow, {}, { events });
+          await flush();
+        });
+        assert.equal(text(), "undo");
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 250));
+        });
+        assert.equal(text(), "saving");
+        await act(async () => {
+          deferred.resolve("ok");
+          await run;
+          await flush();
+        });
+        assert.equal(text(), "none");
+      } finally {
+        await rendered.cleanup();
+      }
+    },
+  },
+  {
+    name: "undo holds the action, and cancelling within the window rolls back without calling it",
+    run: async () => {
+      const events = createMutationEventStore();
+      const store = createResourceStore({ "todos:list": [{ id: "1" }, { id: "2" }] });
+      const deleted = [];
+      const flow = createFlow({
+        name: "deleteTodo",
+        undo: { delayMs: 300 },
+        action: async (input) => {
+          deleted.push(input.id);
+          return input.id;
+        },
+        optimistic: {
+          target: "todos:list",
+          apply: (todos, input) => todos.filter((todo) => todo.id !== input.id),
+        },
+      });
+
+      const controller = new AbortController();
+      const before = Date.now();
+      const undone = runFlow(flow, { id: "1" }, { store, events, signal: controller.signal, flowId: "undo-1" });
+      assert.deepEqual(store.get("todos:list"), [{ id: "2" }]);
+      await flush();
+      const window = getMutationState(events.getEvents(), flow);
+      assert.equal(window.pendingRuns[0].undoUntil >= before + 300, true);
+      controller.abort();
+      const result = await undone;
+      assert.equal(result.status, "cancelled");
+      assert.equal(result.attempts, 0);
+      assert.equal(result.rolledBack, true);
+      assert.deepEqual(store.get("todos:list"), [{ id: "1" }, { id: "2" }]);
+      assert.deepEqual(deleted, []);
+      assert.deepEqual(
+        events.getEvents().map((event) => event.type),
+        ["flow:start", "flow:optimistic-applied", "flow:undo-window", "flow:rolled-back", "flow:cancelled"],
+      );
+
+      const kept = runFlow(flow, { id: "2" }, { store });
+      await flush();
+      assert.deepEqual(deleted, []);
+      assert.equal((await kept).status, "success");
+      assert.deepEqual(deleted, ["2"]);
+    },
+  },
+  {
+    name: "useOptimisticFlow cancel within the undo window brings the item back",
+    run: async () => {
+      const events = createMutationEventStore();
+      const calls = [];
+      let mutation;
+      const flow = createFlow({
+        name: "removeTodo",
+        undo: { delayMs: 5_000 },
+        action: async (input) => {
+          calls.push(input.id);
+          return input.id;
+        },
+        optimistic: { apply: (todos, input) => todos.filter((todo) => todo.id !== input.id) },
+      });
+      function List() {
+        mutation = useOptimisticFlow(flow, [{ id: "a" }, { id: "b" }], { events });
+        return React.createElement("div", null, mutation.state.map((todo) => todo.id).join(","));
+      }
+      const rendered = await renderWithRoot(List);
+      try {
+        let run;
+        await act(async () => {
+          run = mutation.run({ id: "a" }, { flowId: "remove-a" });
+          await flush();
+        });
+        assert.equal(rendered.container.textContent, "b");
+        await act(async () => {
+          mutation.cancel("remove-a");
+          assert.equal((await run).status, "cancelled");
+          await flush();
+        });
+        assert.equal(rendered.container.textContent, "a,b");
+        assert.deepEqual(calls, []);
+      } finally {
+        await rendered.cleanup();
+      }
+    },
+  },
+  {
     name: "a run sends one random mutation id with every attempt, and defineMutation flows forward it",
     run: async () => {
       const seen = [];

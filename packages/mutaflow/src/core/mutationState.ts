@@ -13,6 +13,13 @@ export type MutationRunSummary<TInput, TResult> = {
   /** Present when the run failed or was cancelled. */
   error?: unknown;
   startedAt: number;
+  /**
+   * For a flow with `undo`: when the undo window ends. Until then the action
+   * has not been called, and cancelling the run takes the change back.
+   */
+  undoUntil?: number;
+  /** Whether the run is in its undo window now: cancelling it takes the change back without a request. */
+  undoable: boolean;
   /** Set once the run has ended. */
   settledAt?: number;
 };
@@ -78,6 +85,8 @@ export function getMutationState<TInput, TResult, TMeta extends FlowMeta = FlowM
   events: readonly MutationEvent[],
   flow: FlowDefinition<TInput, TResult, TMeta, any>,
   filter: MutationStateFilter<TInput> = {},
+  /** The time `undoable` is computed for. */
+  now: number = Date.now(),
 ): MutationState<TInput, TResult> {
   const flowName = getFlowName(flow);
   const matches = filterFor(flow, filter);
@@ -99,8 +108,13 @@ export function getMutationState<TInput, TResult, TMeta extends FlowMeta = FlowM
         continue;
       }
 
-      run = { flowId: event.flowId, status: "pending", input, startedAt: event.timestamp };
+      run = { flowId: event.flowId, status: "pending", input, startedAt: event.timestamp, undoable: false };
       runs.set(event.flowId, run);
+    }
+
+    if (event.type === "flow:undo-window" && event.undoUntil !== undefined) {
+      run.undoUntil = event.undoUntil;
+      run.undoable = event.undoUntil > now;
     }
 
     if (!isTerminal(event)) {
@@ -108,6 +122,7 @@ export function getMutationState<TInput, TResult, TMeta extends FlowMeta = FlowM
     }
 
     run.settledAt = event.timestamp;
+    run.undoable = false;
 
     if (event.type === "flow:success") {
       run.status = "success";

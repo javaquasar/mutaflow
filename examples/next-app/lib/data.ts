@@ -58,3 +58,14 @@ export async function setTodoDone(id: string, done: boolean): Promise<TodoRecord
   todo.done = done;
   return todo;
 }
+
+export async function deleteTodo(id: string): Promise<boolean> {
+  const index = todos.findIndex((item) => item.id === id);
+
+  if (index === -1) {
+    return false;
+  }
+
+  todos.splice(index, 1);
+  return true;
+}
