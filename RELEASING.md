@@ -10,15 +10,15 @@ A Mutaflow release is considered ready only when:
 - the CI workflow is green
 - the Security workflow is green: security tests, the dependency vulnerability scan and CodeQL
 
-## v0.3.0 Scope
+## v0.4.0 Scope
 
-`v0.3.0` makes one definition per mutation the recommended path in a Next.js App Router app:
-- `defineMutation` (experimental), `createMutationAction` and a flow that carries its own `parse`
-- `applyFlowContract` for server actions built by next-safe-action or by hand
-- OpenTelemetry spans for server actions, and `createNextCacheRecorder` in the testkit
-- releases from GitHub Actions with npm Trusted Publishing
+`v0.4.0` controls which runs of a mutation reach the server and makes them observable end to end:
+- `concurrency` per key (`latest`, `drop`, `queue`), an `undo` window, and `idempotency` for retries
+- `useMutationState` to read runs anywhere in the tree
+- one trace from the browser span to the server span (`continueTrace`)
+- the Security workflow (security tests, dependency scan, CodeQL) gating every release
 
-All three packages move to 0.3.0 together, because the peer range `^0.2.0` does not accept `mutaflow` 0.3.
+All three packages move to 0.4.0 together, because the peer range `^0.3.0` does not accept `mutaflow` 0.4.
 
 ## Before Publish
 
@@ -46,7 +46,7 @@ Releases are published by GitHub Actions ([.github/workflows/release.yml](.githu
 2. Create the release from `main`, with a tag matching the `mutaflow` version:
 
    ```powershell
-   gh release create v0.3.0 --target main --title "v0.3.0" --notes-file <notes.md>
+   gh release create v0.4.0 --target main --title "v0.4.0" --notes-file <notes.md>
    ```
 
 3. The `Release` workflow first runs the `Security` workflow ([.github/workflows/security.yml](.github/workflows/security.yml)): the security tests ([tests/security.test.mjs](tests/security.test.mjs)), `npm audit` (moderate and above fails) with `npm audit signatures`, and CodeQL with the `security-extended` queries (a finding of medium severity or above fails, see [scripts/check-sarif.mjs](scripts/check-sarif.mjs)). Only when all of them pass does it check that the tag matches the version, run typecheck, build, tests and the security tests again, and publish `mutaflow`, `@mutaflow/devtools` and `@mutaflow/testkit` in that order. A package whose version is already on npm is skipped, so bump only what changed.
