@@ -1,0 +1,116 @@
+name: Security
+
+# Security tests, a dependency vulnerability scan and CodeQL static analysis.
+# Runs on every pull request and push to main, weekly (new advisories appear
+# without code changes), and before every release: release.yml calls this
+# workflow and publishes only when all of its jobs pass.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  security-tests:
+    name: Security tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          cache: npm
+
+      - run: npm ci
+
+      # Prototype pollution through form fields, server-side input validation,
+      # idempotency key isolation, trace context validation, no user data in
+      # telemetry, and what goes into the published packages.
+      - name: Security tests
+        run: npm run test:security
+
+  dependencies:
+    name: Dependency vulnerability scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          cache: npm
+
+      # `npm audit signatures` needs npm 11+ for attestations.
+      - name: Update npm
+        run: npm install --global npm@latest
+
+      - run: npm ci
+
+      # Known vulnerabilities in the workspace, development tools included:
+      # they build and test what is published.
+      - name: Audit the workspace
+        run: npm audit --audit-level=moderate
+
+      # Every installed package was signed by the registry, and those with
+      # provenance attestations match them.
+      - name: Verify registry signatures
+        run: npm audit signatures
+
+      - name: Audit the Next.js example
+        run: npm audit --audit-level=high
+        working-directory: examples/next-app
+
+      - name: Audit the published-packages example
+        run: npm audit --audit-level=high
+        working-directory: examples/published-next-app
+
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Fails a pull request that adds a dependency with a known vulnerability.
+      - uses: actions/dependency-review-action@v5
+        with:
+          fail-on-severity: moderate
+
+  codeql:
+    name: CodeQL static analysis
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: javascript-typescript
+          queries: security-extended
+          config: |
+            paths:
+              - packages
+              - scripts
+            paths-ignore:
+              - "**/dist"
+              - "**/node_modules"
+
+      # Results also go to the repository's Security tab.
+      - uses: github/codeql-action/analyze@v4
+        with:
+          output: codeql-results
+
+      # Fails on any finding of medium severity or higher (or any error-level
+      # finding without a severity), so a release waits until it is fixed.
+      - name: Fail on findings
+        run: node scripts/check-sarif.mjs codeql-results

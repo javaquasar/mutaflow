@@ -5,6 +5,9 @@ name: Release
 # adds provenance (which commit and workflow built the package) automatically.
 # Each package must list this repository and `release.yml` as its trusted
 # publisher on npmjs.com; see RELEASING.md.
+#
+# Nothing is published unless the security workflow passes first: security
+# tests, the dependency vulnerability scan and CodeQL.
 on:
   release:
     types: [published]
@@ -23,8 +26,17 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  security:
+    name: Security checks
+    uses: ./.github/workflows/security.yml
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+
   publish:
     name: Publish to npm
+    needs: security
     runs-on: ubuntu-latest
     environment: npm
     permissions:
@@ -62,6 +74,9 @@ jobs:
 
       - name: Build and test
         run: npm test
+
+      - name: Security tests
+        run: npm run test:security
 
       - name: Publish
         env:

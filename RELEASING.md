@@ -8,6 +8,7 @@ A Mutaflow release is considered ready only when:
 - examples reflect the documented API
 - `CHANGELOG.md` clearly explains what shipped
 - the CI workflow is green
+- the Security workflow is green: security tests, the dependency vulnerability scan and CodeQL
 
 ## v0.3.0 Scope
 
@@ -25,16 +26,17 @@ All three packages move to 0.3.0 together, because the peer range `^0.2.0` does 
 2. Run `npm run typecheck`
 3. Run `npm run build`
 4. Run `npm run test`
-5. Review [README.md](README.md) and [packages/mutaflow/README.md](packages/mutaflow/README.md)
-6. Review [CHANGELOG.md](CHANGELOG.md)
-7. Confirm versions in:
+5. Run `npm run test:security` and `npm run audit:deps`
+6. Review [README.md](README.md) and [packages/mutaflow/README.md](packages/mutaflow/README.md)
+7. Review [CHANGELOG.md](CHANGELOG.md)
+8. Confirm versions in:
    - [package.json](package.json)
    - [packages/mutaflow/package.json](packages/mutaflow/package.json)
    - [packages/devtools/package.json](packages/devtools/package.json)
    - [packages/testkit/package.json](packages/testkit/package.json)
-8. Confirm `dist` output exists after build
-9. Confirm GitHub URLs and npm metadata are correct
-10. Pack the packages and build `examples/published-next-app` against the tarballs, as its README describes
+9. Confirm `dist` output exists after build
+10. Confirm GitHub URLs and npm metadata are correct
+11. Pack the packages and build `examples/published-next-app` against the tarballs, as its README describes
 
 ## Publish
 
@@ -47,7 +49,7 @@ Releases are published by GitHub Actions ([.github/workflows/release.yml](.githu
    gh release create v0.3.0 --target main --title "v0.3.0" --notes-file <notes.md>
    ```
 
-3. The `Release` workflow checks that the tag matches the version, runs typecheck, build and tests, and publishes `mutaflow`, `@mutaflow/devtools` and `@mutaflow/testkit` in that order. A package whose version is already on npm is skipped, so bump only what changed.
+3. The `Release` workflow first runs the `Security` workflow ([.github/workflows/security.yml](.github/workflows/security.yml)): the security tests ([tests/security.test.mjs](tests/security.test.mjs)), `npm audit` (moderate and above fails) with `npm audit signatures`, and CodeQL with the `security-extended` queries (a finding of medium severity or above fails, see [scripts/check-sarif.mjs](scripts/check-sarif.mjs)). Only when all of them pass does it check that the tag matches the version, run typecheck, build, tests and the security tests again, and publish `mutaflow`, `@mutaflow/devtools` and `@mutaflow/testkit` in that order. A package whose version is already on npm is skipped, so bump only what changed.
 
 A prerelease version such as `0.3.0-beta.1` is published under the `next` dist-tag, so `npm install mutaflow` keeps installing the stable version.
 
