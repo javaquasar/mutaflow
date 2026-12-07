@@ -50,6 +50,7 @@ import {
   applyFlowContract,
   applyNextInvalidations,
   applyNextServerConsistency,
+  createMemoryIdempotencyStore,
   createMutationAction,
   createNextServerHelpers,
   withFlowContract,
@@ -138,6 +139,172 @@ function createAbortError() {
 }
 
 const tests = [
+  {
+    name: "a run sends one random mutation id with every attempt, and defineMutation flows forward it",
+    run: async () => {
+      const seen = [];
+      let calls = 0;
+      const flow = createFlow({
+        action: async (_input, context) => {
+          seen.push(context.mutationId);
+          calls += 1;
+          if (calls === 1) {
+            throw new Error("network");
+          }
+          return "ok";
+        },
+      });
+
+      const first = await runFlow(flow, {}, { retries: 1 });
+      assert.equal(first.status, "success");
+      assert.equal(seen.length, 2);
+      assert.equal(seen[0], seen[1]);
+      assert.match(seen[0], /^[0-9a-f-]{32,36}$/);
+
+      await runFlow(flow, {}, { mutationId: "fixed-id" });
+      assert.equal(seen[2], "fixed-id");
+
+      const received = [];
+      const mutation = defineMutation({ name: "rename" });
+      const clientFlow = mutation.client(async (input, context) => {
+        received.push(context);
+        return input;
+      });
+      await runFlow(clientFlow, { title: "a" }, { mutationId: "m-1" });
+      assert.deepEqual(received, [{ flowId: received[0].flowId, mutationId: "m-1", attempt: 1 }]);
+    },
+  },
+  {
+    name: "idempotency runs the handler once per mutation id and replays the result with its invalidations",
+    run: async () => {
+      const store = createMemoryIdempotencyStore();
+      const cache = createNextCacheRecorder();
+      let created = 0;
+      const mutation = defineMutation({
+        name: "createOrder",
+        invalidate: ({ result }) => [tags.entity("orders", result.id)],
+        consistency: ({ result }) => consistency.immediate({ tags: [tags.entity("orders", result.id)] }),
+      });
+      const createOrder = createMutationAction(
+        mutation,
+        async (input) => ({ id: `o${(created += 1)}`, total: input.total }),
+        cache.bindings,
+        { idempotency: { store } },
+      );
+
+      const first = await createOrder({ total: 10 }, { flowId: "f", mutationId: "m-1", attempt: 1 });
+      const retry = await createOrder({ total: 10 }, { flowId: "f", mutationId: "m-1", attempt: 2 });
+      assert.deepEqual(first, { id: "o1", total: 10 });
+      assert.deepEqual(retry, first);
+      assert.equal(created, 1);
+      // Applied again for the retry: its response carries the fresh data.
+      assert.deepEqual(cache.updatedTags, ["entity.orders.o1", "entity.orders.o1"]);
+
+      const reused = await createOrder({ total: 99 }, { flowId: "f", mutationId: "m-1", attempt: 1 });
+      assert.ok(isActionFailure(reused));
+      assert.equal(reused.code, "idempotency_key_reused");
+
+      // No mutation id: runs as usual.
+      await createOrder({ total: 10 });
+      await createOrder({ total: 10 }, { mutationId: 42 });
+      assert.equal(created, 3);
+    },
+  },
+  {
+    name: "idempotency frees the id after a failure, waits for a call in flight, and scopes keys",
+    run: async () => {
+      const store = createMemoryIdempotencyStore();
+      let attempts = 0;
+      let outcome = "throw";
+      const gate = createDeferred();
+      const action = withFlowContract(
+        {},
+        async (input) => {
+          attempts += 1;
+          if (outcome === "throw") {
+            throw new Error("db down");
+          }
+          if (outcome === "failure") {
+            return actionFailure({ code: "conflict" });
+          }
+          await gate.promise;
+          return { saved: input.text };
+        },
+        {},
+        { name: "saveNote", idempotency: { store, scope: (input) => input.user } },
+      );
+
+      await assert.rejects(action({ user: "u1", text: "a" }, { mutationId: "m" }), /db down/);
+      assert.equal(store.size(), 0);
+      outcome = "failure";
+      assert.equal((await action({ user: "u1", text: "a" }, { mutationId: "m" })).code, "conflict");
+      assert.equal(store.size(), 0);
+
+      outcome = "ok";
+      const first = action({ user: "u1", text: "a" }, { mutationId: "m" });
+      await flush();
+      const retry = action({ user: "u1", text: "a" }, { mutationId: "m" });
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      gate.resolve();
+      assert.deepEqual(await first, { saved: "a" });
+      assert.deepEqual(await retry, { saved: "a" });
+      assert.equal(attempts, 3);
+
+      // Another user with the same id is another key.
+      assert.deepEqual(await action({ user: "u2", text: "a" }, { mutationId: "m" }), { saved: "a" });
+      assert.equal(attempts, 4);
+
+      const slow = withFlowContract({}, () => new Promise(() => {}), {}, {
+        name: "slow",
+        idempotency: { store, waitMs: 30 },
+      });
+      slow({}, { mutationId: "s" });
+      const waited = await slow({}, { mutationId: "s" });
+      assert.equal(waited.code, "mutation_in_progress");
+    },
+  },
+  {
+    name: "a retry after a lost response gets the stored result instead of repeating the mutation",
+    run: async () => {
+      let clock = 0;
+      const store = createMemoryIdempotencyStore({ now: () => clock });
+      const charges = [];
+      const mutation = defineMutation({ name: "pay" });
+      const payAction = createMutationAction(
+        mutation,
+        async (input) => {
+          charges.push(input.amount);
+          return { receipt: `r${charges.length}` };
+        },
+        {},
+        { idempotency: { store, ttlMs: 1000 } },
+      );
+      let lose = true;
+      // The response of the first call is lost on the way back.
+      const flaky = async (input, context) => {
+        const result = await payAction(input, context);
+        if (lose) {
+          lose = false;
+          throw new Error("network timeout");
+        }
+        return result;
+      };
+      const flow = mutation.client(flaky);
+
+      const run = await runFlow(flow, { amount: 5 }, { retries: 1, mutationId: "pay-1" });
+      assert.equal(run.status, "success");
+      assert.deepEqual(run.data, { receipt: "r1" });
+      assert.equal(run.attempts, 2);
+      assert.deepEqual(charges, [5]);
+      assert.equal((await store.get("mutaflow:pay:pay-1")).state, "done");
+
+      // After the TTL the id is forgotten.
+      clock = 2000;
+      assert.equal(await store.get("mutaflow:pay:pay-1"), undefined);
+      await payAction({ amount: 5 }, { mutationId: "pay-1" });
+      assert.deepEqual(charges, [5, 5]);
+    },
+  },
   {
     name: "getMutationState reports pending runs per key and the last run that reached the action",
     run: async () => {
@@ -527,13 +694,14 @@ const tests = [
       }, { forwardContext: true, name: "createThing" });
       const result = await adapter.run({ title: "Hello" }, {
         flowId: "flow-server",
+        mutationId: "m-server",
         attempt: 2,
         signal: new AbortController().signal,
       });
       assert.equal(adapter.name, "createThing");
       assert.deepEqual(result, { id: "flow-server:Hello" });
       // Must be a plain object without AbortSignal so React can serialize it.
-      assert.deepEqual(receivedContext, { flowId: "flow-server", attempt: 2 });
+      assert.deepEqual(receivedContext, { flowId: "flow-server", mutationId: "m-server", attempt: 2 });
       assert.equal(Object.getPrototypeOf(receivedContext), Object.prototype);
     },
   },

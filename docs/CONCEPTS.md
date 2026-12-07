@@ -245,6 +245,10 @@ export const createTodoAction = withFlowContract(createTodoContract, async (inpu
 
 Throw an ordinary error for anything unexpected. It still settles the run as an error and reaches Sentry.
 
+## Retries Without Duplicates
+
+A retry cannot tell whether the call before it failed before or after the mutation happened on the server. Every run has a random `mutationId`, the same for all its attempts. `defineMutation(...).client()` sends it to the server action, and `createMutationAction(..., { idempotency: { store } })` keeps the result per id: a repeated id gets the stored result, and the handler runs once. A failed call frees the id, so a retry runs again. See the README section "Idempotent Retries".
+
 ## Concurrent Runs Of One Mutation
 
 By default every run of a flow calls its action at once. Set `concurrency`, optionally per key, to decide which runs reach the server:

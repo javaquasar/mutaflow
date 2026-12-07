@@ -9,7 +9,21 @@ import { resolveFlowContract } from "../../core/contract.js";
 import { issuesToFormErrors } from "../../core/form.js";
 import type { OtelAttributes, OtelSpanLike, OtelTracerLike } from "../../otel.js";
 import type { ConsistencyPreset, FlowContract, InvalidateEntry } from "../../types.js";
+import type { ServerActionContext } from "../adapters.js";
 import type { Mutation } from "../mutation.js";
+import {
+  fingerprintInput,
+  readMutationId,
+  type IdempotencyOptions,
+} from "./idempotency.js";
+
+export {
+  createMemoryIdempotencyStore,
+  fingerprintInput,
+  type IdempotencyOptions,
+  type IdempotencyRecord,
+  type IdempotencyStore,
+} from "./idempotency.js";
 
 export type NextPathType = "page" | "layout";
 
@@ -123,7 +137,7 @@ export type ApplyFlowContractOptions = {
   revalidateProfile?: NextRevalidateTagProfile;
 };
 
-export type FlowContractActionOptions = ApplyFlowContractOptions & {
+export type FlowContractActionOptions<TInput = any> = ApplyFlowContractOptions & {
   /** Called after the invalidations were applied, e.g. for logging. */
   onApplied?: (summary: NextServerExecutionSummary) => void | Promise<void>;
   /**
@@ -136,7 +150,23 @@ export type FlowContractActionOptions = ApplyFlowContractOptions & {
   tracer?: OtelTracerLike;
   /** The name in spans. Defaults to the mutation name or the action's function name. */
   name?: string;
+  /**
+   * Runs the action at most once per mutation id. The client flow sends the
+   * same id with every attempt (`defineMutation(...).client()` does; with
+   * `createServerActionAdapter` pass `forwardContext: true`). When a retry
+   * arrives after the first call succeeded, for example because its response
+   * was lost, the stored result is returned and the action does not run again.
+   * A call without a mutation id runs as usual.
+   */
+  idempotency?: IdempotencyOptions<TInput>;
 };
+
+const DEFAULT_IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_IDEMPOTENCY_WAIT_MS = 10_000;
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 // SpanStatusCode.ERROR from @opentelemetry/api.
 const SPAN_STATUS_ERROR = 2;
@@ -246,49 +276,132 @@ export function withFlowContract<TInput, TResult>(
   contract: FlowContract<TInput, TResult>,
   action: (input: TInput) => Promise<TResult | ActionFailure<any>>,
   bindings: NextCacheBindings,
-  options: FlowContractActionOptions = {},
-): (input: TInput) => Promise<TResult | ActionFailure<TInput>> {
+  options: FlowContractActionOptions<TInput> = {},
+): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>> {
   const name = options.name || action.name || "serverAction";
 
-  return function flowContractAction(input: TInput): Promise<TResult | ActionFailure<TInput>> {
+  async function succeed(span: OtelSpanLike | undefined, input: TInput, result: TResult) {
+    const summary = await applyFlowContract(contract, input, result, bindings, options);
+
+    span?.setAttributes(compactAttributes({
+      "mutaflow.status": "success",
+      "mutaflow.consistency": summary.strategy,
+      "mutaflow.invalidations": summary.invalidations.map((entry) => `${entry.kind}:${entry.value}`),
+      "mutaflow.updated_tags": summary.updatedTags,
+      "mutaflow.revalidated_tags": summary.revalidatedTags,
+      "mutaflow.revalidated_paths": summary.revalidatedPaths,
+    }));
+
+    if (summary.invalidations.length > 0) {
+      await options.onApplied?.(summary);
+    }
+
+    return result;
+  }
+
+  function fail(span: OtelSpanLike | undefined, failure: ActionFailure<any>) {
+    recordFailure(span, failure);
+    return failure as ActionFailure<TInput>;
+  }
+
+  /** Runs the action; `ok` tells whether the mutation happened. */
+  async function execute(span: OtelSpanLike | undefined, input: TInput) {
+    let result: TResult | ActionFailure<any>;
+
+    try {
+      result = await action(input);
+    } catch (error) {
+      // Returned, not thrown: Next.js hides the message of thrown errors in production.
+      if (isFlowActionError(error)) {
+        return { ok: false as const, value: fail(span, error.toFailure()) };
+      }
+
+      throw error;
+    }
+
+    // The mutation did not happen, so there is nothing to invalidate.
+    if (isActionFailure(result)) {
+      return { ok: false as const, value: fail(span, result) };
+    }
+
+    return { ok: true as const, value: await succeed(span, input, result as TResult) };
+  }
+
+  async function executeOnce(
+    span: OtelSpanLike | undefined,
+    input: TInput,
+    mutationId: string,
+    idempotency: IdempotencyOptions<TInput>,
+  ): Promise<TResult | ActionFailure<TInput>> {
+    const { store } = idempotency;
+    const ttlMs = idempotency.ttlMs ?? DEFAULT_IDEMPOTENCY_TTL_MS;
+    const scope = idempotency.scope ? `${await idempotency.scope(input)}:` : "";
+    const key = `mutaflow:${name}:${scope}${mutationId}`;
+    const fingerprint = fingerprintInput(input);
+    const deadline = Date.now() + (idempotency.waitMs ?? DEFAULT_IDEMPOTENCY_WAIT_MS);
+
+    let record = await store.claim(key, fingerprint, ttlMs);
+    let pollMs = 50;
+
+    // A retry while the first call still runs: wait for its result. If the
+    // first call fails, the key is released and this call claims it.
+    while (record?.state === "pending" && record.fingerprint === fingerprint && Date.now() < deadline) {
+      await sleep(Math.min(pollMs, Math.max(0, deadline - Date.now())));
+      pollMs = Math.min(pollMs * 2, 500);
+      record = (await store.get(key)) ?? (await store.claim(key, fingerprint, ttlMs));
+    }
+
+    if (record) {
+      span?.setAttributes({ "mutaflow.idempotency": "replayed" });
+
+      if (record.fingerprint !== fingerprint) {
+        return fail(span, actionFailure({
+          code: "idempotency_key_reused",
+          message: "This mutation id was already used with another input.",
+        }));
+      }
+
+      if (record.state === "pending") {
+        return fail(span, actionFailure({
+          code: "mutation_in_progress",
+          message: "This change is still being saved. Try again in a moment.",
+        }));
+      }
+
+      // Applied again: the response that carried the first invalidation was
+      // lost, and read-your-own-writes needs it in this response.
+      return succeed(span, input, record.result as TResult);
+    }
+
+    span?.setAttributes({ "mutaflow.idempotency": "new" });
+
+    let outcome: Awaited<ReturnType<typeof execute>>;
+
+    try {
+      outcome = await execute(span, input);
+    } catch (error) {
+      await store.release(key);
+      throw error;
+    }
+
+    if (outcome.ok) {
+      await store.complete(key, { state: "done", fingerprint, result: outcome.value }, ttlMs);
+    } else {
+      await store.release(key);
+    }
+
+    return outcome.value;
+  }
+
+  return function flowContractAction(input: TInput, context?: ServerActionContext): Promise<TResult | ActionFailure<TInput>> {
     return traceServerAction(options.tracer, name, async (span) => {
-      let result: TResult | ActionFailure<any>;
+      const mutationId = options.idempotency ? readMutationId(context) : undefined;
 
-      try {
-        result = await action(input);
-      } catch (error) {
-        // Returned, not thrown: Next.js hides the message of thrown errors in production.
-        if (isFlowActionError(error)) {
-          const failure = error.toFailure() as ActionFailure<TInput>;
-          recordFailure(span, failure);
-          return failure;
-        }
-
-        throw error;
+      if (options.idempotency && mutationId) {
+        return executeOnce(span, input, mutationId, options.idempotency);
       }
 
-      // The mutation did not happen, so there is nothing to invalidate.
-      if (isActionFailure(result)) {
-        recordFailure(span, result);
-        return result as ActionFailure<TInput>;
-      }
-
-      const summary = await applyFlowContract(contract, input, result as TResult, bindings, options);
-
-      span?.setAttributes(compactAttributes({
-        "mutaflow.status": "success",
-        "mutaflow.consistency": summary.strategy,
-        "mutaflow.invalidations": summary.invalidations.map((entry) => `${entry.kind}:${entry.value}`),
-        "mutaflow.updated_tags": summary.updatedTags,
-        "mutaflow.revalidated_tags": summary.revalidatedTags,
-        "mutaflow.revalidated_paths": summary.revalidatedPaths,
-      }));
-
-      if (summary.invalidations.length > 0) {
-        await options.onApplied?.(summary);
-      }
-
-      return result;
+      return (await execute(span, input)).value;
     });
   };
 }
@@ -315,8 +428,8 @@ export function createMutationAction<TInput, TResult>(
   mutation: Mutation<TInput, TResult>,
   handler: (input: TInput) => Promise<TResult | ActionFailure<any>>,
   bindings: NextCacheBindings,
-  options: FlowContractActionOptions = {},
-): (input: TInput) => Promise<TResult | ActionFailure<TInput>> {
+  options: FlowContractActionOptions<TInput> = {},
+): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>> {
   const schema = mutation.input;
 
   async function validated(input: TInput): Promise<TResult | ActionFailure<any>> {
@@ -348,7 +461,7 @@ export function createNextServerHelpers(bindings: NextCacheBindings) {
     withContract<TInput, TResult>(
       contract: FlowContract<TInput, TResult>,
       action: (input: TInput) => Promise<TResult | ActionFailure<any>>,
-      options: FlowContractActionOptions = {},
+      options: FlowContractActionOptions<TInput> = {},
     ) {
       return withFlowContract(contract, action, bindings, options);
     },

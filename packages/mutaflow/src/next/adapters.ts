@@ -51,12 +51,14 @@ export function isNextSafeActionError(error: unknown): error is NextSafeActionEr
  * Serializable subset of the flow context that can cross the Server Action boundary.
  * `AbortSignal` is intentionally excluded: React cannot serialize it as a Server Action argument.
  */
-export type ServerActionContext = Pick<FlowActionContext, "flowId" | "attempt">;
+export type ServerActionContext = Pick<FlowActionContext, "flowId" | "mutationId" | "attempt">;
 
 export type ServerActionAdapterOptions = {
   name?: string;
   /**
-   * Pass `{ flowId, attempt }` as the second argument to the action.
+   * Pass `{ flowId, mutationId, attempt }` as the second argument to the
+   * action. `withFlowContract` and `createMutationAction` read `mutationId`
+   * for their `idempotency` option.
    * Off by default so that the action is called exactly like `action(input)`.
    */
   forwardContext?: boolean;
@@ -70,7 +72,7 @@ export function createServerActionAdapter<TInput, TResult>(
     kind: "next.server-action",
     name: options.name || action.name || "serverAction",
     run: (input, context) => options.forwardContext
-      ? action(input, { flowId: context.flowId, attempt: context.attempt })
+      ? action(input, { flowId: context.flowId, mutationId: context.mutationId, attempt: context.attempt })
       : action(input),
   };
 }

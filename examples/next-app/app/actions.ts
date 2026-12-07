@@ -8,6 +8,7 @@ import { actionFailure } from "mutaflow";
 import { createMutationAction } from "mutaflow/next/server";
 
 import { insertTodo, setTodoDone, titleExists } from "../lib/data";
+import { idempotencyStore } from "../lib/idempotency";
 import { createTodo, toggleTodo, type CreatedTodo, type CreateTodoInput } from "../lib/todos.mutation";
 
 // createMutationAction validates the input with the shared schema (an empty
@@ -17,6 +18,10 @@ import { createTodo, toggleTodo, type CreatedTodo, type CreateTodoInput } from "
 // Expected failures are returned, not thrown: in production Next.js replaces
 // the message of a thrown error, so the form could not show it. Nothing is
 // invalidated for a failure.
+//
+// The form retries once (`retries: 1`). If the response of the first call is
+// lost after the todo was inserted, the retry carries the same mutation id and
+// gets the stored result: no second todo, and no "already exists" error.
 export const createTodoAction = createMutationAction(
   createTodo,
   async (input) => {
@@ -36,6 +41,7 @@ export const createTodoAction = createMutationAction(
   },
   { revalidateTag, updateTag, revalidatePath },
   {
+    idempotency: { store: idempotencyStore },
     onApplied: (summary) => {
       console.log(
         "[mutaflow] applied",
@@ -49,7 +55,8 @@ export const createTodoAction = createMutationAction(
   },
 );
 
-// Runs one at a time per todo: the client flow queues the calls (see lib/flows.ts).
+// Called for the first and the newest click per todo: the client flow skips the
+// clicks in between (concurrency "latest", see lib/flows.ts).
 export const toggleTodoAction = createMutationAction(
   toggleTodo,
   async (input) => {

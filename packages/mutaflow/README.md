@@ -234,6 +234,45 @@ function NoteEditor({ note }: { note: Note }) {
 
 Typing "hello" while the first save is in flight sends "h", then "hello": the runs for "he", "hel" and "hell" end as `cancelled` with `reason: "superseded"` and never reach the server.
 
+## Idempotent Retries
+
+`retries` repeats a call that failed on the way back, for example after a network timeout. The server may already have done the mutation: without protection, the retry creates a second order or charges twice. Mutaflow gives every run a random `mutationId`, sends the same id with each attempt, and `idempotency` on the server runs the handler at most once per id:
+
+```ts
+// lib/idempotency.ts (server)
+import { createMemoryIdempotencyStore } from "mutaflow/next/server";
+export const idempotencyStore = createMemoryIdempotencyStore();
+
+// app/actions.ts
+"use server";
+export const createOrderAction = createMutationAction(createOrder, insertOrder, { revalidateTag, updateTag, revalidatePath }, {
+  idempotency: {
+    store: idempotencyStore,
+    scope: async () => (await auth()).userId, // ids of one user never answer another
+  },
+});
+
+// lib/flows.ts ("use client"): `.client` forwards the mutation id
+export const createOrderFlow = createOrder.client(createOrderAction);
+// component
+const order = useFlow(createOrderFlow, { retries: 2 });
+```
+
+What the server does with a call that has a mutation id:
+
+| The id is | Result |
+|---|---|
+| new | the handler runs; a success is stored for `ttlMs` (24 hours), a failure or thrown error frees the id so a retry runs again |
+| stored with the same input | the stored result is returned without running the handler; the contract is applied again, so this response has the fresh data |
+| still running (a retry arrived first) | waits up to `waitMs` (10 s) for the result, then returns `actionFailure` with code `"mutation_in_progress"` |
+| stored with another input | `actionFailure` with code `"idempotency_key_reused"` |
+
+- A new run (a new click or submit) has a new id; only the attempts of one run share it. Pass `mutationId` to `runFlow` to choose it.
+- Calls without an id (a plain `action(input)`) run as before.
+- `createMemoryIdempotencyStore()` is for development, tests and a single server. With several instances, implement `IdempotencyStore` (`claim`, `get`, `complete`, `release`) over Redis or a table; `claim` must be atomic, e.g. Redis `SET key value NX PX ttl`.
+- `withFlowContract` takes the same option. With `createServerActionAdapter`, pass `forwardContext: true` to send the id.
+- The result is stored as returned by the handler, so a store that serializes it must keep it the same as the Server Action response would (JSON-like data).
+
 ## Mutation State Anywhere
 
 A "Saving…" badge in the header or a spinner on a list row often lives far from the component that started the mutation. `useMutationState` reads the runs of a flow from the event store, in any component:
@@ -306,6 +345,7 @@ The two libraries solve different halves of a mutation, and they work together.
 | Optimistic updates | `useOptimisticAction` with an `updateFn` | `useOptimisticFlow` on server data, or a resource store with rollback and reconcile |
 | Forms | through its react-hook-form adapter | `useFlowForm` on `useActionState`: schema parsing in the form, field errors from the client and the server |
 | Retries and cancellation | no | yes, per flow |
+| A retry does not repeat a mutation that already happened | no | `idempotency` on the server action, per mutation id |
 | Concurrent runs of one mutation | no | `concurrency`: queue, drop or keep the latest run, per key |
 | Mutation state outside the component that started it | no | `useMutationState(flow, { key })` |
 | Cache invalidation | you call `revalidateTag` / `revalidatePath` in the action | declared once in a contract and applied by the server action; the client flow reports what was invalidated |

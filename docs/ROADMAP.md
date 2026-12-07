@@ -26,11 +26,11 @@ A Server Action cannot be stopped once it was sent, so no mode aborts a call in 
 
 **Others.** TanStack Query has `scope` (serial only, no keys from input, no drop or latest). `next-safe-action` and React have nothing.
 
-## 2. Idempotent retries
+## 2. Idempotent retries (done, unreleased)
 
 **Problem.** A retry after a network timeout can repeat a mutation that already happened on the server: two orders, two payments.
 
-**Feature.** The flow sends a stable mutation id with every attempt. `createMutationAction(mutation, handler, bindings, { idempotency: store })` remembers the result per id and returns it for a repeated id without running the handler again. The store is pluggable (memory for development, Redis or the database in production).
+**Feature.** The flow sends a stable mutation id with every attempt. `createMutationAction(mutation, handler, bindings, { idempotency: { store } })` remembers the result per id and returns it for a repeated id without running the handler again. The store is pluggable (memory for development, Redis or the database in production), and `scope` keeps the ids of one user apart from another's.
 
 **Others.** None of them has it built in.
 
