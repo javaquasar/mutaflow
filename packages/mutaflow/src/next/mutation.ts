@@ -2,7 +2,7 @@ import type { ActionFailure } from "../core/actionFailure.js";
 import { createFlow } from "../core/createFlow.js";
 import { formDataToObject, formParser, type StandardSchemaLike } from "../core/form.js";
 import type { FlowConfig, FlowContract, FlowMeta, FormFlowDefinition } from "../types.js";
-import { createServerActionAdapter } from "./adapters.js";
+import { createServerActionAdapter, type ServerActionContext } from "./adapters.js";
 
 /**
  * What the server action and the client flow of one mutation share. Declare it
@@ -44,7 +44,7 @@ export type Mutation<TInput, TResult> = {
    * no `parse` option.
    */
   client<TMeta extends FlowMeta = FlowMeta, TState = any>(
-    serverAction: (input: TInput) => Promise<TResult | ActionFailure<any>>,
+    serverAction: (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<any>>,
     options?: MutationClientOptions<TInput, TResult, TMeta, TState>,
   ): FormFlowDefinition<TInput, TResult, TMeta, TState>;
 };
@@ -93,7 +93,8 @@ export function defineMutation<TInput, TResult>(definition: MutationDefinition<T
         ...options,
         ...contract,
         name,
-        action: createServerActionAdapter(serverAction, { name }),
+        // The context carries the mutation id for `idempotency` on the server.
+        action: createServerActionAdapter(serverAction, { name, forwardContext: true }),
       });
 
       return { ...flow, parse };

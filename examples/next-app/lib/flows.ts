@@ -2,9 +2,16 @@
 
 import { optimistic } from "mutaflow";
 
-import { createTodoAction, toggleTodoAction } from "../app/actions";
+import { createTodoAction, deleteTodoAction, toggleTodoAction } from "../app/actions";
 import type { ClientTodo } from "./client-store";
-import { createTodo, toggleTodo, type CreateTodoInput, type ToggleTodoInput } from "./todos.mutation";
+import {
+  createTodo,
+  deleteTodo,
+  toggleTodo,
+  type CreateTodoInput,
+  type DeleteTodoInput,
+  type ToggleTodoInput,
+} from "./todos.mutation";
 
 // The name and the contract come from createTodo, so the flow reports exactly
 // the invalidations the server applied.
@@ -33,5 +40,16 @@ export const toggleTodoFlow = toggleTodo.client(toggleTodoAction, {
   optimistic: {
     apply: (todos: ClientTodo[], input: ToggleTodoInput) =>
       todos.map((todo) => (todo.id === input.id ? { ...todo, done: input.done } : todo)),
+  },
+});
+
+// The todo disappears at once, but the server action waits 3 seconds: "Undo"
+// cancels the run within that window, the todo comes back, and nothing is sent.
+export const DELETE_UNDO_MS = 3_000;
+
+export const deleteTodoFlow = deleteTodo.client(deleteTodoAction, {
+  undo: { delayMs: DELETE_UNDO_MS },
+  optimistic: {
+    apply: (todos: ClientTodo[], input: DeleteTodoInput) => todos.filter((todo) => todo.id !== input.id),
   },
 });

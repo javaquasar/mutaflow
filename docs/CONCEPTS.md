@@ -124,7 +124,26 @@ export const createTodoAction = createMutationAction(createTodo, insertTodo, { r
 - Each call becomes a span `mutaflow server <name>`, with the same `mutaflow.flow.name` as the client span, so the two can be found together.
 - On success the span carries the consistency strategy and the tags and paths that went to `updateTag`, `revalidateTag` and `revalidatePath`. That is what the server applied, not only what the contract declared.
 - An `actionFailure` (validation, conflict) is an expected outcome: the span gets `mutaflow.status = "failure"`, the failure code and the field names, without the error status. A thrown error sets the error status and records the exception.
-- The span is started with `startActiveSpan`, so the database calls inside the handler are its children. With Next.js instrumentation (`instrumentation.ts`, `@vercel/otel`) it is a child of the request span. The client and the server spans are in one trace only if the browser propagates the trace context; otherwise match them by `mutaflow.flow.name` and time.
+- The span is started with `startActiveSpan`, so the database calls inside the handler are its children. With Next.js instrumentation (`instrumentation.ts`, `@vercel/otel`) it is a child of the request span.
+
+### One Trace From The Browser To The Server
+
+When the event store has `createOpenTelemetrySink`, the flow sends the W3C `traceparent` of the run's client span with the server action call (`defineMutation(...).client()` does; with `createServerActionAdapter` pass `forwardContext: true`). Retries send the same one, so all attempts land under one client span.
+
+- By default the server span **links** to the client span and stays a child of the Next.js request span.
+- With `continueTrace: { trace, context }` from `@opentelemetry/api`, the server span becomes a **child** of the client span, and the handler's own spans are below it: one mutation is one trace, from the click to the database. The span gets `mutaflow.trace.continued = true`.
+
+```ts
+"use server";
+import { context, trace } from "@opentelemetry/api";
+
+export const createTodoAction = createMutationAction(createTodo, insertTodo, bindings, {
+  tracer: trace.getTracer("app"),
+  continueTrace: { trace, context },
+});
+```
+
+The trace id comes from the browser, like a `traceparent` request header. Malformed values are ignored. Turn on `continueTrace` where you accept client trace context; the link alone does not change the server's trace.
 
 Neither SDK is a dependency of `mutaflow`: the sinks accept anything with the same shape as an OpenTelemetry `Tracer` or the Sentry SDK. Sinks and the serializer leave out `input` and `result` by default, because they often hold user data. Terminal events (`flow:success`, `flow:error`, `flow:cancelled`) carry `durationMs`.
 
@@ -169,6 +188,7 @@ React components do not just read mutation status. They can also read the optimi
 - `useFlow(...)` controls mutation execution against a resource store
 - `useResource(...)` reads the current resource state from a store
 - `useFlowState(...)` reads the current stage from the event stream
+- `useMutationState(flow, { events, key })` reads whether a flow, or one key of it, has runs in flight and how the last run ended, in any component
 - `useMutationEvents(...)` exposes raw events for debugging and devtools
 
 ```mermaid
@@ -177,6 +197,7 @@ flowchart LR
     UI --> UF["useFlow(...)"]
     UI --> UR["useResource(...)"]
     UI --> UFS["useFlowState(...)"]
+    UI --> UMS["useMutationState(...)"]
     UI --> UME["useMutationEvents(...)"]
 
     UOF --> FLOW["Flow runtime"]
@@ -186,6 +207,7 @@ flowchart LR
     FLOW --> EVENTS["Event store"]
     UR --> STORE
     UFS --> EVENTS
+    UMS --> EVENTS
     UME --> EVENTS
 ```
 
@@ -242,6 +264,14 @@ export const createTodoAction = withFlowContract(createTodoContract, async (inpu
 
 Throw an ordinary error for anything unexpected. It still settles the run as an error and reaches Sentry.
 
+## Undo Window
+
+A flow with `undo: { delayMs }` shows its optimistic update and then waits before it calls the action. Cancelling the run within that window rolls the update back, and nothing is sent to the server. The run emits `flow:undo-window` with `undoUntil`, and `useMutationState` reports `undoable` per run. See the README section "Undo Window".
+
+## Retries Without Duplicates
+
+A retry cannot tell whether the call before it failed before or after the mutation happened on the server. Every run has a random `mutationId`, the same for all its attempts. `defineMutation(...).client()` sends it to the server action, and `createMutationAction(..., { idempotency: { store } })` keeps the result per id: a repeated id gets the stored result, and the handler runs once. A failed call frees the id, so a retry runs again. See the README section "Idempotent Retries".
+
 ## Concurrent Runs Of One Mutation
 
 By default every run of a flow calls its action at once. Set `concurrency`, optionally per key, to decide which runs reach the server:
@@ -269,6 +299,7 @@ Next.js already sends the Server Actions of a page one at a time, in order. They
 - Runs are scheduled per flow across all components, and runs with different keys never wait for each other.
 - `defineMutation(...).client(action, { concurrency })` takes the same option.
 - `useFlowForm` submissions of one form are already queued by React's `useActionState`; `concurrency` coordinates runs across forms and components.
+- `useMutationState(flow, { events, key })` shows the runs of one key anywhere in the tree, e.g. "Saving…" next to the todo being toggled.
 
 ## Why Optimistic Updates Feel Fast
 

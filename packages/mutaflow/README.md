@@ -234,6 +234,108 @@ function NoteEditor({ note }: { note: Note }) {
 
 Typing "hello" while the first save is in flight sends "h", then "hello": the runs for "he", "hel" and "hell" end as `cancelled` with `reason: "superseded"` and never reach the server.
 
+## Idempotent Retries
+
+`retries` repeats a call that failed on the way back, for example after a network timeout. The server may already have done the mutation: without protection, the retry creates a second order or charges twice. Mutaflow gives every run a random `mutationId`, sends the same id with each attempt, and `idempotency` on the server runs the handler at most once per id:
+
+```ts
+// lib/idempotency.ts (server)
+import { createMemoryIdempotencyStore } from "mutaflow/next/server";
+export const idempotencyStore = createMemoryIdempotencyStore();
+
+// app/actions.ts
+"use server";
+export const createOrderAction = createMutationAction(createOrder, insertOrder, { revalidateTag, updateTag, revalidatePath }, {
+  idempotency: {
+    store: idempotencyStore,
+    scope: async () => (await auth()).userId, // ids of one user never answer another
+  },
+});
+
+// lib/flows.ts ("use client"): `.client` forwards the mutation id
+export const createOrderFlow = createOrder.client(createOrderAction);
+// component
+const order = useFlow(createOrderFlow, { retries: 2 });
+```
+
+What the server does with a call that has a mutation id:
+
+| The id is | Result |
+|---|---|
+| new | the handler runs; a success is stored for `ttlMs` (24 hours), a failure or thrown error frees the id so a retry runs again |
+| stored with the same input | the stored result is returned without running the handler; the contract is applied again, so this response has the fresh data |
+| still running (a retry arrived first) | waits up to `waitMs` (10 s) for the result, then returns `actionFailure` with code `"mutation_in_progress"` |
+| stored with another input | `actionFailure` with code `"idempotency_key_reused"` |
+
+- A new run (a new click or submit) has a new id; only the attempts of one run share it. Pass `mutationId` to `runFlow` to choose it.
+- Calls without an id (a plain `action(input)`) run as before.
+- `createMemoryIdempotencyStore()` is for development, tests and a single server. With several instances, implement `IdempotencyStore` (`claim`, `get`, `complete`, `release`) over Redis or a table; `claim` must be atomic, e.g. Redis `SET key value NX PX ttl`.
+- `withFlowContract` takes the same option. With `createServerActionAdapter`, pass `forwardContext: true` to send the id.
+- The result is stored as returned by the handler, so a store that serializes it must keep it the same as the Server Action response would (JSON-like data).
+
+## Undo Window
+
+"Deleted. Undo" needs the change on screen at once while the server call waits. `undo: { delayMs }` holds the action after the optimistic update; cancelling the run within the window rolls it back, and the action is never called:
+
+```tsx
+export const deleteTodoFlow = deleteTodo.client(deleteTodoAction, {
+  undo: { delayMs: 3_000 },
+  optimistic: { apply: (todos: Todo[], input: { id: string }) => todos.filter((todo) => todo.id !== input.id) },
+});
+
+function Todos({ todos }: { todos: Todo[] }) {
+  const remove = useOptimisticFlow(deleteTodoFlow, todos, { events });
+  // Runs in their window; useMutationState re-renders when a window ends.
+  const undoable = useMutationState(deleteTodoFlow, { events }).pendingRuns.filter((run) => run.undoable);
+
+  return (
+    <>
+      {remove.state.map((todo) => (
+        <button key={todo.id} onClick={() => remove.run({ id: todo.id })}>Delete {todo.title}</button>
+      ))}
+      {undoable.map((run) => (
+        <button key={run.flowId} onClick={() => remove.cancel(run.flowId)}>Undo</button>
+      ))}
+    </>
+  );
+}
+```
+
+- The run emits `flow:undo-window` with `undoUntil`. `useMutationState` reports it per run as `undoUntil` and `undoable`.
+- Cancel with `cancel(flowId)` from `useFlow`, `useOptimisticFlow` or `useFlowForm`, or with the run's `signal`. An undone run ends as `cancelled` with `attempts: 0`.
+- After the window the run goes on as usual: `concurrency`, `retries` and the contract apply.
+- The held change lives in the page. If the page is closed within the window, the action is not called.
+
+## Mutation State Anywhere
+
+A "Saving…" badge in the header or a spinner on a list row often lives far from the component that started the mutation. `useMutationState` reads the runs of a flow from the event store, in any component:
+
+```tsx
+import { useMutationState } from "mutaflow/react";
+
+function TodoSaveStatus({ id }: { id: string }) {
+  // `key` uses the flow's concurrency key: only the runs for this todo.
+  const { pending, latest } = useMutationState(toggleTodoFlow, { events, key: id });
+
+  if (pending) return <span>Saving…</span>;
+  if (latest?.status === "error") return <span>Not saved</span>;
+  return null;
+}
+
+function SavingSummary() {
+  const { pendingRuns } = useMutationState(toggleTodoFlow, { events });
+  return <span>{pendingRuns.length > 0 ? "Saving…" : "All changes saved"}</span>;
+}
+```
+
+It returns:
+
+- `pending`: whether a run is in flight, including runs waiting for their turn under `concurrency`;
+- `pendingRuns`: those runs, oldest first, each with its `flowId`, `input` and `startedAt`, and for a flow with `undo`, `undoUntil` and `undoable`;
+- `latest`: the run that ended last, with its `status` (`"success"`, `"error"` or `"cancelled"`), `result` or `error`, and `settledAt`. Runs skipped by `concurrency` are left out: they never reached the server.
+
+Filter with `key` (needs `concurrency: { mode, key }` on the flow) or with `match: (input) => boolean`. Pass the same `events` store the flow runs with (`useFlow`, `useOptimisticFlow` and `useFlowForm` take it as `events`). Runs are told apart by the flow name, so give flows that share a store distinct names. Outside React, `getMutationState(events.getEvents(), flow, { key })` computes the same summary.
+
 ## Why Mutaflow
 
 Mutaflow is aimed at teams that like Server Actions but do not want mutation logic to dissolve into ad hoc glue code.
@@ -276,11 +378,15 @@ The two libraries solve different halves of a mutation, and they work together.
 | Optimistic updates | `useOptimisticAction` with an `updateFn` | `useOptimisticFlow` on server data, or a resource store with rollback and reconcile |
 | Forms | through its react-hook-form adapter | `useFlowForm` on `useActionState`: schema parsing in the form, field errors from the client and the server |
 | Retries and cancellation | no | yes, per flow |
+| Undo window ("Deleted. Undo") before the call is sent | no | `undo: { delayMs }` |
+| A retry does not repeat a mutation that already happened | no | `idempotency` on the server action, per mutation id |
 | Concurrent runs of one mutation | no | `concurrency`: queue, drop or keep the latest run, per key |
+| Mutation state outside the component that started it | no | `useMutationState(flow, { key })` |
 | Cache invalidation | you call `revalidateTag` / `revalidatePath` in the action | declared once in a contract and applied by the server action; the client flow reports what was invalidated |
 | One definition for server and client | no | `defineMutation` (experimental): name, schema and contract shared by both sides |
 | Lifecycle hooks | `onExecute`, `onSuccess`, `onError`, `onSettled` | `beforeRun`, `onSuccess`, `afterSuccess`, `onError`, `onSettled`, plus client middleware and an event log |
 | Devtools, OpenTelemetry, Sentry | no | `@mutaflow/devtools`, `mutaflow/otel`, `mutaflow/sentry` |
+| One trace from the click to the server handler | no | the flow sends `traceparent`; `continueTrace` on the server action |
 | Test helpers | no | `@mutaflow/testkit` |
 | Maturity | v8, widely used | v0.x, the API may still change |
 

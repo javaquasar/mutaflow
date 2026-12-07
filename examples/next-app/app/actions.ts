@@ -7,8 +7,9 @@ import { revalidatePath, revalidateTag, updateTag } from "next/cache";
 import { actionFailure } from "mutaflow";
 import { createMutationAction } from "mutaflow/next/server";
 
-import { insertTodo, setTodoDone, titleExists } from "../lib/data";
-import { createTodo, toggleTodo, type CreatedTodo, type CreateTodoInput } from "../lib/todos.mutation";
+import { deleteTodo as removeTodo, insertTodo, setTodoDone, titleExists } from "../lib/data";
+import { idempotencyStore } from "../lib/idempotency";
+import { createTodo, deleteTodo, toggleTodo, type CreatedTodo, type CreateTodoInput } from "../lib/todos.mutation";
 
 // createMutationAction validates the input with the shared schema (an empty
 // title comes back as a field error without running the handler), then applies
@@ -17,6 +18,10 @@ import { createTodo, toggleTodo, type CreatedTodo, type CreateTodoInput } from "
 // Expected failures are returned, not thrown: in production Next.js replaces
 // the message of a thrown error, so the form could not show it. Nothing is
 // invalidated for a failure.
+//
+// The form retries once (`retries: 1`). If the response of the first call is
+// lost after the todo was inserted, the retry carries the same mutation id and
+// gets the stored result: no second todo, and no "already exists" error.
 export const createTodoAction = createMutationAction(
   createTodo,
   async (input) => {
@@ -36,6 +41,7 @@ export const createTodoAction = createMutationAction(
   },
   { revalidateTag, updateTag, revalidatePath },
   {
+    idempotency: { store: idempotencyStore },
     onApplied: (summary) => {
       console.log(
         "[mutaflow] applied",
@@ -49,7 +55,8 @@ export const createTodoAction = createMutationAction(
   },
 );
 
-// Runs one at a time per todo: the client flow queues the calls (see lib/flows.ts).
+// Called for the first and the newest click per todo: the client flow skips the
+// clicks in between (concurrency "latest", see lib/flows.ts).
 export const toggleTodoAction = createMutationAction(
   toggleTodo,
   async (input) => {
@@ -60,6 +67,20 @@ export const toggleTodoAction = createMutationAction(
     }
 
     return { id: todo.id, done: todo.done };
+  },
+  { revalidateTag, updateTag, revalidatePath },
+);
+
+// Called only after the undo window of the client flow has passed (see
+// lib/flows.ts): an undone delete never reaches the server.
+export const deleteTodoAction = createMutationAction(
+  deleteTodo,
+  async (input) => {
+    if (!(await removeTodo(input.id))) {
+      return actionFailure({ code: "not_found", formErrors: ["This todo no longer exists"] });
+    }
+
+    return { id: input.id };
   },
   { revalidateTag, updateTag, revalidatePath },
 );

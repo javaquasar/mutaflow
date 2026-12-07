@@ -2,6 +2,13 @@ export { resolveFlowAction, isFlowActionAdapter } from "./core/action.js";
 export { actionFailure, FlowActionError, isActionFailure, isFlowActionError, unwrapActionResult, withActionFailures } from "./core/actionFailure.js";
 export type { ActionFailure, ActionFailureInit, ActionResult } from "./core/actionFailure.js";
 export { isMutationSkippedError, MutationSkippedError } from "./core/concurrency.js";
+export {
+  getMutationState,
+  type MutationRunStatus,
+  type MutationRunSummary,
+  type MutationState,
+  type MutationStateFilter,
+} from "./core/mutationState.js";
 export type { MutationSkipReason } from "./core/concurrency.js";
 export { defineFlowContract, resolveFlowContract } from "./core/contract.js";
 export { createFlow } from "./core/createFlow.js";
@@ -25,6 +32,7 @@ export type {
   FlowBaseContext,
   FlowConcurrency,
   FlowConcurrencyMode,
+  FlowUndo,
   FlowConfig,
   FlowContract,
   FlowDefinition,

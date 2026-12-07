@@ -6,6 +6,13 @@ function fieldError(page: Page) {
   return page.getByRole("alert").filter({ hasText: /\S/ });
 }
 
+// A saved todo: its title, no "(pending)" marker, and its Delete button.
+async function expectSaved(page: Page, title: string, row = page.getByRole("listitem").first()) {
+  await expect(row).toContainText(title);
+  await expect(row).not.toContainText("(pending)");
+  await expect(row.getByRole("button", { name: `Delete: ${title}` })).toBeVisible();
+}
+
 // The example keeps todos in memory for the life of the server, so every test
 // uses its own titles.
 function uniqueTitle(label: string) {
@@ -35,11 +42,45 @@ test("a new todo shows optimistically, then persists with the real id", async ({
   // Optimistic: shown at once, marked pending.
   await expect(page.getByRole("listitem").first()).toContainText(`${title} (pending)`);
   // Then the revalidated server data replaces it, trimmed by the schema.
-  await expect(page.getByRole("listitem").first()).toHaveText(title);
+  await expectSaved(page, title);
   await expect(input).toHaveValue("");
 
   await page.reload();
-  await expect(page.getByRole("listitem").first()).toHaveText(title);
+  await expectSaved(page, title);
+});
+
+test("a retry after a lost response does not create the todo twice", async ({ page }) => {
+  const title = uniqueTitle("Lost response");
+  await page.goto("/");
+
+  // The first create call reaches the server, which inserts the todo, but its
+  // response never reaches the browser. The form retries once with the same
+  // mutation id.
+  let calls = 0;
+  await page.route("**/*", async (route) => {
+    const request = route.request();
+    if (request.method() !== "POST" || !request.headers()["next-action"]) {
+      return route.continue();
+    }
+    calls += 1;
+    if (calls === 1) {
+      await route.fetch();
+      return route.abort("failed");
+    }
+    return route.continue();
+  });
+
+  await page.getByPlaceholder("Create a todo through a real server action").fill(title);
+  await page.getByRole("button", { name: "Create todo" }).click();
+
+  await expectSaved(page, title, page.getByRole("listitem").filter({ hasText: title }));
+  // Without idempotency the retry would insert again, or fail with "already exists".
+  await expect(fieldError(page)).toHaveCount(0);
+  expect(calls).toBe(2);
+
+  await page.unroute("**/*");
+  await page.reload();
+  await expect(page.getByRole("listitem").filter({ hasText: title })).toHaveCount(1);
 });
 
 test("a duplicate title comes back from the server as a field error and keeps the input", async ({ page }) => {
@@ -50,7 +91,7 @@ test("a duplicate title comes back from the server as a field error and keeps th
   const submit = page.getByRole("button", { name: "Create todo" });
   await input.fill(title);
   await submit.click();
-  await expect(page.getByRole("listitem").first()).toHaveText(title);
+  await expectSaved(page, title);
 
   await input.fill(title);
   await submit.click();
@@ -85,12 +126,66 @@ test("quick clicks on a checkbox send only the first and the last click to the s
     await checkbox.click();
   }
   await expect(checkbox).not.toBeChecked();
+  // useMutationState in another component sees the toggle in flight.
+  const row = page.getByRole("listitem").filter({ has: checkbox });
+  await expect(row.getByRole("status")).toHaveText("Saving…");
+  await expect(page.getByText("Saving toggles: 1 todo")).toBeVisible();
 
   await expect.poll(() => calls, { timeout: 10_000 }).toBe(2);
+  await expect(row.getByRole("status")).toHaveCount(0);
+  await expect(page.getByText("Saving toggles: none")).toBeVisible();
   // Nothing else is sent later.
   await page.waitForTimeout(1_500);
   expect(calls).toBe(2);
 
   await page.reload();
   await expect(page.getByRole("checkbox", { name: `Done: ${title}` })).not.toBeChecked();
+});
+
+test("a deleted todo can be undone within the window, and nothing reaches the server", async ({ page }) => {
+  const title = uniqueTitle("Undo");
+  await page.goto("/");
+  await page.getByPlaceholder("Create a todo through a real server action").fill(title);
+  await page.getByRole("button", { name: "Create todo" }).click();
+  const row = page.getByRole("listitem").filter({ hasText: title });
+  await expectSaved(page, title, row);
+
+  let calls = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.headers()["next-action"]) {
+      calls += 1;
+    }
+  });
+
+  await row.getByRole("button", { name: `Delete: ${title}` }).click();
+  await expect(row).toHaveCount(0);
+  const toast = page.getByRole("status").filter({ hasText: `Deleted “${title}”.` });
+  await toast.getByRole("button", { name: "Undo" }).click();
+
+  await expect(toast).toHaveCount(0);
+  await expectSaved(page, title, row);
+  // Past the 3 s window: the delete was never sent.
+  await page.waitForTimeout(3_500);
+  expect(calls).toBe(0);
+  await page.reload();
+  await expect(page.getByRole("listitem").filter({ hasText: title })).toHaveCount(1);
+});
+
+test("a delete that is not undone reaches the server when the window ends", async ({ page }) => {
+  const title = uniqueTitle("Delete");
+  await page.goto("/");
+  await page.getByPlaceholder("Create a todo through a real server action").fill(title);
+  await page.getByRole("button", { name: "Create todo" }).click();
+  const row = page.getByRole("listitem").filter({ hasText: title });
+  await expectSaved(page, title, row);
+
+  await row.getByRole("button", { name: `Delete: ${title}` }).click();
+  const toast = page.getByRole("status").filter({ hasText: `Deleted “${title}”.` });
+  await expect(toast).toBeVisible();
+  // The toast goes away when the window ends, and the server deletes the todo.
+  await expect(toast).toHaveCount(0, { timeout: 6_000 });
+  await expect(row).toHaveCount(0);
+
+  await page.reload();
+  await expect(page.getByRole("listitem").filter({ hasText: title })).toHaveCount(0);
 });

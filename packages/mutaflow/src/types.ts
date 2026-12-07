@@ -63,6 +63,7 @@ export type ResourceStore = {
 export type MutationEventType =
   | "flow:start"
   | "flow:optimistic-applied"
+  | "flow:undo-window"
   | "flow:retrying"
   | "flow:success"
   | "flow:error"
@@ -87,6 +88,8 @@ export type MutationEvent = {
   redirectTo?: string;
   /** Milliseconds since the run started. Set on `flow:success`, `flow:error` and `flow:cancelled`. */
   durationMs?: number;
+  /** On `flow:undo-window`: when the window ends and the action is called (epoch milliseconds). */
+  undoUntil?: number;
 };
 
 export type MutationEventListener = () => void;
@@ -95,7 +98,14 @@ export type MutationEventListener = () => void;
  * Receives every event as it is emitted, e.g. to forward it to OpenTelemetry,
  * Sentry or a log. A sink that throws does not affect the flow.
  */
-export type MutationEventSink = (event: MutationEvent) => void;
+export type MutationEventSink = ((event: MutationEvent) => void) & {
+  /**
+   * Optional. The W3C `traceparent` of the span a tracing sink keeps for a run
+   * in flight. The flow sends it with the action call, so the server can
+   * continue the trace. `createOpenTelemetrySink` provides it.
+   */
+  traceparent?: (flowId: string) => string | undefined;
+};
 
 export type MutationEventStoreOptions = {
   /**
@@ -113,10 +123,23 @@ export type MutationEventStore = {
   getEvents: () => MutationEvent[];
   clear: () => void;
   subscribe: (listener: MutationEventListener) => () => void;
+  /** The `traceparent` of a run in flight, from the first sink that provides one. */
+  traceparent?: (flowId: string) => string | undefined;
 };
 
 export type FlowActionContext = {
   flowId: string;
+  /**
+   * A random id for this run, the same for every attempt (see `retries`).
+   * A server can use it as an idempotency key, so that a retry after a lost
+   * response does not repeat the mutation.
+   */
+  mutationId: string;
+  /**
+   * The W3C trace context of the run's client span, when the event store has a
+   * tracing sink (`createOpenTelemetrySink`). The server action continues it.
+   */
+  traceparent?: string;
   attempt: number;
   signal: AbortSignal;
 };
@@ -235,6 +258,12 @@ export type FlowConcurrency<TInput> =
     key?: (input: TInput) => string | number;
   };
 
+/** See `FlowConfig.undo`. */
+export type FlowUndo = {
+  /** How long the action waits, in milliseconds. */
+  delayMs: number;
+};
+
 export type FlowConfig<
   TInput,
   TResult,
@@ -250,6 +279,17 @@ export type FlowConfig<
   name?: string;
   /** How concurrent runs of this flow are scheduled; see `FlowConcurrencyMode`. Defaults to `"parallel"`. */
   concurrency?: FlowConcurrency<TInput>;
+  /**
+   * Holds the action for `delayMs` after the optimistic update is shown, so the
+   * user can take the change back ("Deleted. Undo"): cancelling the run within
+   * the window (`cancel(flowId)` or the run's `signal`) rolls back the
+   * optimistic update, and the action is never called. The run emits
+   * `flow:undo-window` with `undoUntil` when the window opens.
+   *
+   * The held change lives in the page: if the page is closed within the
+   * window, the action is not called.
+   */
+  undo?: FlowUndo;
   /**
    * The action may return `actionFailure(...)` for expected failures. `TResult`
    * is the success type: failures are excluded from it and reported as `FlowActionError`.
@@ -313,6 +353,8 @@ export type FlowRunOptions<TMeta extends FlowMeta = FlowMeta> = {
   store?: ResourceStore;
   events?: MutationEventStore;
   flowId?: string;
+  /** The idempotency key sent with every attempt. Defaults to a random id per run. */
+  mutationId?: string;
   retries?: number;
   signal?: AbortSignal;
   meta?: Partial<TMeta> & FlowMeta;

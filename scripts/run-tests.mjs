@@ -17,11 +17,12 @@ import { isMutationSkippedError, MutationSkippedError } from "../packages/mutafl
 import { defineFlowContract, resolveFlowContract } from "../packages/mutaflow/dist/core/contract.js";
 import { createFlow } from "../packages/mutaflow/dist/core/createFlow.js";
 import { createMutationEventStore } from "../packages/mutaflow/dist/core/events.js";
+import { getMutationState } from "../packages/mutaflow/dist/core/mutationState.js";
 import { serializeMutationEvent } from "../packages/mutaflow/dist/core/serialize.js";
 import { formDataToObject, formParser, isFlowFormValidationError } from "../packages/mutaflow/dist/core/form.js";
 import { useFlowForm } from "../packages/mutaflow/dist/react/useFlowForm.js";
 import { z } from "zod";
-import { createOpenTelemetrySink } from "../packages/mutaflow/dist/otel.js";
+import { createOpenTelemetrySink, formatTraceparent, parseTraceparent } from "../packages/mutaflow/dist/otel.js";
 import { createSentrySink } from "../packages/mutaflow/dist/sentry.js";
 import { runFlow } from "../packages/mutaflow/dist/core/runFlow.js";
 import { createResourceStore } from "../packages/mutaflow/dist/core/store.js";
@@ -49,6 +50,7 @@ import {
   applyFlowContract,
   applyNextInvalidations,
   applyNextServerConsistency,
+  createMemoryIdempotencyStore,
   createMutationAction,
   createNextServerHelpers,
   withFlowContract,
@@ -57,6 +59,7 @@ import { useFlow } from "../packages/mutaflow/dist/react/useFlow.js";
 import { useOptimisticFlow } from "../packages/mutaflow/dist/react/useOptimisticFlow.js";
 import { useFlowState } from "../packages/mutaflow/dist/react/useFlowState.js";
 import { useMutationEvents } from "../packages/mutaflow/dist/react/useMutationEvents.js";
+import { useMutationState } from "../packages/mutaflow/dist/react/useMutationState.js";
 import { useResource } from "../packages/mutaflow/dist/react/useResource.js";
 import {
   MutationDevtoolsPanel,
@@ -136,6 +139,499 @@ function createAbortError() {
 }
 
 const tests = [
+  {
+    name: "a flow sends the traceparent of its client span to the server action",
+    run: async () => {
+      let next = 0;
+      const tracer = {
+        startSpan() {
+          next += 1;
+          const spanId = String(next).padStart(16, "a");
+          return {
+            spanContext: () => ({ traceId: "0af7651916cd43dd8448eb211c80319c", spanId, traceFlags: 1 }),
+            setAttributes() {},
+            addEvent() {},
+            setStatus() {},
+            recordException() {},
+            end() {},
+          };
+        },
+      };
+      const sink = createOpenTelemetrySink({ tracer });
+      const events = createMutationEventStore({ sinks: [() => {}, sink] });
+
+      const received = [];
+      const mutation = defineMutation({ name: "traced" });
+      const flow = mutation.client(async (input, context) => {
+        received.push(context.traceparent);
+        return input;
+      });
+      const result = await runFlow(flow, { a: 1 }, { events });
+      assert.equal(result.status, "success");
+      assert.deepEqual(received, ["00-0af7651916cd43dd8448eb211c80319c-aaaaaaaaaaaaaaa1-01"]);
+      // The span ended with the run.
+      assert.equal(sink.traceparent(result.flowId), undefined);
+
+      // No tracing sink: no traceparent in the context.
+      const contexts = [];
+      await runFlow(createFlow({ action: async (_input, context) => contexts.push(context) }), {}, {
+        events: createMutationEventStore(),
+      });
+      assert.equal("traceparent" in contexts[0], false);
+
+      assert.equal(parseTraceparent("00-00000000000000000000000000000000-aaaaaaaaaaaaaaa1-01"), undefined);
+      assert.equal(parseTraceparent("01-0af7651916cd43dd8448eb211c80319c-aaaaaaaaaaaaaaa1-01"), undefined);
+      assert.equal(parseTraceparent("<script>"), undefined);
+      assert.equal(formatTraceparent({ traceId: "0".repeat(32), spanId: "a".repeat(16), traceFlags: 1 }), undefined);
+    },
+  },
+  {
+    name: "a server action links to the client span, or continues its trace with continueTrace",
+    run: async () => {
+      const started = [];
+      const tracer = {
+        startSpan(name, options, parent) {
+          const record = { name, options, parent, ended: false };
+          started.push(record);
+          return {
+            setAttributes() {},
+            addEvent() {},
+            setStatus() {},
+            recordException() {},
+            end() {
+              record.ended = true;
+            },
+          };
+        },
+      };
+      const traceparent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+      const clientSpan = { traceId: "0af7651916cd43dd8448eb211c80319c", spanId: "b7ad6b7169203331", traceFlags: 1, isRemote: true };
+      const contract = defineFlowContract({});
+
+      const linked = withFlowContract(contract, async () => "ok", {}, { tracer, name: "save" });
+      assert.equal(await linked({}, { traceparent }), "ok");
+      assert.deepEqual(started[0].options.links, [{ context: clientSpan }]);
+      assert.equal(started[0].parent, undefined);
+
+      await linked({}, { traceparent: "not a traceparent" });
+      assert.equal(started[1].options.links, undefined);
+
+      const calls = [];
+      let activeInHandler;
+      const api = {
+        trace: {
+          setSpanContext: (ctx, spanContext) => ({ ctx, spanContext }),
+          setSpan: (ctx, span) => ({ parent: ctx, span }),
+        },
+        context: {
+          active: () => "root",
+          with: (ctx, fn) => {
+            calls.push(ctx);
+            activeInHandler = ctx;
+            return fn();
+          },
+        },
+      };
+      const continued = withFlowContract(contract, async () => "ok", {}, { tracer, name: "save", continueTrace: api });
+      assert.equal(await continued({}, { traceparent }), "ok");
+      assert.deepEqual(started[2].parent, { ctx: "root", spanContext: clientSpan });
+      assert.equal(started[2].options.attributes["mutaflow.trace.continued"], true);
+      assert.equal(started[2].ended, true);
+      assert.equal(activeInHandler.parent, started[2].parent);
+      assert.equal(calls.length, 1);
+
+      // Without a traceparent, continueTrace changes nothing.
+      await continued({});
+      assert.equal(started[3].parent, undefined);
+      assert.equal(calls.length, 1);
+    },
+  },
+  {
+    name: "useMutationState shows the undo window and re-renders when it ends",
+    run: async () => {
+      const events = createMutationEventStore();
+      const deferred = createDeferred();
+      const flow = createFlow({ name: "archive", undo: { delayMs: 150 }, action: () => deferred.promise });
+
+      function Toast() {
+        const { pendingRuns } = useMutationState(flow, { events });
+        const run = pendingRuns[0];
+        return React.createElement("div", { id: "toast" }, run ? (run.undoable ? "undo" : "saving") : "none");
+      }
+
+      const rendered = await renderWithRoot(Toast);
+      const text = () => rendered.container.querySelector("#toast").textContent;
+      try {
+        let run;
+        await act(async () => {
+          run = runFlow(flow, {}, { events });
+          await flush();
+        });
+        assert.equal(text(), "undo");
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 250));
+        });
+        assert.equal(text(), "saving");
+        await act(async () => {
+          deferred.resolve("ok");
+          await run;
+          await flush();
+        });
+        assert.equal(text(), "none");
+      } finally {
+        await rendered.cleanup();
+      }
+    },
+  },
+  {
+    name: "undo holds the action, and cancelling within the window rolls back without calling it",
+    run: async () => {
+      const events = createMutationEventStore();
+      const store = createResourceStore({ "todos:list": [{ id: "1" }, { id: "2" }] });
+      const deleted = [];
+      const flow = createFlow({
+        name: "deleteTodo",
+        undo: { delayMs: 300 },
+        action: async (input) => {
+          deleted.push(input.id);
+          return input.id;
+        },
+        optimistic: {
+          target: "todos:list",
+          apply: (todos, input) => todos.filter((todo) => todo.id !== input.id),
+        },
+      });
+
+      const controller = new AbortController();
+      const before = Date.now();
+      const undone = runFlow(flow, { id: "1" }, { store, events, signal: controller.signal, flowId: "undo-1" });
+      assert.deepEqual(store.get("todos:list"), [{ id: "2" }]);
+      await flush();
+      const window = getMutationState(events.getEvents(), flow);
+      assert.equal(window.pendingRuns[0].undoUntil >= before + 300, true);
+      controller.abort();
+      const result = await undone;
+      assert.equal(result.status, "cancelled");
+      assert.equal(result.attempts, 0);
+      assert.equal(result.rolledBack, true);
+      assert.deepEqual(store.get("todos:list"), [{ id: "1" }, { id: "2" }]);
+      assert.deepEqual(deleted, []);
+      assert.deepEqual(
+        events.getEvents().map((event) => event.type),
+        ["flow:start", "flow:optimistic-applied", "flow:undo-window", "flow:rolled-back", "flow:cancelled"],
+      );
+
+      const kept = runFlow(flow, { id: "2" }, { store });
+      await flush();
+      assert.deepEqual(deleted, []);
+      assert.equal((await kept).status, "success");
+      assert.deepEqual(deleted, ["2"]);
+    },
+  },
+  {
+    name: "useOptimisticFlow cancel within the undo window brings the item back",
+    run: async () => {
+      const events = createMutationEventStore();
+      const calls = [];
+      let mutation;
+      const flow = createFlow({
+        name: "removeTodo",
+        undo: { delayMs: 5_000 },
+        action: async (input) => {
+          calls.push(input.id);
+          return input.id;
+        },
+        optimistic: { apply: (todos, input) => todos.filter((todo) => todo.id !== input.id) },
+      });
+      function List() {
+        mutation = useOptimisticFlow(flow, [{ id: "a" }, { id: "b" }], { events });
+        return React.createElement("div", null, mutation.state.map((todo) => todo.id).join(","));
+      }
+      const rendered = await renderWithRoot(List);
+      try {
+        let run;
+        await act(async () => {
+          run = mutation.run({ id: "a" }, { flowId: "remove-a" });
+          await flush();
+        });
+        assert.equal(rendered.container.textContent, "b");
+        await act(async () => {
+          mutation.cancel("remove-a");
+          assert.equal((await run).status, "cancelled");
+          await flush();
+        });
+        assert.equal(rendered.container.textContent, "a,b");
+        assert.deepEqual(calls, []);
+      } finally {
+        await rendered.cleanup();
+      }
+    },
+  },
+  {
+    name: "a run sends one random mutation id with every attempt, and defineMutation flows forward it",
+    run: async () => {
+      const seen = [];
+      let calls = 0;
+      const flow = createFlow({
+        action: async (_input, context) => {
+          seen.push(context.mutationId);
+          calls += 1;
+          if (calls === 1) {
+            throw new Error("network");
+          }
+          return "ok";
+        },
+      });
+
+      const first = await runFlow(flow, {}, { retries: 1 });
+      assert.equal(first.status, "success");
+      assert.equal(seen.length, 2);
+      assert.equal(seen[0], seen[1]);
+      assert.match(seen[0], /^[0-9a-f-]{32,36}$/);
+
+      await runFlow(flow, {}, { mutationId: "fixed-id" });
+      assert.equal(seen[2], "fixed-id");
+
+      const received = [];
+      const mutation = defineMutation({ name: "rename" });
+      const clientFlow = mutation.client(async (input, context) => {
+        received.push(context);
+        return input;
+      });
+      await runFlow(clientFlow, { title: "a" }, { mutationId: "m-1" });
+      assert.deepEqual(received, [{ flowId: received[0].flowId, mutationId: "m-1", attempt: 1 }]);
+    },
+  },
+  {
+    name: "idempotency runs the handler once per mutation id and replays the result with its invalidations",
+    run: async () => {
+      const store = createMemoryIdempotencyStore();
+      const cache = createNextCacheRecorder();
+      let created = 0;
+      const mutation = defineMutation({
+        name: "createOrder",
+        invalidate: ({ result }) => [tags.entity("orders", result.id)],
+        consistency: ({ result }) => consistency.immediate({ tags: [tags.entity("orders", result.id)] }),
+      });
+      const createOrder = createMutationAction(
+        mutation,
+        async (input) => ({ id: `o${(created += 1)}`, total: input.total }),
+        cache.bindings,
+        { idempotency: { store } },
+      );
+
+      const first = await createOrder({ total: 10 }, { flowId: "f", mutationId: "m-1", attempt: 1 });
+      const retry = await createOrder({ total: 10 }, { flowId: "f", mutationId: "m-1", attempt: 2 });
+      assert.deepEqual(first, { id: "o1", total: 10 });
+      assert.deepEqual(retry, first);
+      assert.equal(created, 1);
+      // Applied again for the retry: its response carries the fresh data.
+      assert.deepEqual(cache.updatedTags, ["entity.orders.o1", "entity.orders.o1"]);
+
+      const reused = await createOrder({ total: 99 }, { flowId: "f", mutationId: "m-1", attempt: 1 });
+      assert.ok(isActionFailure(reused));
+      assert.equal(reused.code, "idempotency_key_reused");
+
+      // No mutation id: runs as usual.
+      await createOrder({ total: 10 });
+      await createOrder({ total: 10 }, { mutationId: 42 });
+      assert.equal(created, 3);
+    },
+  },
+  {
+    name: "idempotency frees the id after a failure, waits for a call in flight, and scopes keys",
+    run: async () => {
+      const store = createMemoryIdempotencyStore();
+      let attempts = 0;
+      let outcome = "throw";
+      const gate = createDeferred();
+      const action = withFlowContract(
+        {},
+        async (input) => {
+          attempts += 1;
+          if (outcome === "throw") {
+            throw new Error("db down");
+          }
+          if (outcome === "failure") {
+            return actionFailure({ code: "conflict" });
+          }
+          await gate.promise;
+          return { saved: input.text };
+        },
+        {},
+        { name: "saveNote", idempotency: { store, scope: (input) => input.user } },
+      );
+
+      await assert.rejects(action({ user: "u1", text: "a" }, { mutationId: "m" }), /db down/);
+      assert.equal(store.size(), 0);
+      outcome = "failure";
+      assert.equal((await action({ user: "u1", text: "a" }, { mutationId: "m" })).code, "conflict");
+      assert.equal(store.size(), 0);
+
+      outcome = "ok";
+      const first = action({ user: "u1", text: "a" }, { mutationId: "m" });
+      await flush();
+      const retry = action({ user: "u1", text: "a" }, { mutationId: "m" });
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      gate.resolve();
+      assert.deepEqual(await first, { saved: "a" });
+      assert.deepEqual(await retry, { saved: "a" });
+      assert.equal(attempts, 3);
+
+      // Another user with the same id is another key.
+      assert.deepEqual(await action({ user: "u2", text: "a" }, { mutationId: "m" }), { saved: "a" });
+      assert.equal(attempts, 4);
+
+      const slow = withFlowContract({}, () => new Promise(() => {}), {}, {
+        name: "slow",
+        idempotency: { store, waitMs: 30 },
+      });
+      slow({}, { mutationId: "s" });
+      const waited = await slow({}, { mutationId: "s" });
+      assert.equal(waited.code, "mutation_in_progress");
+    },
+  },
+  {
+    name: "a retry after a lost response gets the stored result instead of repeating the mutation",
+    run: async () => {
+      let clock = 0;
+      const store = createMemoryIdempotencyStore({ now: () => clock });
+      const charges = [];
+      const mutation = defineMutation({ name: "pay" });
+      const payAction = createMutationAction(
+        mutation,
+        async (input) => {
+          charges.push(input.amount);
+          return { receipt: `r${charges.length}` };
+        },
+        {},
+        { idempotency: { store, ttlMs: 1000 } },
+      );
+      let lose = true;
+      // The response of the first call is lost on the way back.
+      const flaky = async (input, context) => {
+        const result = await payAction(input, context);
+        if (lose) {
+          lose = false;
+          throw new Error("network timeout");
+        }
+        return result;
+      };
+      const flow = mutation.client(flaky);
+
+      const run = await runFlow(flow, { amount: 5 }, { retries: 1, mutationId: "pay-1" });
+      assert.equal(run.status, "success");
+      assert.deepEqual(run.data, { receipt: "r1" });
+      assert.equal(run.attempts, 2);
+      assert.deepEqual(charges, [5]);
+      assert.equal((await store.get("mutaflow:pay:pay-1")).state, "done");
+
+      // After the TTL the id is forgotten.
+      clock = 2000;
+      assert.equal(await store.get("mutaflow:pay:pay-1"), undefined);
+      await payAction({ amount: 5 }, { mutationId: "pay-1" });
+      assert.deepEqual(charges, [5, 5]);
+    },
+  },
+  {
+    name: "getMutationState reports pending runs per key and the last run that reached the action",
+    run: async () => {
+      const events = createMutationEventStore();
+      const pending = [];
+      const flow = createFlow({
+        name: "toggleTodo",
+        concurrency: { mode: "latest", key: (input) => input.id },
+        action: (input) => {
+          const deferred = createDeferred();
+          pending.push(deferred);
+          return deferred.promise.then(() => ({ id: input.id, done: input.done }));
+        },
+      });
+      const other = createFlow({ name: "renameTodo", action: async (input) => input });
+
+      const a = runFlow(flow, { id: 1, done: true }, { events });
+      const b = runFlow(flow, { id: 1, done: false }, { events });
+      const c = runFlow(flow, { id: 1, done: true }, { events });
+      const d = runFlow(flow, { id: 2, done: true }, { events });
+      await runFlow(other, { id: 1 }, { events });
+      await flush();
+
+      let state = getMutationState(events.getEvents(), flow, { key: 1 });
+      assert.equal(state.pending, true);
+      // b was skipped by `latest`; a is in flight and c waits for it.
+      assert.deepEqual(state.pendingRuns.map((run) => run.input.done), [true, true]);
+      assert.equal(state.latest, undefined);
+      assert.equal((await b).status, "cancelled");
+      assert.equal(getMutationState(events.getEvents(), flow, { key: "2" }).pendingRuns.length, 1);
+      assert.equal(getMutationState(events.getEvents(), flow).pendingRuns.length, 3);
+
+      pending[0].resolve();
+      await a;
+      await flush();
+      pending[2].resolve();
+      await c;
+      state = getMutationState(events.getEvents(), flow, { key: 1 });
+      assert.equal(state.pending, false);
+      assert.equal(state.latest.status, "success");
+      assert.deepEqual(state.latest.result, { id: 1, done: true });
+      assert.equal(typeof state.latest.settledAt, "number");
+
+      const onlyDone = getMutationState(events.getEvents(), flow, { match: (input) => input.id === 2 });
+      assert.equal(onlyDone.pending, true);
+      pending[1].reject(new Error("offline"));
+      await d;
+      const failed = getMutationState(events.getEvents(), flow, { key: 2 });
+      assert.equal(failed.latest.status, "error");
+      assert.equal(failed.latest.error.message, "offline");
+
+      assert.throws(
+        () => getMutationState(events.getEvents(), other, { key: 1 }),
+        /needs a flow with `concurrency: \{ mode, key \}`/,
+      );
+    },
+  },
+  {
+    name: "useMutationState updates a component that did not start the run",
+    run: async () => {
+      const events = createMutationEventStore();
+      const deferred = createDeferred();
+      const flow = createFlow({
+        name: "saveNote",
+        concurrency: { mode: "latest", key: (input) => input.id },
+        action: () => deferred.promise,
+      });
+
+      function Badge() {
+        const state = useMutationState(flow, { events, key: "n1" });
+        return React.createElement(
+          "div",
+          { id: "badge" },
+          state.pending ? "saving" : state.latest ? state.latest.status : "idle",
+        );
+      }
+
+      const rendered = await renderWithRoot(Badge);
+      const badge = () => rendered.container.querySelector("#badge").textContent;
+      try {
+        assert.equal(badge(), "idle");
+        let run;
+        await act(async () => {
+          run = runFlow(flow, { id: "n1" }, { events });
+          runFlow(flow, { id: "n2" }, { events });
+          await flush();
+        });
+        assert.equal(badge(), "saving");
+        await act(async () => {
+          deferred.resolve("ok");
+          await run;
+          await flush();
+        });
+        assert.equal(badge(), "success");
+      } finally {
+        await rendered.cleanup();
+      }
+    },
+  },
   {
     name: "concurrency queue runs the actions of one key in order and other keys in parallel",
     run: async () => {
@@ -426,13 +922,14 @@ const tests = [
       }, { forwardContext: true, name: "createThing" });
       const result = await adapter.run({ title: "Hello" }, {
         flowId: "flow-server",
+        mutationId: "m-server",
         attempt: 2,
         signal: new AbortController().signal,
       });
       assert.equal(adapter.name, "createThing");
       assert.deepEqual(result, { id: "flow-server:Hello" });
       // Must be a plain object without AbortSignal so React can serialize it.
-      assert.deepEqual(receivedContext, { flowId: "flow-server", attempt: 2 });
+      assert.deepEqual(receivedContext, { flowId: "flow-server", mutationId: "m-server", attempt: 2 });
       assert.equal(Object.getPrototypeOf(receivedContext), Object.prototype);
     },
   },

@@ -21,7 +21,7 @@ import type {
   MutationEvent,
 } from "../types.js";
 
-function getFlowName<TInput, TResult, TMeta extends FlowMeta>(flow: FlowDefinition<TInput, TResult, TMeta>): string {
+export function getFlowName<TInput, TResult, TMeta extends FlowMeta>(flow: FlowDefinition<TInput, TResult, TMeta>): string {
   if (flow.config.name) {
     return flow.config.name;
   }
@@ -64,6 +64,47 @@ function resolveRedirect<TInput, TResult, TMeta extends FlowMeta>(
 
 function createFlowId() {
   return `flow_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
+ * 128 random bits. Unlike the flow id, it identifies the mutation on the
+ * server, across all clients, so it must not collide.
+ */
+export function createMutationId(): string {
+  const crypto = globalThis.crypto;
+
+  // randomUUID needs a secure context; getRandomValues does not.
+  if (typeof crypto?.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+
+  if (typeof crypto?.getRandomValues === "function") {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  }
+
+  return Array.from({ length: 4 }, () => Math.random().toString(16).slice(2, 10).padEnd(8, "0")).join("");
+}
+
+/** Resolves after `ms`, or rejects with an AbortError when the signal aborts first. */
+function holdFor(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(createAbortError());
+      return;
+    }
+
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(createAbortError());
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 function isAbortError(error: unknown): boolean {
@@ -123,6 +164,7 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
   const { store, events, signal, retries = 0 } = options;
   const { optimistic, reconcile } = flow.config;
   const flowId = options.flowId ?? createFlowId();
+  const mutationId = options.mutationId ?? createMutationId();
   const optimisticTarget = optimistic?.target;
   const reconcileTarget = reconcile?.target;
   const controller = new AbortController();
@@ -159,6 +201,11 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
       ...event,
       ...(terminal ? { durationMs: Date.now() - startedAt } : {}),
     }));
+  }
+
+  function traceContext(): { traceparent?: string } {
+    const traceparent = events?.traceparent?.(flowId);
+    return traceparent ? { traceparent } : {};
   }
 
   function contextFor(attempt: number): FlowBaseContext<TInput, TResult, TMeta> {
@@ -372,6 +419,33 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
       });
     }
 
+    // Undo window: the change is shown, the action waits. Cancelling now
+    // takes the change back without a request.
+    const undoDelayMs = flow.config.undo?.delayMs ?? 0;
+
+    if (undoDelayMs > 0) {
+      emit({
+        type: "flow:undo-window",
+        attempt: 1,
+        stage: "optimistic",
+        target: optimisticTarget,
+        undoUntil: Date.now() + undoDelayMs,
+      });
+
+      try {
+        await holdFor(undoDelayMs, controller.signal);
+      } catch (error) {
+        const rolledBack = rollbackOptimistic(error, true, 1);
+
+        return await settleWithError(error, {
+          attempt: 1,
+          attempts: 0,
+          cancelled: true,
+          rolledBack,
+        });
+      }
+    }
+
     // Phase 2: the action. Only this phase is retried and rolled back.
     let attempts = 0;
     let data!: TResult;
@@ -412,6 +486,8 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
             // so middleware and the rest of the run see it as a failure.
             async () => unwrapActionResult(await action(input, {
               flowId,
+              mutationId,
+              ...traceContext(),
               attempt,
               signal: controller.signal,
             })),

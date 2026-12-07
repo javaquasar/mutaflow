@@ -3,7 +3,9 @@
 import { useFlowForm, useFlowState, useMutationEvents, useOptimisticFlow } from "mutaflow/react";
 
 import { events, type ClientTodo } from "../../lib/client-store";
-import { createTodoFlow, toggleTodoFlow } from "../../lib/flows";
+import { createTodoFlow, deleteTodoFlow, toggleTodoFlow } from "../../lib/flows";
+import { SavingSummary, TodoSaveStatus } from "./SaveStatus";
+import { UndoToast } from "./UndoToast";
 
 export function TodoExperience({ todos: serverTodos }: { todos: ClientTodo[] }) {
   // serverTodos comes from the Server Component and is refreshed by the
@@ -14,7 +16,9 @@ export function TodoExperience({ todos: serverTodos }: { todos: ClientTodo[] }) 
   // The toggle's optimistic state sits on top of the form's: a new todo and a
   // checked box both show at once.
   const toggle = useOptimisticFlow(toggleTodoFlow, form.state, { events });
-  const todos = toggle.state;
+  // Deletes hide the todo at once and reach the server after the undo window.
+  const remove = useOptimisticFlow(deleteTodoFlow, toggle.state, { events });
+  const todos = remove.state;
   const flowState = useFlowState(events, "createTodoAction");
   const mutationEvents = useMutationEvents(events);
   const titleError = form.fieldErrors.title?.[0];
@@ -79,7 +83,10 @@ export function TodoExperience({ todos: serverTodos }: { todos: ClientTodo[] }) 
         <div>Current flow id: {form.currentFlowId ?? "none"}</div>
         <div>Active count: {form.activeCount}</div>
         <div>Event count: {mutationEvents.length}</div>
+        <SavingSummary />
       </div>
+
+      <UndoToast todos={toggle.state} undo={(flowId) => remove.cancel(flowId)} />
 
       <ul style={{ display: "grid", gap: 8, listStyle: "none", padding: 0, margin: 0 }}>
         {todos.map((todo) => (
@@ -104,8 +111,20 @@ export function TodoExperience({ todos: serverTodos }: { todos: ClientTodo[] }) 
                 }}
               />
               <strong style={{ textDecoration: todo.done ? "line-through" : "none" }}>{todo.title}</strong>
-              {todo.pending ? <span> (pending)</span> : null}
+              {todo.pending ? <span> (pending)</span> : <TodoSaveStatus id={todo.id} />}
             </label>
+            {todo.pending ? null : (
+              <button
+                type="button"
+                aria-label={`Delete: ${todo.title}`}
+                onClick={() => {
+                  void remove.run({ id: todo.id });
+                }}
+                style={{ marginTop: 6, border: "1px solid #d0d7de", borderRadius: 8, background: "white", padding: "2px 10px" }}
+              >
+                Delete
+              </button>
+            )}
           </li>
         ))}
       </ul>
