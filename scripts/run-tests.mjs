@@ -13,6 +13,7 @@ import {
   unwrapActionResult,
   withActionFailures,
 } from "../packages/mutaflow/dist/core/actionFailure.js";
+import { isMutationSkippedError, MutationSkippedError } from "../packages/mutaflow/dist/core/concurrency.js";
 import { defineFlowContract, resolveFlowContract } from "../packages/mutaflow/dist/core/contract.js";
 import { createFlow } from "../packages/mutaflow/dist/core/createFlow.js";
 import { createMutationEventStore } from "../packages/mutaflow/dist/core/events.js";
@@ -135,6 +136,216 @@ function createAbortError() {
 }
 
 const tests = [
+  {
+    name: "concurrency queue runs the actions of one key in order and other keys in parallel",
+    run: async () => {
+      const log = [];
+      const pending = new Map();
+      const flow = createFlow({
+        name: "toggleTodo",
+        concurrency: { mode: "queue", key: (input) => input.id },
+        action: (input) => {
+          log.push(`start:${input.id}:${input.done}`);
+          const deferred = createDeferred();
+          pending.set(`${input.id}:${input.done}`, deferred);
+          return deferred.promise.then((value) => {
+            log.push(`end:${input.id}:${input.done}`);
+            return value;
+          });
+        },
+      });
+
+      const first = runFlow(flow, { id: "a", done: true });
+      const second = runFlow(flow, { id: "a", done: false });
+      const other = runFlow(flow, { id: "b", done: true });
+      await flush();
+      // "b" does not wait for "a"; the second "a" waits for the first.
+      assert.deepEqual(log, ["start:a:true", "start:b:true"]);
+
+      // A failure frees the key too.
+      pending.get("a:true").reject(new Error("network"));
+      assert.equal((await first).status, "error");
+      await flush();
+      assert.deepEqual(log, ["start:a:true", "start:b:true", "start:a:false"]);
+
+      pending.get("a:false").resolve("ok");
+      pending.get("b:true").resolve("ok");
+      assert.equal((await second).status, "success");
+      assert.equal((await other).status, "success");
+    },
+  },
+  {
+    name: "concurrency drop skips a run while one is in flight, before any optimistic update",
+    run: async () => {
+      const store = createResourceStore({ "orders:list": [] });
+      const events = createMutationEventStore();
+      const deferred = createDeferred();
+      let calls = 0;
+      const flow = createFlow({
+        name: "placeOrder",
+        concurrency: "drop",
+        action: () => {
+          calls += 1;
+          return deferred.promise;
+        },
+        optimistic: optimistic.insert({ target: "orders:list", item: (input) => ({ id: "temp", ...input }) }),
+      });
+
+      const first = runFlow(flow, { total: 10 }, { store, events, flowId: "first" });
+      const second = await runFlow(flow, { total: 10 }, { store, events, flowId: "second" });
+
+      assert.equal(second.status, "cancelled");
+      assert.equal(second.attempts, 0);
+      assert.equal(second.rolledBack, false);
+      assert.ok(isMutationSkippedError(second.error));
+      assert.equal(second.error.reason, "busy");
+      assert.equal(second.error.key, "*");
+      assert.equal(calls, 1);
+      // Only the first run's optimistic item is shown.
+      assert.equal(store.get("orders:list").length, 1);
+      assert.deepEqual(
+        events.getEvents().filter((event) => event.flowId === "second").map((event) => event.type),
+        ["flow:cancelled"],
+      );
+
+      deferred.resolve({ id: "order-1" });
+      assert.equal((await first).status, "success");
+
+      // The key is free again.
+      const third = await runFlow(flow, { total: 5 }, { store });
+      assert.equal(third.status, "success");
+      assert.equal(calls, 2);
+    },
+  },
+  {
+    name: "concurrency latest keeps only the newest waiting run and rolls back the skipped one",
+    run: async () => {
+      const saved = [];
+      const pending = [];
+      const store = createResourceStore({ "draft:text": "" });
+      const flow = createFlow({
+        name: "saveDraft",
+        concurrency: "latest",
+        action: (input) => {
+          const deferred = createDeferred();
+          pending.push(deferred);
+          return deferred.promise.then(() => {
+            saved.push(input.text);
+            return input.text;
+          });
+        },
+        optimistic: {
+          target: "draft:text",
+          apply: (_current, input) => input.text,
+          rollback: (current) => current,
+        },
+      });
+
+      const a = runFlow(flow, { text: "h" }, { store });
+      const b = runFlow(flow, { text: "he" }, { store });
+      const c = runFlow(flow, { text: "hel" }, { store });
+      await flush();
+      assert.equal(pending.length, 1);
+      assert.equal(store.get("draft:text"), "hel");
+
+      const skipped = await b;
+      assert.equal(skipped.status, "cancelled");
+      assert.equal(skipped.error.reason, "superseded");
+      assert.ok(skipped.error instanceof MutationSkippedError);
+
+      pending[0].resolve();
+      assert.equal((await a).status, "success");
+      await flush();
+      assert.equal(pending.length, 2);
+      pending[1].resolve();
+      assert.equal((await c).status, "success");
+      // "he" never reached the server.
+      assert.deepEqual(saved, ["h", "hel"]);
+    },
+  },
+  {
+    name: "a skipped run without rollback does not erase the optimistic value of a newer run",
+    run: async () => {
+      const store = createResourceStore({ "draft:text": "" });
+      const deferred = createDeferred();
+      const flow = createFlow({
+        concurrency: "latest",
+        action: (input) => (input.text === "a" ? deferred.promise : Promise.resolve(input.text)),
+        optimistic: { target: "draft:text", apply: (_current, input) => input.text },
+      });
+
+      const a = runFlow(flow, { text: "a" }, { store });
+      const b = runFlow(flow, { text: "ab" }, { store });
+      const c = runFlow(flow, { text: "abc" }, { store });
+
+      const skipped = await b;
+      assert.equal(skipped.status, "cancelled");
+      assert.equal(skipped.rolledBack, false);
+      assert.equal(store.get("draft:text"), "abc");
+
+      deferred.resolve("a");
+      await a;
+      await c;
+      assert.equal(store.get("draft:text"), "abc");
+    },
+  },
+  {
+    name: "concurrency lets a waiting run be cancelled without blocking the key",
+    run: async () => {
+      const deferred = createDeferred();
+      const started = [];
+      const flow = createFlow({
+        concurrency: "queue",
+        action: (input) => {
+          started.push(input);
+          return input === 1 ? deferred.promise : Promise.resolve(input);
+        },
+      });
+      const controller = new AbortController();
+
+      const first = runFlow(flow, 1);
+      const waiting = runFlow(flow, 2, { signal: controller.signal });
+      const third = runFlow(flow, 3);
+      controller.abort();
+
+      const cancelled = await waiting;
+      assert.equal(cancelled.status, "cancelled");
+      assert.equal(cancelled.attempts, 0);
+
+      deferred.resolve(1);
+      assert.equal((await first).status, "success");
+      assert.equal((await third).status, "success");
+      assert.deepEqual(started, [1, 3]);
+    },
+  },
+  {
+    name: "concurrency reports a failing key function as an error and parallel stays the default",
+    run: async () => {
+      const failing = createFlow({
+        concurrency: { mode: "queue", key: () => {
+          throw new Error("no key");
+        } },
+        action: async () => "never",
+      });
+      const result = await runFlow(failing, {});
+      assert.equal(result.status, "error");
+      assert.equal(result.error.message, "no key");
+
+      const deferred = createDeferred();
+      let calls = 0;
+      const parallel = createFlow({
+        action: () => {
+          calls += 1;
+          return deferred.promise;
+        },
+      });
+      const runs = [runFlow(parallel, 1), runFlow(parallel, 2)];
+      await flush();
+      assert.equal(calls, 2);
+      deferred.resolve("ok");
+      await Promise.all(runs);
+    },
+  },
   {
     name: "resource store supports register, get, set, update, subscribe, and snapshot",
     run: async () => {

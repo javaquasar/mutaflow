@@ -214,6 +214,27 @@ export type FlowSettledHookContext<TInput, TResult, TMeta extends FlowMeta = Flo
     redirectTo?: string;
   };
 
+/**
+ * How runs of the same flow (and the same key) share the server:
+ * - `"parallel"`: every run calls its action at once (the default).
+ * - `"queue"`: one action call at a time, in the order the runs started.
+ * - `"drop"`: a run is skipped while another one is in flight.
+ * - `"latest"`: one call at a time; of the runs waiting, only the newest is kept.
+ *
+ * No mode aborts an action call that already started: a Server Action cannot
+ * be stopped once it was sent. Skipped runs end as `cancelled` with a
+ * `MutationSkippedError`, and their optimistic state is rolled back.
+ */
+export type FlowConcurrencyMode = "parallel" | "queue" | "drop" | "latest";
+
+export type FlowConcurrency<TInput> =
+  | FlowConcurrencyMode
+  | {
+    mode: FlowConcurrencyMode;
+    /** Runs with different keys do not wait for each other, e.g. `(input) => input.id`. */
+    key?: (input: TInput) => string | number;
+  };
+
 export type FlowConfig<
   TInput,
   TResult,
@@ -227,6 +248,8 @@ export type FlowConfig<
    * which minifiers can rename in production builds, so set it explicitly.
    */
   name?: string;
+  /** How concurrent runs of this flow are scheduled; see `FlowConcurrencyMode`. Defaults to `"parallel"`. */
+  concurrency?: FlowConcurrency<TInput>;
   /**
    * The action may return `actionFailure(...)` for expected failures. `TResult`
    * is the success type: failures are excluded from it and reported as `FlowActionError`.

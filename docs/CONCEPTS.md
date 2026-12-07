@@ -242,6 +242,32 @@ export const createTodoAction = withFlowContract(createTodoContract, async (inpu
 
 Throw an ordinary error for anything unexpected. It still settles the run as an error and reaches Sentry.
 
+## Concurrent Runs Of One Mutation
+
+By default every run of a flow calls its action at once. When runs of the same mutation must not race, set `concurrency`, optionally per key:
+
+```ts
+export const toggleTodoFlow = createFlow({
+  name: "toggleTodo",
+  action: createServerActionAdapter(toggleTodoAction),
+  concurrency: { mode: "queue", key: (input) => input.id },
+});
+```
+
+| Mode | What happens | Use it for |
+|---|---|---|
+| `"parallel"` (default) | every run calls its action at once | independent mutations |
+| `"queue"` | runs with the same key call the server one after another, in order | toggles, reordering, counters |
+| `"drop"` | a run is skipped while one with the same key is in flight | double clicks on "Create" or "Pay" |
+| `"latest"` | one call at a time; of the runs waiting, only the newest is kept | autosave, filters as you type |
+
+- The optimistic update is shown at once; only the server call waits for its turn.
+- A Server Action cannot be stopped once it was sent, so no mode aborts a call in flight.
+- A skipped run ends as `cancelled` with a `MutationSkippedError` (`reason` is `"busy"` or `"superseded"`), and its optimistic update is rolled back. `isMutationSkippedError(result.error)` tells it apart from a cancellation by the user.
+- Runs are scheduled per flow across all components, and runs with different keys never wait for each other.
+- `defineMutation(...).client(action, { concurrency })` takes the same option.
+- `useFlowForm` submissions of one form are already queued by React's `useActionState`; `concurrency` coordinates runs across forms and components.
+
 ## Why Optimistic Updates Feel Fast
 
 The UI does not wait for the server response before showing the change.

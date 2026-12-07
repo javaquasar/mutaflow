@@ -4,9 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Added
+
+- **`concurrency` on flows**: `"parallel"` (default), `"queue"`, `"drop"` or `"latest"`, optionally per key (`{ mode, key: (input) => input.id }`). Queue runs of one key in order, ignore double submits, or keep only the newest waiting run for autosave. The optimistic update is shown at once and only the server call waits; no mode aborts a call in flight. Skipped runs end as `cancelled` with a `MutationSkippedError` (`reason: "busy" | "superseded"`, `isMutationSkippedError`) and roll back their optimistic update. `defineMutation(...).client()` takes it too.
+
 ### Fixed
 
 - **Type checks of flows stay strict next to `defineMutation`.** After `runFlow` (or another function that infers its types from a flow) was called with a `defineMutation(...).client()` flow, TypeScript could stop reporting a mismatched result or optimistic state type for any `FlowDefinition` in the program. `FlowDefinition` now declares the variance of its type parameters.
+- Rolling back a run that has no `rollback` no longer restores its snapshot over the optimistic update of a newer run of the same resource.
 
 ## 0.3.0
 
