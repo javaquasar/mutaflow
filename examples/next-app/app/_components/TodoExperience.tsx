@@ -4,6 +4,7 @@ import { useFlowForm, useFlowState, useMutationEvents, useOptimisticFlow } from 
 
 import { events, type ClientTodo } from "../../lib/client-store";
 import { createTodoFlow, toggleTodoFlow } from "../../lib/flows";
+import { SavingSummary, TodoSaveStatus } from "./SaveStatus";
 
 export function TodoExperience({ todos: serverTodos }: { todos: ClientTodo[] }) {
   // serverTodos comes from the Server Component and is refreshed by the
@@ -79,6 +80,7 @@ export function TodoExperience({ todos: serverTodos }: { todos: ClientTodo[] }) 
         <div>Current flow id: {form.currentFlowId ?? "none"}</div>
         <div>Active count: {form.activeCount}</div>
         <div>Event count: {mutationEvents.length}</div>
+        <SavingSummary />
       </div>
 
       <ul style={{ display: "grid", gap: 8, listStyle: "none", padding: 0, margin: 0 }}>
@@ -104,7 +106,7 @@ export function TodoExperience({ todos: serverTodos }: { todos: ClientTodo[] }) 
                 }}
               />
               <strong style={{ textDecoration: todo.done ? "line-through" : "none" }}>{todo.title}</strong>
-              {todo.pending ? <span> (pending)</span> : null}
+              {todo.pending ? <span> (pending)</span> : <TodoSaveStatus id={todo.id} />}
             </label>
           </li>
         ))}

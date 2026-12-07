@@ -1,0 +1,132 @@
+import { isMutationSkippedError } from "./concurrency.js";
+import { getFlowName } from "./runFlow.js";
+import type { FlowDefinition, FlowMeta, MutationEvent } from "../types.js";
+
+export type MutationRunStatus = "pending" | "success" | "error" | "cancelled";
+
+export type MutationRunSummary<TInput, TResult> = {
+  flowId: string;
+  status: MutationRunStatus;
+  input: TInput;
+  /** Present when the run succeeded. */
+  result?: TResult;
+  /** Present when the run failed or was cancelled. */
+  error?: unknown;
+  startedAt: number;
+  /** Set once the run has ended. */
+  settledAt?: number;
+};
+
+export type MutationState<TInput, TResult> = {
+  /** Whether a run is in flight, including runs waiting for their turn (see `concurrency`). */
+  pending: boolean;
+  /** The runs in flight, oldest first. */
+  pendingRuns: MutationRunSummary<TInput, TResult>[];
+  /**
+   * The run that ended last. Runs skipped by `concurrency` (`drop`, `latest`)
+   * are left out: they never reached the server, and a newer run took over.
+   */
+  latest?: MutationRunSummary<TInput, TResult>;
+};
+
+export type MutationStateFilter<TInput> = {
+  /**
+   * Only runs with this concurrency key, e.g. one todo's id. The flow must
+   * declare `concurrency: { mode, key }`; otherwise use `match`.
+   */
+  key?: string | number;
+  /** Only runs whose input matches. */
+  match?: (input: TInput) => boolean;
+};
+
+function isTerminal(event: MutationEvent) {
+  return event.type === "flow:success" || event.type === "flow:error" || event.type === "flow:cancelled";
+}
+
+function filterFor<TInput, TResult, TMeta extends FlowMeta>(
+  flow: FlowDefinition<TInput, TResult, TMeta, any>,
+  filter: MutationStateFilter<TInput>,
+): (input: TInput) => boolean {
+  const { key, match } = filter;
+
+  if (key === undefined) {
+    return match ?? (() => true);
+  }
+
+  const concurrency = flow.config.concurrency;
+  const keyOf = typeof concurrency === "object" ? concurrency.key : undefined;
+
+  if (!keyOf) {
+    throw new Error(
+      "useMutationState: `key` needs a flow with `concurrency: { mode, key }`. Pass `match` to filter by input instead.",
+    );
+  }
+
+  const wanted = String(key);
+  return (input) => String(keyOf(input)) === wanted && (match ? match(input) : true);
+}
+
+/**
+ * Summarizes the runs of one flow from its mutation events: which runs are in
+ * flight, and how the last one ended. `useMutationState` is this function over
+ * a live event store.
+ *
+ * The store keeps the last 1000 events by default; a run whose events were
+ * dropped from the store is not reported.
+ */
+export function getMutationState<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(
+  events: readonly MutationEvent[],
+  flow: FlowDefinition<TInput, TResult, TMeta, any>,
+  filter: MutationStateFilter<TInput> = {},
+): MutationState<TInput, TResult> {
+  const flowName = getFlowName(flow);
+  const matches = filterFor(flow, filter);
+  const runs = new Map<string, MutationRunSummary<TInput, TResult>>();
+  let latest: MutationRunSummary<TInput, TResult> | undefined;
+
+  for (const event of events) {
+    // Events carry the flow name, so give flows that share an event store
+    // distinct names (`name`, or a named action function).
+    if (event.flowName !== flowName) {
+      continue;
+    }
+
+    const input = event.input as TInput;
+    let run = runs.get(event.flowId);
+
+    if (!run) {
+      if (!matches(input)) {
+        continue;
+      }
+
+      run = { flowId: event.flowId, status: "pending", input, startedAt: event.timestamp };
+      runs.set(event.flowId, run);
+    }
+
+    if (!isTerminal(event)) {
+      continue;
+    }
+
+    run.settledAt = event.timestamp;
+
+    if (event.type === "flow:success") {
+      run.status = "success";
+      run.result = event.result as TResult;
+    } else {
+      run.status = event.type === "flow:error" ? "error" : "cancelled";
+      run.error = event.error;
+    }
+
+    if (!isMutationSkippedError(event.error)) {
+      latest = run;
+    }
+  }
+
+  const pendingRuns = [...runs.values()].filter((run) => run.status === "pending");
+
+  return {
+    pending: pendingRuns.length > 0,
+    pendingRuns,
+    ...(latest ? { latest } : {}),
+  };
+}

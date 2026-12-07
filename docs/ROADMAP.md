@@ -42,11 +42,11 @@ A Server Action cannot be stopped once it was sent, so no mode aborts a call in 
 
 **Others.** None of them has it built in.
 
-## 4. Mutation state anywhere
+## 4. Mutation state anywhere (done, unreleased)
 
 **Problem.** A spinner on a list row or a "Saving…" badge in the header needs to know whether some mutation is in flight, far from the component that started it.
 
-**Feature.** `useMutationState(flow, { key })` reads the pending runs and the latest outcome of a flow, or of one key, from the event store.
+**Feature.** `useMutationState(flow, { events, key })` reads the pending runs and the latest outcome of a flow, or of one key, from the event store. `key` reuses the flow's concurrency key; `match` filters by input. `getMutationState` gives the same summary outside React.
 
 **Others.** TanStack Query has `useMutationState`. `next-safe-action` does not.
 

@@ -4,3 +4,4 @@ export { useMutationEvents } from "./react/useMutationEvents.js";
 export { useResource } from "./react/useResource.js";
 export { useOptimisticFlow } from "./react/useOptimisticFlow.js";
 export { useFlowForm } from "./react/useFlowForm.js";
+export { useMutationState, type UseMutationStateOptions } from "./react/useMutationState.js";

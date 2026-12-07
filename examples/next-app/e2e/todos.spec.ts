@@ -85,8 +85,14 @@ test("quick clicks on a checkbox send only the first and the last click to the s
     await checkbox.click();
   }
   await expect(checkbox).not.toBeChecked();
+  // useMutationState in another component sees the toggle in flight.
+  const row = page.getByRole("listitem").filter({ has: checkbox });
+  await expect(row.getByRole("status")).toHaveText("Saving…");
+  await expect(page.getByText("Saving toggles: 1 todo")).toBeVisible();
 
   await expect.poll(() => calls, { timeout: 10_000 }).toBe(2);
+  await expect(row.getByRole("status")).toHaveCount(0);
+  await expect(page.getByText("Saving toggles: none")).toBeVisible();
   // Nothing else is sent later.
   await page.waitForTimeout(1_500);
   expect(calls).toBe(2);
