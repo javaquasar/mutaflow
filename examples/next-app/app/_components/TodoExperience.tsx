@@ -1,9 +1,9 @@
 "use client";
 
-import { useFlowForm, useFlowState, useMutationEvents } from "mutaflow/react";
+import { useFlowForm, useFlowState, useMutationEvents, useOptimisticFlow } from "mutaflow/react";
 
 import { events, type ClientTodo } from "../../lib/client-store";
-import { createTodoFlow } from "../../lib/flows";
+import { createTodoFlow, toggleTodoFlow } from "../../lib/flows";
 
 export function TodoExperience({ todos: serverTodos }: { todos: ClientTodo[] }) {
   // serverTodos comes from the Server Component and is refreshed by the
@@ -11,7 +11,10 @@ export function TodoExperience({ todos: serverTodos }: { todos: ClientTodo[] }) 
   // The flow brings createTodo's parse: the form is validated with the shared
   // schema before the flow runs, so an empty title never reaches the server.
   const form = useFlowForm(createTodoFlow, { state: serverTodos, events, retries: 1 });
-  const todos = form.state;
+  // The toggle's optimistic state sits on top of the form's: a new todo and a
+  // checked box both show at once.
+  const toggle = useOptimisticFlow(toggleTodoFlow, form.state, { events });
+  const todos = toggle.state;
   const flowState = useFlowState(events, "createTodoAction");
   const mutationEvents = useMutationEvents(events);
   const titleError = form.fieldErrors.title?.[0];
@@ -89,8 +92,20 @@ export function TodoExperience({ todos: serverTodos }: { todos: ClientTodo[] }) 
               background: todo.pending ? "#eef6ff" : "white",
             }}
           >
-            <strong>{todo.title}</strong>
-            {todo.pending ? <span> (pending)</span> : null}
+            <label style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <input
+                type="checkbox"
+                checked={todo.done}
+                // A todo that is still being created has no server id yet.
+                disabled={todo.pending}
+                aria-label={`Done: ${todo.title}`}
+                onChange={() => {
+                  void toggle.run({ id: todo.id, done: !todo.done });
+                }}
+              />
+              <strong style={{ textDecoration: todo.done ? "line-through" : "none" }}>{todo.title}</strong>
+              {todo.pending ? <span> (pending)</span> : null}
+            </label>
           </li>
         ))}
       </ul>

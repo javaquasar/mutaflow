@@ -2,9 +2,9 @@
 
 import { optimistic } from "mutaflow";
 
-import { createTodoAction } from "../app/actions";
+import { createTodoAction, toggleTodoAction } from "../app/actions";
 import type { ClientTodo } from "./client-store";
-import { createTodo, type CreateTodoInput } from "./todos.mutation";
+import { createTodo, toggleTodo, type CreateTodoInput, type ToggleTodoInput } from "./todos.mutation";
 
 // The name and the contract come from createTodo, so the flow reports exactly
 // the invalidations the server applied.
@@ -17,8 +17,21 @@ export const createTodoFlow = createTodo.client(createTodoAction, {
     item: (input) => ({
       id: `temp:${input.title}`,
       title: input.title,
+      done: false,
       pending: true,
     }),
   }),
   redirect: ({ result }) => `/todos/${result.id}`,
+});
+
+// Next.js sends the Server Actions of a page one at a time, so five quick
+// clicks on a checkbox would mean five calls, one after another. With
+// "latest", only the call in flight and the newest click reach the server;
+// the clicks in between are skipped. Each todo has its own key.
+export const toggleTodoFlow = toggleTodo.client(toggleTodoAction, {
+  concurrency: { mode: "latest", key: (input) => input.id },
+  optimistic: {
+    apply: (todos: ClientTodo[], input: ToggleTodoInput) =>
+      todos.map((todo) => (todo.id === input.id ? { ...todo, done: input.done } : todo)),
+  },
 });

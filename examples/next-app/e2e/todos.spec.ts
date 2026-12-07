@@ -60,3 +60,37 @@ test("a duplicate title comes back from the server as a field error and keeps th
   // The optimistic item was rolled back: the title is listed once.
   await expect(page.getByRole("listitem").filter({ hasText: title })).toHaveCount(1);
 });
+
+test("quick clicks on a checkbox send only the first and the last click to the server", async ({ page }) => {
+  const title = uniqueTitle("Toggle");
+  await page.goto("/");
+  await page.getByPlaceholder("Create a todo through a real server action").fill(title);
+  await page.getByRole("button", { name: "Create todo" }).click();
+  const checkbox = page.getByRole("checkbox", { name: `Done: ${title}` });
+  await expect(checkbox).toBeEnabled();
+  await expect(checkbox).not.toBeChecked();
+
+  // Count the server action calls (POST requests with a Next-Action header).
+  let calls = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.headers()["next-action"]) {
+      calls += 1;
+    }
+  });
+
+  // Four clicks while the first call (400 ms on the server) is in flight:
+  // check, uncheck, check, uncheck. Next.js would send all four, one after
+  // another; the flow's "latest" mode skips the two in the middle.
+  for (let click = 0; click < 4; click += 1) {
+    await checkbox.click();
+  }
+  await expect(checkbox).not.toBeChecked();
+
+  await expect.poll(() => calls, { timeout: 10_000 }).toBe(2);
+  // Nothing else is sent later.
+  await page.waitForTimeout(1_500);
+  expect(calls).toBe(2);
+
+  await page.reload();
+  await expect(page.getByRole("checkbox", { name: `Done: ${title}` })).not.toBeChecked();
+});

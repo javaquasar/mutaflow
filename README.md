@@ -113,6 +113,7 @@ export function Posts({ posts }: { posts: Post[] }) {
 - optimistic resources with rollback and reconcile, typed through `defineResource<T>(key)`
 - typed forms: `useFlowForm` on top of `useActionState`, with Standard Schema parsing and field errors from the client and from next-safe-action
 - a failure protocol for Server Actions: return `actionFailure(...)` so field errors and messages survive production builds, where Next.js hides thrown error messages
+- concurrency per mutation key: queue runs, drop double submits, or keep only the latest (autosave)
 - lifecycle hooks and middleware
 - a bounded mutation event log with sinks: `mutaflow/otel` (one span per run) and `mutaflow/sentry` (breadcrumbs and issues), plus an optional span per server action call with the tags and paths it invalidated
 - `mutaflow/next`, `mutaflow/next/server`, and `mutaflow/next-safe-action`

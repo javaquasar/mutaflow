@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Added
+
+- **`concurrency` on flows**: `"parallel"` (default), `"queue"`, `"drop"` or `"latest"`, optionally per key (`{ mode, key: (input) => input.id }`). `"latest"` keeps only the newest waiting run (quick toggles, autosave), `"drop"` ignores double submits, and `"queue"` runs the actions of one key in order (for actions that are not Server Actions: Next.js already sends those one at a time, but sends every one of them). The optimistic update is shown at once and only the server call waits; no mode aborts a call in flight. Skipped runs end as `cancelled` with a `MutationSkippedError` (`reason: "busy" | "superseded"`, `isMutationSkippedError`) and roll back their optimistic update. `defineMutation(...).client()` takes it too.
+
+### Examples and tooling
+
+- `examples/next-app` has a "done" checkbox per todo, toggled through a flow with `concurrency: "latest"` per todo. Its end-to-end test clicks four times and checks that two calls reach the server and the last click wins.
+
+### Fixed
+
+- **Type checks of flows stay strict next to `defineMutation`.** After `runFlow` (or another function that infers its types from a flow) was called with a `defineMutation(...).client()` flow, TypeScript could stop reporting a mismatched result or optimistic state type for any `FlowDefinition` in the program. `FlowDefinition` now declares the variance of its type parameters.
+- Rolling back a run that has no `rollback` no longer restores its snapshot over the optimistic update of a newer run of the same resource.
+
 ## 0.3.0
 
 One definition per mutation for the server action and the client flow, a helper to use flow contracts with next-safe-action, and server-side tracing. All three packages are released at 0.3.0. Nothing is removed or renamed, so code written for 0.2 keeps working.

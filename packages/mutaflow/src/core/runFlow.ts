@@ -1,5 +1,11 @@
 import { resolveFlowAction } from "./action.js";
 import { isFlowActionError, unwrapActionResult } from "./actionFailure.js";
+import {
+  MutationSkippedError,
+  resolveConcurrency,
+  schedulerFor,
+  type ConcurrencySlot,
+} from "./concurrency.js";
 import { resolveFlowContract } from "./contract.js";
 import type {
   ConsistencyPreset,
@@ -127,6 +133,7 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
 
   let optimisticApplied = false;
   let optimisticSnapshot: unknown;
+  let optimisticValue: unknown;
 
   const abortFromParent = () => controller.abort();
 
@@ -225,6 +232,12 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
         store.set(optimisticTarget, optimisticSnapshot);
       }
     } else if (optimisticApplied) {
+      // Another run changed the resource since (e.g. a newer run of a
+      // "latest" flow): restoring this run's snapshot would erase its update.
+      if (store.get(optimisticTarget) !== optimisticValue) {
+        return false;
+      }
+
       store.set(optimisticTarget, optimisticSnapshot);
     } else {
       return false;
@@ -296,8 +309,22 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
   }
 
   try {
+    let concurrency: ReturnType<typeof resolveConcurrency> = { mode: "parallel", key: "*" };
+
     // Phase 1: preparation. Nothing has reached the server yet.
     try {
+      concurrency = resolveConcurrency(flow.config.concurrency, input);
+
+      // In "drop" mode a busy key skips the run before anything is shown.
+      if (concurrency.mode === "drop" && schedulerFor(flow.config).isBusy(concurrency.key)) {
+        return await settleWithError(new MutationSkippedError("busy", concurrency.key), {
+          attempt: 1,
+          attempts: 0,
+          cancelled: true,
+          rolledBack: false,
+        });
+      }
+
       // Only await when a hook exists, so optimistic state is applied synchronously
       // within the runFlow() call when there is nothing to wait for.
       if (flow.config.beforeRun) {
@@ -325,7 +352,7 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
         });
       } else if (store && optimisticTarget && optimistic?.apply) {
         optimisticSnapshot = store.get(optimisticTarget);
-        const optimisticValue = optimistic.apply(optimisticSnapshot, input);
+        optimisticValue = optimistic.apply(optimisticSnapshot, input);
         store.set(optimisticTarget, optimisticValue);
         optimisticApplied = true;
 
@@ -348,52 +375,76 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
     // Phase 2: the action. Only this phase is retried and rolled back.
     let attempts = 0;
     let data!: TResult;
+    let slot: ConcurrencySlot | undefined;
 
-    for (;;) {
-      attempts += 1;
-      const attempt = attempts;
+    if (concurrency.mode !== "parallel") {
+      // The optimistic state is already shown; the action waits for its turn.
+      slot = schedulerFor(flow.config).acquire(concurrency.mode, concurrency.key, controller.signal);
 
       try {
-        if (controller.signal.aborted) {
-          throw createAbortError();
-        }
-
-        data = await runWithMiddleware(
-          flow.config.middleware ?? [],
-          contextFor(attempt),
-          // A returned `actionFailure(...)` becomes a thrown FlowActionError here,
-          // so middleware and the rest of the run see it as a failure.
-          async () => unwrapActionResult(await action(input, {
-            flowId,
-            attempt,
-            signal: controller.signal,
-          })),
-        );
-        break;
+        await slot.ready;
       } catch (error) {
-        const cancelled = controller.signal.aborted || isAbortError(error);
-
-        // Expected failures (validation, conflicts) would fail the same way again.
-        if (!cancelled && attempt <= retries && !isFlowActionError(error)) {
-          emit({
-            type: "flow:retrying",
-            attempt,
-            stage: "running",
-            error,
-            target: optimisticTarget,
-          });
-          continue;
-        }
-
-        const rolledBack = rollbackOptimistic(error, cancelled, attempt);
+        const rolledBack = rollbackOptimistic(error, true, 1);
 
         return await settleWithError(error, {
-          attempt,
-          attempts,
-          cancelled,
+          attempt: 1,
+          attempts: 0,
+          cancelled: true,
           rolledBack,
         });
       }
+    }
+
+    try {
+      for (;;) {
+        attempts += 1;
+        const attempt = attempts;
+
+        try {
+          if (controller.signal.aborted) {
+            throw createAbortError();
+          }
+
+          data = await runWithMiddleware(
+            flow.config.middleware ?? [],
+            contextFor(attempt),
+            // A returned `actionFailure(...)` becomes a thrown FlowActionError here,
+            // so middleware and the rest of the run see it as a failure.
+            async () => unwrapActionResult(await action(input, {
+              flowId,
+              attempt,
+              signal: controller.signal,
+            })),
+          );
+          break;
+        } catch (error) {
+          const cancelled = controller.signal.aborted || isAbortError(error);
+
+          // Expected failures (validation, conflicts) would fail the same way again.
+          if (!cancelled && attempt <= retries && !isFlowActionError(error)) {
+            emit({
+              type: "flow:retrying",
+              attempt,
+              stage: "running",
+              error,
+              target: optimisticTarget,
+            });
+            continue;
+          }
+
+          const rolledBack = rollbackOptimistic(error, cancelled, attempt);
+
+          return await settleWithError(error, {
+            attempt,
+            attempts,
+            cancelled,
+            rolledBack,
+          });
+        }
+      }
+    } finally {
+      // The server call has settled: the next run with this key may start.
+      slot?.release();
     }
 
     // Phase 3: post-success processing. The mutation is already committed on

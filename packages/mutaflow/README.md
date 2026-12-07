@@ -133,6 +133,107 @@ const form = useFlowForm(createTodoFlow, { state: todos });
 - The flow brings the schema's `parse`, so `useFlowForm` needs only the server data.
 - The server validates the parsed value, so schema transforms must give the same result twice (`trim()` does).
 
+## Concurrent Runs
+
+By default every run of a flow calls its action at once. Set `concurrency`, optionally per key, to decide which runs reach the server:
+
+```ts
+export const toggleTodoFlow = createFlow({
+  name: "toggleTodo",
+  action: createServerActionAdapter(toggleTodoAction),
+  concurrency: { mode: "latest", key: (input) => input.id },
+});
+```
+
+| Mode | What happens | Use it for |
+|---|---|---|
+| `"parallel"` (default) | every run calls its action at once | independent mutations |
+| `"latest"` | one call at a time; of the runs waiting, only the newest is kept | toggles clicked quickly, autosave, filters as you type |
+| `"drop"` | a run is skipped while one with the same key is in flight | double clicks on "Create" or "Pay" |
+| `"queue"` | runs with the same key call the action one after another, in order | actions that are not Server Actions (`fetch`, route handlers) and must not overlap |
+
+**With Server Actions.** Next.js already sends the Server Actions of a page one at a time, in order. So they never overlap, but nothing is skipped either: five quick clicks are five calls, each waiting for the one before. `"latest"` and `"drop"` decide which of those calls are worth making. `"queue"` adds nothing for Server Actions; it is for other actions.
+
+- The optimistic update is shown at once; only the server call waits for its turn.
+- A Server Action cannot be stopped once it was sent, so no mode aborts a call in flight.
+- A skipped run ends as `cancelled` with a `MutationSkippedError` (`reason` is `"busy"` or `"superseded"`), and its optimistic update is rolled back. `isMutationSkippedError(result.error)` tells it apart from a cancellation by the user.
+- Runs are scheduled per flow across all components, and runs with different keys never wait for each other.
+- `defineMutation(...).client(action, { concurrency })` takes the same option.
+- `useFlowForm` submissions of one form are already queued by React's `useActionState`; `concurrency` coordinates runs across forms and components.
+
+### Recipe: a checkbox clicked quickly (`latest`)
+
+Four quick clicks on a checkbox: Next.js would send four calls, one after another. With `latest` per todo, only the call in flight and the newest click reach the server, and the end state is the last click. Other todos do not wait. This is the toggle in [`examples/next-app`](https://github.com/javaquasar/mutaflow/tree/main/examples/next-app); its end-to-end test clicks four times and counts two calls:
+
+```ts
+// lib/flows.ts
+export const toggleTodoFlow = toggleTodo.client(toggleTodoAction, {
+  concurrency: { mode: "latest", key: (input) => input.id },
+  optimistic: {
+    apply: (todos: Todo[], input: ToggleTodoInput) =>
+      todos.map((todo) => (todo.id === input.id ? { ...todo, done: input.done } : todo)),
+  },
+});
+
+// component: the checkbox reads the optimistic state, so every click flips the latest value
+const toggle = useOptimisticFlow(toggleTodoFlow, todos);
+<input type="checkbox" checked={todo.done} onChange={() => toggle.run({ id: todo.id, done: !todo.done })} />
+```
+
+### Recipe: a payment button (`drop`)
+
+A second click while the first payment is in flight is skipped before anything is shown, and the server is called once:
+
+```tsx
+const payFlow = createFlow({
+  name: "payOrder",
+  action: createServerActionAdapter(payOrderAction),
+  concurrency: { mode: "drop", key: (input) => input.orderId },
+});
+
+function PayButton({ orderId }: { orderId: string }) {
+  const pay = useFlow(payFlow);
+
+  async function onClick() {
+    const result = await pay.run({ orderId });
+
+    if (result.status === "cancelled" && isMutationSkippedError(result.error)) {
+      return; // a payment for this order is already on its way
+    }
+    // handle success or failure as usual
+  }
+
+  return <button onClick={onClick} disabled={pay.pending}>{pay.pending ? "Paying..." : "Pay"}</button>;
+}
+```
+
+`disabled={pay.pending}` covers clicks in this component; `drop` also covers a second button for the same order elsewhere on the page, and clicks that land before React re-renders.
+
+### Recipe: autosave (`latest`)
+
+Every keystroke starts a run, but the server sees at most one call in flight and one waiting, always with the newest text:
+
+```tsx
+const saveNoteFlow = createFlow({
+  name: "saveNote",
+  action: createServerActionAdapter(saveNoteAction),
+  concurrency: { mode: "latest", key: (input) => input.noteId },
+});
+
+function NoteEditor({ note }: { note: Note }) {
+  const save = useFlow(saveNoteFlow);
+
+  return (
+    <>
+      <textarea defaultValue={note.text} onChange={(event) => save.run({ noteId: note.id, text: event.target.value })} />
+      <span>{save.pending ? "Saving..." : "Saved"}</span>
+    </>
+  );
+}
+```
+
+Typing "hello" while the first save is in flight sends "h", then "hello": the runs for "he", "hel" and "hell" end as `cancelled` with `reason: "superseded"` and never reach the server.
+
 ## Why Mutaflow
 
 Mutaflow is aimed at teams that like Server Actions but do not want mutation logic to dissolve into ad hoc glue code.
@@ -175,6 +276,7 @@ The two libraries solve different halves of a mutation, and they work together.
 | Optimistic updates | `useOptimisticAction` with an `updateFn` | `useOptimisticFlow` on server data, or a resource store with rollback and reconcile |
 | Forms | through its react-hook-form adapter | `useFlowForm` on `useActionState`: schema parsing in the form, field errors from the client and the server |
 | Retries and cancellation | no | yes, per flow |
+| Concurrent runs of one mutation | no | `concurrency`: queue, drop or keep the latest run, per key |
 | Cache invalidation | you call `revalidateTag` / `revalidatePath` in the action | declared once in a contract and applied by the server action; the client flow reports what was invalidated |
 | One definition for server and client | no | `defineMutation` (experimental): name, schema and contract shared by both sides |
 | Lifecycle hooks | `onExecute`, `onSuccess`, `onError`, `onSettled` | `beforeRun`, `onSuccess`, `afterSuccess`, `onError`, `onSettled`, plus client middleware and an event log |
