@@ -209,6 +209,8 @@ function PayButton({ orderId }: { orderId: string }) {
 
 `disabled={pay.pending}` covers clicks in this component; `drop` also covers a second button for the same order elsewhere on the page, and clicks that land before React re-renders.
 
+`drop` stops double clicks. A retry after a lost response and a second tab need the server: see [Idempotent Retries](#idempotent-retries). The payment page in [`examples/next-app`](https://github.com/javaquasar/mutaflow/tree/main/examples/next-app) (`/pay/[orderId]`) puts the three together, with end-to-end tests for each case.
+
 ### Recipe: autosave (`latest`)
 
 Every keystroke starts a run, but the server sees at most one call in flight and one waiting, always with the newest text:
@@ -269,9 +271,28 @@ What the server does with a call that has a mutation id:
 
 - A new run (a new click or submit) has a new id; only the attempts of one run share it. Pass `mutationId` to `runFlow` to choose it.
 - Calls without an id (a plain `action(input)`) run as before.
-- `createMemoryIdempotencyStore()` is for development, tests and a single server. With several instances, implement `IdempotencyStore` (`claim`, `get`, `complete`, `release`) over Redis or a table; `claim` must be atomic, e.g. Redis `SET key value NX PX ttl`.
+- `createMemoryIdempotencyStore()` is for development, tests and a single server. With several instances, use the Redis store below, or implement `IdempotencyStore` (`claim`, `get`, `complete`, `release`) over a table; `claim` must be atomic. Check your own store with `idempotencyStoreConformance` from `@mutaflow/testkit`.
 - `withFlowContract` takes the same option. With `createServerActionAdapter`, pass `forwardContext: true` to send the id.
 - The result is stored as returned by the handler, so a store that serializes it must keep it the same as the Server Action response would (JSON-like data).
+
+### Redis
+
+`mutaflow/redis` keeps the ids in Redis, shared by every server instance. Pass the client your app already uses; mutaflow does not depend on one:
+
+```ts
+// lib/idempotency.ts (server)
+import { Redis } from "ioredis"; // or: import { createClient } from "redis"
+import { createRedisIdempotencyStore } from "mutaflow/redis";
+
+export const idempotencyStore = createRedisIdempotencyStore(new Redis(process.env.REDIS_URL!), {
+  prefix: "myapp:", // optional
+});
+```
+
+- Works with ioredis (`Redis`, `Cluster`) and node-redis (`createClient()`, v4 or later). For any other client, pass a function that sends a raw command: `createRedisIdempotencyStore((args) => client.sendCommand(args))`; for a node-redis cluster, `(args) => cluster.sendCommand(args[1], false, args)`.
+- `claim` is `SET key value NX PX ttl`: of two calls with the same id, on any instances, one runs the handler. `complete` is `SET ... PX ttl`, `release` is `DEL`.
+- Results are stored as JSON, which turns a `Date` into a string. Return JSON-like data from mutations, or pass `serializer: { stringify: superjson.stringify, parse: superjson.parse }`.
+- Checked in CI against Redis 6.2 and 8 and Valkey 8, with ioredis and node-redis.
 
 ## Undo Window
 
@@ -456,6 +477,7 @@ Mutaflow centralizes that behavior in flow definitions and gives you a more insp
 - `mutaflow/next-safe-action`
 - `mutaflow/otel`: OpenTelemetry sink for the mutation event log
 - `mutaflow/sentry`: Sentry sink for the mutation event log
+- `mutaflow/redis`: idempotency store in Redis, for ioredis and node-redis
 
 ## Ecosystem
 

@@ -13,6 +13,7 @@ A full App Router example for Mutaflow.
 - a reusable invalidation registry built on `mutaflow/next`
 - `consistency.immediate(...)` for read-your-own-writes behavior
 - event-driven mutation tracking and a richer devtools panel
+- a payment that charges once, at `/pay/<any order id>` ([app/pay/[orderId]](app/pay/[orderId]), [app/payment-actions.ts](app/payment-actions.ts)): `drop` concurrency for double clicks, `idempotency` for a retry after a lost response (or one that arrives while the first call still runs), and a check of the order for a second tab. The fake card processor in [lib/payments.ts](lib/payments.ts) charges every call it gets, and the page shows the charge count
 
 ## Files to start with
 
@@ -32,6 +33,23 @@ npm run dev
 ```
 
 Then open `http://localhost:3000`.
+
+Mutation ids for idempotent retries are kept in memory. To keep them in Redis, as an app with several server instances must, set `REDIS_URL` ([lib/idempotency.ts](lib/idempotency.ts)):
+
+```powershell
+docker run -d -p 6379:6379 redis:8-alpine
+$env:REDIS_URL = "redis://localhost:6379"
+npm run dev
+```
+
+## End-to-end tests
+
+```powershell
+npm run build
+npm run test:e2e
+```
+
+CI runs them with `REDIS_URL` set.
 
 ## Notes
 

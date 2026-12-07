@@ -12,9 +12,22 @@ npm run build
 
 ## Repository Structure
 
-- `packages/mutaflow`: publishable package
+- `packages/mutaflow`, `packages/devtools`, `packages/testkit`: the published packages
+- `api`: reports of their public API (generated)
 - `mutaflow`: product notes and planning docs
 - `examples/basic`: small usage example
+
+## Checks
+
+```powershell
+npm test               # build, runtime and node:test suites
+npm run typecheck      # packages and type-level tests
+npm run test:security  # the security tests that gate releases
+npm run api:check      # the public API matches api/
+```
+
+- `npm run test:redis` runs the Redis store against a real server when `REDIS_URL` is set (`docker run -d -p 6379:6379 redis:8-alpine`), and against a simulated one otherwise.
+- A change to the public API fails `api:check`. If it is intended, run `npm run api:update` and commit `api/` with the change; reviewers read the diff there.
 
 ## Guidelines
 

@@ -1,0 +1,178 @@
+import type { IdempotencyRecord, IdempotencyStore } from "./next/server/idempotency.js";
+
+export type { IdempotencyRecord, IdempotencyStore } from "./next/server/idempotency.js";
+
+/** Sends one Redis command, e.g. `["SET", key, value, "NX", "PX", "60000"]`, and returns its reply. */
+export type RedisCommand = (args: [string, ...string[]]) => Promise<unknown>;
+
+/** An [ioredis](https://github.com/redis/ioredis) client, `Redis` or `Cluster`. */
+export type IoRedisLike = {
+  call: (command: string, ...args: string[]) => Promise<unknown>;
+};
+
+/**
+ * A [node-redis](https://github.com/redis/node-redis) client (`createClient()`), v4 or later. A cluster
+ * client sends commands with a key first: pass `(args) => cluster.sendCommand(args[1], false, args)`.
+ */
+export type NodeRedisLike = {
+  sendCommand: (args: string[]) => Promise<unknown>;
+};
+
+/**
+ * A Redis client for `createRedisIdempotencyStore`: ioredis, node-redis, or a
+ * `RedisCommand` function for any other client that can send a raw command.
+ */
+export type RedisClientLike = IoRedisLike | NodeRedisLike | RedisCommand;
+
+/** Turns records into strings and back. `superjson` fits: `{ stringify: superjson.stringify, parse: superjson.parse }`. */
+export type RedisSerializer = {
+  stringify(value: unknown): string;
+  parse(text: string): unknown;
+};
+
+export type RedisIdempotencyStoreOptions = {
+  /** Put in front of every key, e.g. `"myapp:"`. Keys already start with `mutaflow:<mutation name>:`. */
+  prefix?: string;
+  /**
+   * How results are stored. Default: JSON, which turns a `Date` into a string
+   * and drops `undefined`; a replayed result then differs from the first one.
+   * Pass `superjson` (or return plain JSON from mutations) if that matters.
+   */
+  serializer?: RedisSerializer;
+};
+
+function toCommand(client: RedisClientLike): RedisCommand {
+  // Not `{ command }`: ioredis and node-redis clients have a `command` method, Redis COMMAND.
+  if (typeof client === "function") {
+    return client;
+  }
+
+  // ioredis also has a `sendCommand`, with another signature: check `call` first.
+  if ("call" in client && typeof client.call === "function") {
+    const io = client;
+    return ([command, ...args]) => io.call(command, ...args);
+  }
+
+  if ("sendCommand" in client && typeof client.sendCommand === "function") {
+    const node = client;
+    return (args) => node.sendCommand(args);
+  }
+
+  throw new TypeError(
+    "createRedisIdempotencyStore: pass an ioredis or node-redis client, or a function (args) => Promise<reply>.",
+  );
+}
+
+function replyText(reply: unknown): string | undefined {
+  if (reply === null || reply === undefined) {
+    return undefined;
+  }
+
+  if (typeof reply === "string") {
+    return reply;
+  }
+
+  // Clients configured to return buffers.
+  if (reply instanceof Uint8Array) {
+    return new TextDecoder().decode(reply);
+  }
+
+  throw new TypeError(`createRedisIdempotencyStore: unexpected Redis reply ${typeof reply}.`);
+}
+
+function isRecord(value: unknown): value is IdempotencyRecord {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+
+  const record = value as { state?: unknown; fingerprint?: unknown };
+  return (record.state === "pending" || record.state === "done") && typeof record.fingerprint === "string";
+}
+
+function ttl(ttlMs: number): string {
+  if (!Number.isFinite(ttlMs) || ttlMs < 1) {
+    throw new RangeError(`createRedisIdempotencyStore: ttlMs must be a positive number, got ${ttlMs}.`);
+  }
+
+  return String(Math.ceil(ttlMs));
+}
+
+/** How many times `claim` retries when the key it found expires before it reads it. */
+const CLAIM_ATTEMPTS = 5;
+
+/**
+ * An `IdempotencyStore` in Redis, shared by every server instance. `claim` is
+ * `SET key value NX PX ttl`, which Redis runs atomically, so of two requests
+ * with the same mutation id only one runs the mutation.
+ *
+ * ```ts
+ * import Redis from "ioredis";
+ * import { createRedisIdempotencyStore } from "mutaflow/redis";
+ *
+ * export const idempotencyStore = createRedisIdempotencyStore(new Redis(redisUrl));
+ * ```
+ *
+ * The package does not depend on a Redis client: pass the one your app uses.
+ */
+export function createRedisIdempotencyStore(
+  client: RedisClientLike,
+  options: RedisIdempotencyStoreOptions = {},
+): IdempotencyStore {
+  const command = toCommand(client);
+  const prefix = options.prefix ?? "";
+  const serializer = options.serializer ?? JSON;
+
+  function decode(key: string, text: string | undefined): IdempotencyRecord | undefined {
+    if (text === undefined) {
+      return undefined;
+    }
+
+    let value: unknown;
+
+    try {
+      value = serializer.parse(text);
+    } catch (error) {
+      throw new Error(`createRedisIdempotencyStore: cannot parse the record at ${prefix}${key}.`, { cause: error });
+    }
+
+    if (!isRecord(value)) {
+      throw new Error(`createRedisIdempotencyStore: ${prefix}${key} does not hold a mutaflow idempotency record.`);
+    }
+
+    return value;
+  }
+
+  async function get(key: string) {
+    return decode(key, replyText(await command(["GET", prefix + key])));
+  }
+
+  return {
+    async claim(key, fingerprint, ttlMs) {
+      const value = serializer.stringify({ state: "pending", fingerprint } satisfies IdempotencyRecord);
+
+      for (let attempt = 0; attempt < CLAIM_ATTEMPTS; attempt += 1) {
+        const reply = await command(["SET", prefix + key, value, "NX", "PX", ttl(ttlMs)]);
+
+        if (replyText(reply) === "OK") {
+          return undefined;
+        }
+
+        const existing = await get(key);
+
+        if (existing) {
+          return existing;
+        }
+        // The key expired or was released between SET and GET: try again.
+      }
+
+      throw new Error(`createRedisIdempotencyStore: could not claim ${prefix}${key}; it keeps changing.`);
+    },
+    get,
+    async complete(key, record, ttlMs) {
+      await command(["SET", prefix + key, serializer.stringify(record), "PX", ttl(ttlMs)]);
+    },
+    async release(key) {
+      await command(["DEL", prefix + key]);
+    },
+  };
+}
