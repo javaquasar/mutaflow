@@ -21,7 +21,14 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./contracts": {
+      "types": "./dist/contracts-cli.d.ts",
+      "import": "./dist/contracts-cli.js"
     }
+  },
+  "bin": {
+    "mutaflow-contracts": "./dist/cli.js"
   },
   "files": [
     "dist",

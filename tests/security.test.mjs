@@ -178,7 +178,7 @@ test("events sent to logs, OpenTelemetry and Sentry leave out input and result b
 
 const ALLOWED_PACKAGE_FILES = /^(package\.json|README\.md|LICENSE|dist\/.+\.(js|d\.ts|js\.map|d\.ts\.map))$/;
 
-for (const pkg of ["mutaflow", "devtools", "testkit"]) {
+for (const pkg of ["mutaflow", "devtools", "testkit", "eslint-plugin"]) {
   test(`the published ${pkg} package contains only built code, docs and the license`, () => {
     const cwd = join(root, "packages", pkg);
     const output = execFileSync(process.platform === "win32" ? "npm.cmd" : "npm", ["pack", "--dry-run", "--json"], {
@@ -215,7 +215,7 @@ test("the built code does not evaluate strings as code or read secrets from the 
     [/dangerouslySetInnerHTML/, "dangerouslySetInnerHTML"],
   ];
 
-  for (const pkg of ["mutaflow", "devtools", "testkit"]) {
+  for (const pkg of ["mutaflow", "devtools", "testkit", "eslint-plugin"]) {
     const dist = join(root, "packages", pkg, "dist");
     for (const file of listFiles(dist).filter((path) => path.endsWith(".js"))) {
       const source = readFileSync(file, "utf8");

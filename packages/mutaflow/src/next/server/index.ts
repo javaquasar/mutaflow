@@ -19,6 +19,8 @@ import {
 } from "../../otel.js";
 import type { ConsistencyPreset, FlowContract, InvalidateEntry } from "../../types.js";
 import type { ServerActionContext } from "../adapters.js";
+import type { BatchAction, BatchItemResult } from "../batch.js";
+import type { AuditEntry, RateLimiter } from "./guards.js";
 import type { Mutation } from "../mutation.js";
 import {
   fingerprintInput,
@@ -26,6 +28,7 @@ import {
   type IdempotencyOptions,
 } from "./idempotency.js";
 
+export { createMemoryRateLimiter, type AuditEntry, type RateLimiter, type RateLimitResult } from "./guards.js";
 export {
   createMemoryIdempotencyStore,
   fingerprintInput,
@@ -249,7 +252,63 @@ export type FlowContractActionOptions<TInput = any> = ApplyFlowContractOptions &
    * not a conflict with its own change.
    */
   precondition?: MutationPrecondition<TInput>;
+  /**
+   * Checks that the caller may run this mutation, after validation and
+   * before the precondition and the handler. Return `false` for a failure
+   * with code `"forbidden"`, or an `ActionFailure` of your own.
+   */
+  authorize?: (input: TInput, context: ServerActionContext | undefined) =>
+    | boolean
+    | ActionFailure<any>
+    | Promise<boolean | ActionFailure<any>>;
+  /**
+   * Allows `limit` calls per `windowMs` for each key, e.g. per user. A call
+   * over the limit is answered with code `"rate_limited"` and `retryAfterMs`,
+   * before anything else runs.
+   */
+  rateLimit?: MutationRateLimit<TInput>;
+  /**
+   * Writes one entry per call: the action, the mutation id, how it ended and
+   * how long it took. Input is left out unless `input` picks a part of it.
+   * A `write` that throws is logged and does not change the answer.
+   */
+  audit?: {
+    write: (entry: AuditEntry) => void | Promise<void>;
+    input?: (input: TInput) => unknown;
+  };
+  /**
+   * Sends the invalidations of each successful call to other users' browsers,
+   * e.g. `hub.publish` of `createInvalidationHub` from `mutaflow/realtime`.
+   * Called once per mutation: not again for a replayed retry. A broadcast that
+   * throws is logged and does not change the answer.
+   */
+  broadcast?: (message: { action: string; invalidations: InvalidateEntry[]; mutationId?: string }) => void | Promise<void>;
 };
+
+export type MutationRateLimit<TInput> = {
+  limiter: RateLimiter;
+  limit: number;
+  windowMs: number;
+  /** Whose calls are counted together, e.g. `async () => (await auth()).userId`. */
+  key: (input: TInput, context: ServerActionContext | undefined) => string | Promise<string>;
+};
+
+/** Runs `authorize`: a failure to return, or undefined to go on. */
+async function checkAuthorization<TInput>(
+  authorize: NonNullable<FlowContractActionOptions<TInput>["authorize"]>,
+  input: TInput,
+  context: ServerActionContext | undefined,
+): Promise<ActionFailure<TInput> | undefined> {
+  const verdict = await authorize(input, context);
+
+  if (verdict === true) {
+    return undefined;
+  }
+
+  return isActionFailure(verdict)
+    ? (verdict as ActionFailure<TInput>)
+    : actionFailure<TInput>({ code: "forbidden", message: "You are not allowed to do this." });
+}
 
 const DEFAULT_IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_IDEMPOTENCY_WAIT_MS = 10_000;
@@ -376,17 +435,22 @@ export async function applyFlowContract<TInput, TResult>(
  */
 export function withFlowContract<TInput, TResult>(
   contract: FlowContract<TInput, TResult>,
-  action: (input: TInput) => Promise<TResult | ActionFailure<any>>,
+  action: (input: TInput, context: ServerActionContext | undefined) => Promise<TResult | ActionFailure<any>>,
   bindings: NextCacheBindings,
   options: FlowContractActionOptions<TInput> = {},
 ): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>> {
   const name = options.name || action.name || "serverAction";
-  const { precondition } = options;
-  const guarded = precondition
-    ? async (input: TInput) => (await checkPrecondition(precondition, input)) ?? action(input)
-    : action;
+  const { precondition, authorize, rateLimit, audit } = options;
+  // The context is passed only when the call has one: `action(input)` stays a one-argument call.
+  const call = (input: TInput, context: ServerActionContext | undefined) =>
+    context === undefined ? (action as (input: TInput) => ReturnType<typeof action>)(input) : action(input, context);
+  // authorize, then precondition, then the action.
+  const guarded = async (input: TInput, context: ServerActionContext | undefined) =>
+    (authorize ? await checkAuthorization(authorize, input, context) : undefined)
+    ?? (precondition ? await checkPrecondition(precondition, input) : undefined)
+    ?? call(input, context);
 
-  async function succeed(span: OtelSpanLike | undefined, input: TInput, result: TResult) {
+  async function succeed(span: OtelSpanLike | undefined, input: TInput, result: TResult, fresh?: { mutationId: string | undefined }) {
     const summary = await applyFlowContract(contract, input, result, bindings, options);
 
     span?.setAttributes(compactAttributes({
@@ -402,6 +466,18 @@ export function withFlowContract<TInput, TResult>(
       await options.onApplied?.(summary);
     }
 
+    if (fresh && options.broadcast && summary.invalidations.length > 0) {
+      try {
+        await options.broadcast({
+          action: name,
+          invalidations: summary.invalidations,
+          ...(fresh.mutationId ? { mutationId: fresh.mutationId } : {}),
+        });
+      } catch (error) {
+        console.error("[mutaflow] broadcast failed", error);
+      }
+    }
+
     return result;
   }
 
@@ -411,11 +487,11 @@ export function withFlowContract<TInput, TResult>(
   }
 
   /** Runs the action; `ok` tells whether the mutation happened. */
-  async function execute(span: OtelSpanLike | undefined, input: TInput) {
+  async function execute(span: OtelSpanLike | undefined, input: TInput, context: ServerActionContext | undefined) {
     let result: TResult | ActionFailure<any>;
 
     try {
-      result = await guarded(input);
+      result = await guarded(input, context);
     } catch (error) {
       // Returned, not thrown: Next.js hides the message of thrown errors in production.
       if (isFlowActionError(error)) {
@@ -430,7 +506,7 @@ export function withFlowContract<TInput, TResult>(
       return { ok: false as const, value: fail(span, result) };
     }
 
-    return { ok: true as const, value: await succeed(span, input, result as TResult) };
+    return { ok: true as const, value: await succeed(span, input, result as TResult, { mutationId: readMutationId(context) }) };
   }
 
   async function executeOnce(
@@ -438,6 +514,8 @@ export function withFlowContract<TInput, TResult>(
     input: TInput,
     mutationId: string,
     idempotency: IdempotencyOptions<TInput>,
+    context: ServerActionContext | undefined,
+    callState: { replayed: boolean },
   ): Promise<TResult | ActionFailure<TInput>> {
     const { store } = idempotency;
     const ttlMs = idempotency.ttlMs ?? DEFAULT_IDEMPOTENCY_TTL_MS;
@@ -459,6 +537,7 @@ export function withFlowContract<TInput, TResult>(
 
     if (record) {
       span?.setAttributes({ "mutaflow.idempotency": "replayed" });
+      callState.replayed = record.fingerprint === fingerprint && record.state === "done";
 
       if (record.fingerprint !== fingerprint) {
         return fail(span, actionFailure({
@@ -484,7 +563,7 @@ export function withFlowContract<TInput, TResult>(
     let outcome: Awaited<ReturnType<typeof execute>>;
 
     try {
-      outcome = await execute(span, input);
+      outcome = await execute(span, input, context);
     } catch (error) {
       await store.release(key);
       throw error;
@@ -499,15 +578,72 @@ export function withFlowContract<TInput, TResult>(
     return outcome.value;
   }
 
+  async function writeAudit(entry: AuditEntry) {
+    try {
+      await audit?.write(entry);
+    } catch (error) {
+      console.error("[mutaflow] audit write failed", error);
+    }
+  }
+
+  async function guardedCall(
+    span: OtelSpanLike | undefined,
+    input: TInput,
+    context: ServerActionContext | undefined,
+    callState: { replayed: boolean },
+  ): Promise<TResult | ActionFailure<TInput>> {
+    if (rateLimit) {
+      const key = `mutaflow:rate:${name}:${await rateLimit.key(input, context)}`;
+      const verdict = await rateLimit.limiter.hit(key, rateLimit.limit, rateLimit.windowMs);
+
+      if (!verdict.allowed) {
+        return fail(span, actionFailure({
+          code: "rate_limited",
+          message: "Too many requests. Try again in a moment.",
+          retryAfterMs: verdict.retryAfterMs,
+        }));
+      }
+    }
+
+    const mutationId = options.idempotency ? readMutationId(context) : undefined;
+
+    if (options.idempotency && mutationId) {
+      return executeOnce(span, input, mutationId, options.idempotency, context, callState);
+    }
+
+    return (await execute(span, input, context)).value;
+  }
+
   return function flowContractAction(input: TInput, context?: ServerActionContext): Promise<TResult | ActionFailure<TInput>> {
     return traceServerAction(options.tracer, name, async (span) => {
-      const mutationId = options.idempotency ? readMutationId(context) : undefined;
-
-      if (options.idempotency && mutationId) {
-        return executeOnce(span, input, mutationId, options.idempotency);
+      if (!audit) {
+        return guardedCall(span, input, context, { replayed: false });
       }
 
-      return (await execute(span, input)).value;
+      const startedAt = Date.now();
+      const callState = { replayed: false };
+      const base = {
+        action: name,
+        ...(readMutationId(context) ? { mutationId: readMutationId(context) } : {}),
+        at: new Date(startedAt).toISOString(),
+        ...(typeof context?.traceparent === "string" ? { traceparent: context.traceparent } : {}),
+        ...(audit.input ? { input: audit.input(input) } : {}),
+      };
+
+      try {
+        const result = await guardedCall(span, input, context, callState);
+        const failed = isActionFailure(result);
+        await writeAudit({
+          ...base,
+          outcome: failed ? "failure" : callState.replayed ? "replayed" : "success",
+          ...(failed && result.code ? { code: result.code } : {}),
+          durationMs: Date.now() - startedAt,
+        });
+        return result;
+      } catch (error) {
+        await writeAudit({ ...base, outcome: "error", durationMs: Date.now() - startedAt });
+        throw error;
+      }
     }, { traceparent: context?.traceparent, continueTrace: options.continueTrace });
   };
 }
@@ -532,22 +668,26 @@ export function withFlowContract<TInput, TResult>(
  */
 export function createMutationAction<TInput, TResult>(
   mutation: Mutation<TInput, TResult>,
-  handler: (input: TInput) => Promise<TResult | ActionFailure<any>>,
+  /** Gets the validated input, and the context of the call: its `mutationId`, e.g. for a saga. */
+  handler: (input: TInput, context: ServerActionContext | undefined) => Promise<TResult | ActionFailure<any>>,
   bindings: NextCacheBindings,
   options: FlowContractActionOptions<TInput> = {},
 ): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>> {
   const schema = mutation.input;
-  const { precondition, ...contractOptions } = options;
+  const { precondition, authorize, ...contractOptions } = options;
   const expected = precondition?.expected ?? mutation.version?.read;
   // Checked on the validated input, right before the handler.
-  const guardedHandler = precondition
-    ? async (input: TInput) =>
-      (await checkPrecondition({ ...precondition, ...(expected ? { expected } : {}) }, input)) ?? handler(input)
-    : handler;
+  const callHandler = (input: TInput, context: ServerActionContext | undefined) =>
+    context === undefined ? (handler as (input: TInput) => ReturnType<typeof handler>)(input) : handler(input, context);
+  // On the validated input: authorize, then precondition, then the handler.
+  const guardedHandler = async (input: TInput, context: ServerActionContext | undefined) =>
+    (authorize ? await checkAuthorization(authorize, input, context) : undefined)
+    ?? (precondition ? await checkPrecondition({ ...precondition, ...(expected ? { expected } : {}) }, input) : undefined)
+    ?? callHandler(input, context);
 
-  async function validated(input: TInput): Promise<TResult | ActionFailure<any>> {
+  async function validated(input: TInput, context: ServerActionContext | undefined): Promise<TResult | ActionFailure<any>> {
     if (!schema) {
-      return guardedHandler(input);
+      return guardedHandler(input, context);
     }
 
     const result = await schema["~standard"].validate(input);
@@ -563,10 +703,64 @@ export function createMutationAction<TInput, TResult>(
       });
     }
 
-    return guardedHandler(result.value);
+    return guardedHandler(result.value, context);
   }
 
   return withFlowContract(mutation.contract, validated, bindings, { name: mutation.name, ...contractOptions });
+}
+
+export type BatchActionOptions = {
+  /** The most calls one batch may carry; a larger batch is refused. Default: 50. */
+  maxItems?: number;
+  /** Called when an action throws, with its name. The call is answered without the error message. */
+  onError?: (error: unknown, name: string) => void | Promise<void>;
+};
+
+/**
+ * The server action behind `createActionBatcher`: runs the calls of a batch
+ * one after another, in order, each through its own action, so each keeps its
+ * validation, precondition, idempotency and invalidations.
+ *
+ * ```ts
+ * "use server";
+ * export const todoBatch = createBatchAction({ renameTodo: renameTodoAction, toggleTodo: toggleTodoAction });
+ * ```
+ *
+ * The calls are not one transaction: a failure of one does not undo the
+ * others. Names not in the map are answered with `actionFailure` code
+ * `"unknown_action"`.
+ */
+export function createBatchAction(
+  actions: Record<string, (input: any, context?: ServerActionContext) => Promise<unknown>>,
+  options: BatchActionOptions = {},
+): BatchAction {
+  const maxItems = options.maxItems ?? 50;
+
+  return async function batchAction(items) {
+    if (!Array.isArray(items) || items.length > maxItems) {
+      throw new Error(`A batch carries at most ${maxItems} calls.`);
+    }
+
+    const results: BatchItemResult[] = [];
+
+    for (const item of items) {
+      const action = item && typeof item.name === "string" && Object.hasOwn(actions, item.name) ? actions[item.name] : undefined;
+
+      if (!action) {
+        results.push({ ok: true, value: actionFailure({ code: "unknown_action", message: "This action is not part of the batch." }) });
+        continue;
+      }
+
+      try {
+        results.push({ ok: true, value: await action(item.input, item.context) });
+      } catch (error) {
+        await options.onError?.(error, item.name);
+        results.push({ ok: false, error: "The action failed." });
+      }
+    }
+
+    return results;
+  };
 }
 
 export function createNextServerHelpers(bindings: NextCacheBindings) {

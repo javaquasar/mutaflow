@@ -6,3 +6,4 @@ export { useOptimisticFlow } from "./react/useOptimisticFlow.js";
 export { useFlowForm } from "./react/useFlowForm.js";
 export { useMutationState, type UseMutationStateOptions } from "./react/useMutationState.js";
 export { useOutbox, type UseOutboxResult } from "./react/useOutbox.js";
+export { useResolvedId } from "./react/useResolvedId.js";

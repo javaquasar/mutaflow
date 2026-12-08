@@ -1,3 +1,5 @@
+import type { IdRegistry } from "./core/tempIds.js";
+import type { FaultInjector } from "./core/faults.js";
 import type { ActionFailure } from "./core/actionFailure.js";
 
 export type FlowStage =
@@ -55,9 +57,24 @@ export type ResourceStore = {
   has(target: string): boolean;
   get<TValue>(target: ResourceKey<TValue>): TValue | undefined;
   set<TValue>(target: ResourceKey<TValue>, value: TValue): TValue;
+  /**
+   * Changes the confirmed value. In `createResourceStore`, `updater` gets the
+   * confirmed value, without the optimistic layers, and the layers are
+   * applied again on top.
+   */
   update<TValue>(target: ResourceKey<TValue>, updater: (current: TValue | undefined) => TValue): TValue;
   subscribe(target: string, listener: ResourceListener): () => void;
   snapshot(): Record<string, unknown>;
+  /** The confirmed value, without the optimistic layers of runs in flight. */
+  getConfirmed?<TValue>(target: ResourceKey<TValue>): TValue | undefined;
+  /** How many runs have an optimistic layer on the resource. */
+  pendingLayers?(target: string): number;
+  /** Adds the optimistic update of a run as a layer over the confirmed value. Throws if `apply` throws. */
+  addLayer?<TValue>(target: ResourceKey<TValue>, id: string, apply: (current: TValue | undefined) => TValue): void;
+  /** Takes a run's layer away (rollback). Other layers stay. */
+  removeLayer?(target: string, id: string): boolean;
+  /** Folds a run's layer into the confirmed value (success), then applies `then` to it (reconcile). */
+  commitLayer?<TValue>(target: ResourceKey<TValue>, id: string, then?: (confirmed: TValue | undefined) => TValue): boolean;
 };
 
 export type MutationEventType =
@@ -325,6 +342,20 @@ export type FlowConfig<
    */
   undo?: FlowUndo;
   /**
+   * For a flow that creates an item with a temporary id (`createTempId()`):
+   * where the temporary id is in the input, and the real id in the result.
+   * Runs of other flows whose input holds the temporary id wait for the real
+   * id and are sent with it; if this run fails, they fail with `DependencyError`.
+   */
+  tempId?: FlowTempId<TInput, TResult>;
+  /**
+   * Merges runs started in quick succession into one call: autosave while
+   * typing, or several edits of one record. A run that starts while an
+   * earlier run with the same key waits for its quiet period has its input
+   * merged into that run and ends with its outcome; only the merged input is sent.
+   */
+  coalesce?: FlowCoalesce<TInput>;
+  /**
    * The action may return `actionFailure(...)` for expected failures. `TResult`
    * is the success type: failures are excluded from it and reported as `FlowActionError`.
    */
@@ -398,11 +429,31 @@ export type FlowRunJournal = {
 };
 
 /** What a journal keeps of a run. `input` must survive structured cloning (or JSON, for some storages). */
+export type FlowCoalesce<TInput> = {
+  /** Merges a later input into the input waiting to be sent. */
+  merge: (earlier: TInput, later: TInput) => TInput;
+  /** Runs with different keys are not merged. Default: the concurrency key, else one key. */
+  key?: (input: TInput) => string | number;
+  /** Sends when no run joined for this long. Default: 0 (runs started in the same tick). */
+  delayMs?: number;
+  /** Sends at the latest this long after the first run, while runs keep joining. */
+  maxWaitMs?: number;
+};
+
+export type FlowTempId<TInput, TResult> = {
+  /** The temporary id the run creates, e.g. `(input) => input.id`. */
+  from: (input: TInput) => string | undefined;
+  /** The real id the server gave it, e.g. `(result) => result.id`. */
+  to: (result: TResult, input: TInput) => string;
+};
+
 export type FlowJournalEntry = {
   mutationId: string;
   flowName: string;
   flowId: string;
   input: unknown;
+  /** The temporary id the run creates (see `tempId`), so the outbox sends it before the runs that use it. */
+  tempId?: string;
   /** When the action may be called (the end of the undo window), in epoch milliseconds. */
   notBefore: number;
   createdAt: number;
@@ -433,6 +484,10 @@ export type FlowRunOptions<TMeta extends FlowMeta = FlowMeta> = {
   outbox?: FlowRunJournal;
   /** Replaces `undo.delayMs` of the flow for this run; the outbox sends queued runs with `0`. */
   undoDelayMs?: number;
+  /** The registry of temporary ids. Default: the shared one `createTempId` uses. */
+  ids?: IdRegistry;
+  /** Injects faults into the action for development (`createFaultInjector`). Default: the one `installFaultInjector` installed. */
+  faults?: FaultInjector;
 };
 
 export type FlowRunStatus = "success" | "error" | "cancelled";
@@ -487,6 +542,8 @@ export type UseFlowOptions<TMeta extends FlowMeta = FlowMeta> = {
   meta?: Partial<TMeta> & FlowMeta;
   /** Keeps runs until the server answers; see `createMutationOutbox` in `mutaflow/outbox`. */
   outbox?: FlowRunJournal;
+  /** Injects faults for development; see `createFaultInjector`. */
+  faults?: FaultInjector;
 };
 
 /** Options for `useOptimisticFlow`: the optimistic state lives in React, so there is no `store`. */

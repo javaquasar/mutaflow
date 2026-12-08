@@ -25,11 +25,31 @@ export { defineResource } from "./core/resource.js";
 export { createMutationEventStore } from "./core/events.js";
 export { reviveMutationError, serializeMutationEvent } from "./core/serialize.js";
 export { createRecording, parseRecording } from "./core/recording.js";
+export {
+  createFaultInjector,
+  getInstalledFaultInjector,
+  installFaultInjector,
+  InjectedFaultError,
+  type Fault,
+  type FaultInjector,
+  type FaultInjectorOptions,
+} from "./core/faults.js";
 export type { CreateRecordingOptions, MutationRecording } from "./core/recording.js";
 export { FlowFormValidationError, formDataToObject, formParser, isFlowFormValidationError, issuesToFormErrors } from "./core/form.js";
 export type { FormFieldErrors, StandardSchemaIssue, StandardSchemaLike, StandardSchemaResult } from "./core/form.js";
 export type { SerializedError, SerializedMutationEvent, SerializeMutationEventOptions } from "./core/serialize.js";
 export { getFlowName, runFlow } from "./core/runFlow.js";
+export { deepEqual, mergeChanges, mergeStrategies, mergeText, unresolved } from "./core/merge.js";
+export type { FieldConflict, MergeOptions, MergeResult, MergeStrategy } from "./core/merge.js";
+export {
+  createIdRegistry,
+  createTempId,
+  defaultIdRegistry,
+  DependencyError,
+  isDependencyError,
+  resolveTempId,
+} from "./core/tempIds.js";
+export type { DependencyErrorReason, IdRegistry, TempIdStatus } from "./core/tempIds.js";
 export { createResourceStore } from "./core/store.js";
 export { optimistic } from "./optimistic.js";
 export type { OptimisticPatch } from "./optimistic.js";
@@ -51,6 +71,8 @@ export type {
   FlowErrorHookContext,
   FlowFieldErrors,
   FlowJournalEntry,
+  FlowTempId,
+  FlowCoalesce,
   FlowRunJournal,
   FlowFormState,
   FlowFormStatus,

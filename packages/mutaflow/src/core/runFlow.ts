@@ -1,3 +1,4 @@
+import { getInstalledFaultInjector } from "./faults.js";
 import { resolveFlowAction } from "./action.js";
 import { isFlowActionError, unwrapActionResult } from "./actionFailure.js";
 import {
@@ -7,6 +8,8 @@ import {
   type ConcurrencySlot,
 } from "./concurrency.js";
 import { resolveFlowContract } from "./contract.js";
+import { defaultIdRegistry, isDependencyError } from "./tempIds.js";
+import { joinCoalesced, settleCoalesced, waitForQuiet, type CoalescedOutcome, type CoalesceJoin } from "./coalesce.js";
 import { acquireLock, type LockHandle } from "./locks.js";
 import type {
   ConsistencyPreset,
@@ -163,6 +166,19 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
   const startedAt = Date.now();
   const action = resolveFlowAction(flow.config.action);
   const { store, events, signal, retries = 0, outbox } = options;
+  const ids = options.ids ?? defaultIdRegistry;
+  // Claimed before anything is awaited, so a run started right after this one sees it.
+  const createdTempId = flow.config.tempId?.from(input);
+  let tempIdSettled = false;
+  let lastError: unknown;
+  let lastCancelled = false;
+  let wasQueued = false;
+  // The batch this run sends for runs merged into it (`coalesce`).
+  let hostBatch: Extract<CoalesceJoin, { role: "host" }>["batch"] | undefined;
+
+  if (createdTempId) {
+    ids.begin(createdTempId);
+  }
   const { optimistic, reconcile } = flow.config;
   const flowId = options.flowId ?? createFlowId();
   const mutationId = options.mutationId ?? createMutationId();
@@ -175,6 +191,9 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
   const externalOptimistic = Boolean(options.applyOptimistic && optimistic?.apply);
 
   let optimisticApplied = false;
+  // The optimistic update is a layer of the store (see createResourceStore).
+  // A custom `rollback` keeps the older way: snapshot and write back.
+  const layered = Boolean(store?.addLayer && store.removeLayer && store.commitLayer && !optimistic?.rollback);
   let optimisticSnapshot: unknown;
   let optimisticValue: unknown;
 
@@ -278,7 +297,11 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
       return false;
     }
 
-    if (optimistic?.rollback) {
+    if (layered) {
+      if (!optimisticApplied || !store.removeLayer!(optimisticTarget, flowId)) {
+        return false;
+      }
+    } else if (optimistic?.rollback) {
       try {
         store.set(optimisticTarget, optimistic.rollback(store.get(optimisticTarget), input, error));
       } catch (rollbackError) {
@@ -324,6 +347,8 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
     },
   ): Promise<FlowRunResult<TResult, TMeta>> {
     const { attempt, attempts, cancelled, rolledBack, data } = state;
+    lastError = error;
+    lastCancelled = cancelled;
     const resultFields = data ? { result: data.value } : {};
 
     if (cancelled) {
@@ -428,6 +453,18 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
           stage: "optimistic",
           target: optimisticTarget,
         });
+      } else if (store && optimisticTarget && optimistic?.apply && layered) {
+        // The input as it is now: temporary ids stay as shown.
+        const shownInput = input;
+        store.addLayer!(optimisticTarget, flowId, (current) => optimistic.apply!(current, shownInput));
+        optimisticApplied = true;
+
+        emit({
+          type: "flow:optimistic-applied",
+          attempt: 1,
+          stage: "optimistic",
+          target: optimisticTarget,
+        });
       } else if (store && optimisticTarget && optimistic?.apply) {
         optimisticSnapshot = store.get(optimisticTarget);
         optimisticValue = optimistic.apply(optimisticSnapshot, input);
@@ -461,6 +498,7 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
           input,
           notBefore: Date.now() + undoDelayMs,
           createdAt: startedAt,
+          ...(createdTempId ? { tempId: createdTempId } : {}),
         });
       } catch (error) {
         // Not recorded: the run must not go on as if it would survive a reload.
@@ -502,12 +540,74 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
       }
     }
 
+    // Temporary ids in the input: wait for the runs that create them, and
+    // send the real ids. Events from here on show the input with real ids.
+    if (ids.references(input, createdTempId)) {
+      try {
+        input = await ids.rewrite(input, controller.signal, createdTempId);
+      } catch (error) {
+        const cancelled = controller.signal.aborted || isAbortError(error);
+        // The run that creates the id is in the outbox: this one waits there too.
+        const queued = Boolean(outbox) && !cancelled && isDependencyError(error) && error.reason === "queued";
+        await journal(() => (queued ? outbox?.defer(mutationId, error) : outbox?.finish(mutationId)));
+
+        if (queued) {
+          emit({ type: "flow:queued", attempt: 1, stage: "error", error, target: optimisticTarget });
+        }
+
+        const rolledBack = rollbackOptimistic(error, cancelled, 1);
+        const settled = await settleWithError(error, { attempt: 1, attempts: 0, cancelled, rolledBack });
+        return queued ? { ...settled, queued: true } : settled;
+      }
+    }
+
+    // Coalescing: join the input waiting to be sent for this key, or wait
+    // for runs to join this one.
+    let guest: Extract<CoalesceJoin, { role: "guest" }> | undefined;
+    const coalesce = flow.config.coalesce;
+
+    if (coalesce) {
+      let join: CoalesceJoin;
+
+      try {
+        const key = coalesce.key ? String(coalesce.key(input)) : concurrency.key;
+        join = joinCoalesced(flow.config, coalesce, key, input, {
+          flowId,
+          entry: { mutationId, flowName: getFlowName(flow), flowId, notBefore: Date.now(), createdAt: startedAt },
+        });
+      } catch (error) {
+        await journal(() => outbox?.finish(mutationId));
+        const rolledBack = rollbackOptimistic(error, false, 1);
+        return await settleWithError(error, { attempt: 1, attempts: 0, cancelled: false, rolledBack });
+      }
+
+      if (join.role === "guest") {
+        guest = join;
+        // This run's change travels in the other run's entry from now on.
+        const { entry } = join;
+        if (outbox && entry) {
+          await journal(() => outbox.begin({ ...entry, input: join.input }));
+          await journal(() => outbox.finish(mutationId));
+        }
+      } else {
+        hostBatch = join.batch;
+
+        try {
+          input = (await waitForQuiet(flow.config, join.batch, coalesce, controller.signal)) as TInput;
+        } catch (error) {
+          await journal(() => outbox?.finish(mutationId));
+          const rolledBack = rollbackOptimistic(error, true, 1);
+          return await settleWithError(error, { attempt: 1, attempts: 0, cancelled: true, rolledBack });
+        }
+      }
+    }
+
     // Phase 2: the action. Only this phase is retried and rolled back.
     let attempts = 0;
     let data!: TResult;
     let slot: ConcurrencySlot | undefined;
 
-    if (concurrency.mode !== "parallel") {
+    if (!guest && concurrency.mode !== "parallel") {
       // The optimistic state is already shown; the action waits for its turn.
       slot = schedulerFor(flow.config).acquire(concurrency.mode, concurrency.key, controller.signal);
 
@@ -532,7 +632,20 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
       }
     }
 
-    try {
+    if (guest) {
+      // Sent within another run: end as it ended.
+      const outcome: CoalescedOutcome<TResult> = await guest.outcome;
+
+      if (outcome.ok) {
+        data = outcome.data;
+        attempts = outcome.attempts;
+      } else {
+        wasQueued = outcome.queued;
+        const rolledBack = rollbackOptimistic(outcome.error, outcome.cancelled, 1);
+        const settled = await settleWithError(outcome.error, { attempt: 1, attempts: 0, cancelled: outcome.cancelled, rolledBack });
+        return outcome.queued ? { ...settled, queued: true } : settled;
+      }
+    } else try {
       for (;;) {
         attempts += 1;
         const attempt = attempts;
@@ -547,13 +660,17 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
             contextFor(attempt),
             // A returned `actionFailure(...)` becomes a thrown FlowActionError here,
             // so middleware and the rest of the run see it as a failure.
-            async () => unwrapActionResult(await action(input, {
-              flowId,
-              mutationId,
-              ...traceContext(),
-              attempt,
-              signal: controller.signal,
-            })),
+            async () => {
+              const callAction = () => action(input, {
+                flowId,
+                mutationId,
+                ...traceContext(),
+                attempt,
+                signal: controller.signal,
+              });
+              const faults = options.faults ?? getInstalledFaultInjector();
+              return unwrapActionResult(await (faults ? faults.call(getFlowName(flow), callAction, controller.signal) : callAction()));
+            },
           );
           break;
         } catch (error) {
@@ -576,6 +693,14 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
           // An answer (a failure) or a cancellation ends it for good.
           const queued = Boolean(outbox) && !cancelled && !isFlowActionError(error);
           await journal(() => (queued ? outbox?.defer(mutationId, error) : outbox?.finish(mutationId)));
+
+          if (createdTempId && queued) {
+            // Runs that use the id wait in the outbox for this one.
+            ids.queue(createdTempId);
+            tempIdSettled = true;
+          }
+
+          wasQueued = queued;
 
           if (queued) {
             emit({
@@ -608,6 +733,23 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
     // The server has the mutation: nothing to send again.
     await journal(() => outbox?.finish(mutationId));
 
+    // The runs merged into this one succeeded with it.
+    if (hostBatch) {
+      settleCoalesced(hostBatch, { ok: true, data, attempts, hostFlowId: flowId });
+      hostBatch = undefined;
+    }
+
+    // Runs waiting for the real id may go on now.
+    if (createdTempId && flow.config.tempId) {
+      try {
+        ids.settle(createdTempId, flow.config.tempId.to(data, input));
+      } catch (error) {
+        ids.fail(createdTempId, error);
+        hookErrors.push(error);
+      }
+      tempIdSettled = true;
+    }
+
     // Phase 3: post-success processing. The mutation is already committed on
     // the server, so failures here are never retried and never roll back.
     let invalidations: InvalidateEntry[];
@@ -618,7 +760,42 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
       ({ invalidations, consistency } = resolveFlowContract(flow.config, input, data));
       redirectTo = resolveRedirect(flow, input, data);
 
-      if (store && reconcileTarget && reconcile?.onSuccess) {
+      // The server has the change: its layer becomes part of the confirmed value.
+      const committed = layered && optimisticApplied && optimisticTarget
+        ? { target: optimisticTarget, done: false }
+        : undefined;
+
+      if (committed && store) {
+        if (reconcileTarget === committed.target && reconcile?.onSuccess) {
+          store.commitLayer!(committed.target, flowId, (confirmed) => reconcile.onSuccess!(confirmed, data));
+          committed.done = true;
+        } else if (!(reconcileTarget && reconcile?.onSuccess) && optimistic?.onSuccess) {
+          store.commitLayer!(committed.target, flowId, (confirmed) => optimistic.onSuccess!(confirmed, data, input));
+          committed.done = true;
+        } else {
+          store.commitLayer!(committed.target, flowId);
+        }
+      }
+
+      if (committed?.done) {
+        emit({
+          type: "flow:reconciled",
+          attempt: attempts,
+          stage: "success",
+          result: data,
+          target: committed.target,
+        });
+      } else if (store && reconcileTarget && reconcile?.onSuccess && layered) {
+        store.update(reconcileTarget, (confirmed) => reconcile.onSuccess!(confirmed, data));
+
+        emit({
+          type: "flow:reconciled",
+          attempt: attempts,
+          stage: "success",
+          result: data,
+          target: reconcileTarget,
+        });
+      } else if (store && reconcileTarget && reconcile?.onSuccess) {
         store.set(reconcileTarget, reconcile.onSuccess(store.get(reconcileTarget), data));
 
         emit({
@@ -696,6 +873,22 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
   } finally {
     // A run that ended before its action (skipped, failed preparation) still holds it.
     tabLock?.release();
+
+    // The runs merged into this one end as it ended.
+    if (hostBatch) {
+      settleCoalesced(hostBatch, {
+        ok: false,
+        error: lastError,
+        cancelled: lastCancelled,
+        queued: wasQueued,
+        hostFlowId: flowId,
+      });
+    }
+
+    // Failed, cancelled or skipped: runs that use the id cannot be saved.
+    if (createdTempId && !tempIdSettled) {
+      ids.fail(createdTempId, lastError ?? new Error(`The run that creates ${createdTempId} did not succeed`));
+    }
     signal?.removeEventListener("abort", abortFromParent);
   }
 }

@@ -1,3 +1,6 @@
+import type { RateLimiter } from "./next/server/guards.js";
+import type { InvalidationMessage, InvalidationTransport } from "./realtime.js";
+import type { SagaState, SagaStore } from "./saga.js";
 import type { IdempotencyRecord, IdempotencyStore } from "./next/server/idempotency.js";
 
 export type { IdempotencyRecord, IdempotencyStore } from "./next/server/idempotency.js";
@@ -173,6 +176,140 @@ export function createRedisIdempotencyStore(
     },
     async release(key) {
       await command(["DEL", prefix + key]);
+    },
+  };
+}
+
+export type RedisSagaStoreOptions = {
+  /** Put in front of every key, e.g. `"myapp:"`. Keys already start with `mutaflow:saga:<saga name>:`. */
+  prefix?: string;
+  /** How progress is stored. Default: JSON. */
+  serializer?: RedisSerializer;
+};
+
+/**
+ * Keeps the progress of sagas (`createSagaRunner` from `mutaflow/saga`) in
+ * Redis, so a retry on another server instance goes on where the last call
+ * stopped. Takes the same clients as `createRedisIdempotencyStore`.
+ */
+export function createRedisSagaStore(client: RedisClientLike, options: RedisSagaStoreOptions = {}): SagaStore {
+  const command = toCommand(client);
+  const prefix = options.prefix ?? "";
+  const serializer = options.serializer ?? JSON;
+
+  return {
+    async get(key) {
+      const text = replyText(await command(["GET", `${prefix}${key}`]));
+      return text === undefined ? undefined : (serializer.parse(text) as SagaState);
+    },
+    async set(key, state, ttlMs) {
+      await command(["SET", `${prefix}${key}`, serializer.stringify(state), "PX", ttl(ttlMs)]);
+    },
+  };
+}
+
+// Counts a call and starts the window on the first one, atomically.
+const RATE_LIMIT_SCRIPT = `local count = redis.call('INCR', KEYS[1])
+if count == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
+local ttl = redis.call('PTTL', KEYS[1])
+if ttl < 0 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) ttl = tonumber(ARGV[1]) end
+return {count, ttl}`;
+
+function replyNumber(reply: unknown): number {
+  const value = typeof reply === "number" ? reply : Number(replyText(reply));
+
+  if (!Number.isFinite(value)) {
+    throw new TypeError(`createRedisRateLimiter: unexpected Redis reply ${String(reply)}.`);
+  }
+
+  return value;
+}
+
+/**
+ * A rate limiter in Redis, shared by every server instance: fixed windows,
+ * counted with one atomic script (`INCR` and `PEXPIRE`). For `rateLimit` on
+ * `createMutationAction`. Takes the same clients as `createRedisIdempotencyStore`.
+ */
+export function createRedisRateLimiter(client: RedisClientLike, options: { prefix?: string } = {}): RateLimiter {
+  const command = toCommand(client);
+  const prefix = options.prefix ?? "";
+
+  return {
+    async hit(key, limit, windowMs) {
+      const reply = await command(["EVAL", RATE_LIMIT_SCRIPT, "1", `${prefix}${key}`, ttl(windowMs)]);
+
+      if (!Array.isArray(reply) || reply.length < 2) {
+        throw new TypeError("createRedisRateLimiter: unexpected reply from the rate limit script.");
+      }
+
+      const count = replyNumber(reply[0]);
+      return {
+        allowed: count <= limit,
+        remaining: Math.max(0, limit - count),
+        retryAfterMs: Math.max(0, replyNumber(reply[1])),
+      };
+    },
+  };
+}
+
+/**
+ * Subscribes a Redis connection to a channel; returns a function that
+ * unsubscribes. A connection in subscribe mode sends no other commands, so
+ * use a connection of its own:
+ *
+ * ```ts
+ * // ioredis
+ * const subscriber = new Redis(redisUrl);
+ * const subscribe: RedisSubscribe = (channel, listener) => {
+ *   const onMessage = (from: string, text: string) => { if (from === channel) listener(text); };
+ *   subscriber.on("message", onMessage);
+ *   void subscriber.subscribe(channel);
+ *   return () => { subscriber.off("message", onMessage); void subscriber.unsubscribe(channel); };
+ * };
+ *
+ * // node-redis
+ * const subscriber = client.duplicate();
+ * await subscriber.connect();
+ * const subscribe: RedisSubscribe = (channel, listener) => {
+ *   void subscriber.subscribe(channel, listener);
+ *   return () => void subscriber.unsubscribe(channel, listener);
+ * };
+ * ```
+ */
+export type RedisSubscribe = (channel: string, listener: (text: string) => void) => () => void;
+
+/**
+ * Carries the invalidations of `createInvalidationHub` (`mutaflow/realtime`)
+ * between server instances with Redis pub/sub: `PUBLISH` on one instance,
+ * every subscribed instance streams the message to its browsers.
+ */
+export function createRedisInvalidationTransport(
+  client: RedisClientLike,
+  subscribe: RedisSubscribe,
+  options: { channel?: string; serializer?: RedisSerializer } = {},
+): InvalidationTransport {
+  const command = toCommand(client);
+  const channel = options.channel ?? "mutaflow:invalidations";
+  const serializer = options.serializer ?? JSON;
+
+  return {
+    async publish(message) {
+      await command(["PUBLISH", channel, serializer.stringify(message)]);
+    },
+    subscribe(listener) {
+      return subscribe(channel, (text) => {
+        let message: InvalidationMessage;
+
+        try {
+          message = serializer.parse(text) as InvalidationMessage;
+        } catch {
+          return;
+        }
+
+        if (message && typeof message.id === "string" && Array.isArray(message.invalidations)) {
+          listener(message);
+        }
+      });
     },
   };
 }

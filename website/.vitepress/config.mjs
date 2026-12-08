@@ -1,0 +1,58 @@
+import { readFileSync } from "node:fs";
+import { defineConfig } from "vitepress";
+
+// Written by scripts/sync.mjs, which `npm run dev` and `npm run build` run first.
+const generated = JSON.parse(readFileSync(new URL("./generated.json", import.meta.url), "utf8"));
+
+const groups = [...new Set(generated.features.map((page) => page.group))];
+
+export default defineConfig({
+  title: "Mutaflow",
+  description: "Mutations for React and Next.js that survive retries, races, reloads and other users.",
+  // Served at https://javaquasar.github.io/mutaflow/; DOCS_BASE overrides it, e.g. "/" for a custom domain.
+  base: process.env.DOCS_BASE ?? "/mutaflow/",
+  cleanUrls: true,
+  lastUpdated: true,
+  head: [["meta", { name: "theme-color", content: "#2563eb" }]],
+  themeConfig: {
+    nav: [
+      { text: "Guide", link: "/guide/introduction" },
+      { text: "Features", link: generated.features[0].link },
+      { text: "Packages", items: generated.packages },
+      { text: "API", items: generated.api },
+      { text: "Changelog", link: "https://github.com/javaquasar/mutaflow/blob/main/CHANGELOG.md" },
+    ],
+    sidebar: {
+      "/": [
+        {
+          text: "Guide",
+          items: [
+            { text: "Introduction", link: "/guide/introduction" },
+            { text: "Getting Started", link: "/guide/getting-started" },
+            { text: "How a Run Works", link: "/guide/lifecycle" },
+            { text: "Concepts", link: "/guide/concepts" },
+            { text: "Production Checklist", link: "/guide/production" },
+          ],
+        },
+        ...groups.map((group) => ({
+          text: group,
+          collapsed: false,
+          items: generated.features.filter((page) => page.group === group).map(({ text, link }) => ({ text, link })),
+        })),
+        { text: "Packages", items: generated.packages },
+        { text: "API Reference", collapsed: true, items: generated.api },
+      ],
+    },
+    socialLinks: [{ icon: "github", link: "https://github.com/javaquasar/mutaflow" }],
+    search: { provider: "local" },
+    outline: { level: [2, 3] },
+    editLink: {
+      pattern: "https://github.com/javaquasar/mutaflow/edit/main/website/:path",
+      text: "Edit this page on GitHub",
+    },
+    footer: {
+      message: "Released under the MIT License.",
+      copyright: "Mutaflow contributors",
+    },
+  },
+});

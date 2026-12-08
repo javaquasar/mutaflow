@@ -1,0 +1,47 @@
+{
+  "name": "@mutaflow/eslint-plugin",
+  "version": "0.5.0",
+  "description": "ESLint rules for Mutaflow: contracts on server actions, idempotent writes, registry tags and stable flow names",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/javaquasar/mutaflow.git",
+    "directory": "packages/eslint-plugin"
+  },
+  "homepage": "https://github.com/javaquasar/mutaflow#readme",
+  "bugs": {
+    "url": "https://github.com/javaquasar/mutaflow/issues"
+  },
+  "keywords": [
+    "eslint",
+    "eslintplugin",
+    "eslint-plugin",
+    "mutaflow"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "prebuild": "npm run clean",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepublishOnly": "npm run build"
+  },
+  "peerDependencies": {
+    "eslint": ">=9"
+  }
+}

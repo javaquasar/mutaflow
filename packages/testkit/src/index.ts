@@ -1068,3 +1068,4 @@ export function expectReplayToMatch(replay: ReplayResult): void {
     throw new Error(`The replay differs from the recording:\n${replay.differences.map((line) => `- ${line}`).join("\n")}`);
   }
 }
+export { createFuzzRandom, expectNoRaces, fuzzRaces, type FuzzFailure, type FuzzFaults, type FuzzInvariantContext, type FuzzOperation, type FuzzOptions, type FuzzRandom, type FuzzResult, type FuzzServer, type FuzzSetup } from "./fuzz.js";

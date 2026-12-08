@@ -776,7 +776,8 @@ const tests = [
 
       const skipped = await b;
       assert.equal(skipped.status, "cancelled");
-      assert.equal(skipped.rolledBack, false);
+      // Only its own layer is taken away: the newer run's value stays.
+      assert.equal(skipped.rolledBack, true);
       assert.equal(store.get("draft:text"), "abc");
 
       deferred.resolve("a");

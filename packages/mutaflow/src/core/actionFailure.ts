@@ -36,6 +36,8 @@ export type ActionFailure<TInput = unknown> = {
   formErrors: string[];
   /** Set by `conflictFailure`: what the record looks like now. */
   conflict?: MutationConflict;
+  /** For a failure that passes with time (code `"rate_limited"`): when to try again, in milliseconds. */
+  retryAfterMs?: number;
 };
 
 export type ActionFailureInit<TInput = unknown> = {
@@ -46,6 +48,7 @@ export type ActionFailureInit<TInput = unknown> = {
   fieldErrors?: { [K in FormFieldName<TInput>]?: string[] };
   formErrors?: string[];
   conflict?: MutationConflict;
+  retryAfterMs?: number;
 };
 
 /** The success part of an action result. */
@@ -77,6 +80,7 @@ function normalize<TInput>(init: ActionFailureInit<TInput>): ActionFailure<TInpu
     fieldErrors: { ...(init.fieldErrors ?? {}) } as ActionFailure<TInput>["fieldErrors"],
     formErrors: [...(init.formErrors ?? [])],
     ...(init.conflict ? { conflict: { ...init.conflict } } : {}),
+    ...(init.retryAfterMs !== undefined ? { retryAfterMs: init.retryAfterMs } : {}),
   };
 }
 
@@ -140,6 +144,8 @@ export class FlowActionError<TInput = unknown> extends Error {
   readonly formErrors: string[];
   /** Set when the server reported a conflict (`conflictFailure`). */
   readonly conflict?: MutationConflict;
+  /** Set for a failure that passes with time, e.g. a rate limit. */
+  readonly retryAfterMs?: number;
 
   constructor(init: ActionFailureInit<TInput> = {}) {
     const failure = normalize(init);
@@ -153,6 +159,9 @@ export class FlowActionError<TInput = unknown> extends Error {
     if (failure.conflict) {
       this.conflict = failure.conflict;
     }
+    if (failure.retryAfterMs !== undefined) {
+      this.retryAfterMs = failure.retryAfterMs;
+    }
   }
 
   toFailure(): ActionFailure<TInput> {
@@ -162,6 +171,7 @@ export class FlowActionError<TInput = unknown> extends Error {
       fieldErrors: this.fieldErrors,
       formErrors: this.formErrors,
       conflict: this.conflict,
+      retryAfterMs: this.retryAfterMs,
     });
   }
 }

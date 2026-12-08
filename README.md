@@ -5,6 +5,8 @@
 
 Mutation orchestration for Next.js Server Actions.
 
+**Documentation:** https://javaquasar.github.io/mutaflow/
+
 Mutaflow is for the part that starts after an action is callable:
 - optimistic UI
 - rollback and reconcile
@@ -32,7 +34,8 @@ Mutaflow gives that lifecycle one place to live.
 
 - [packages/mutaflow](packages/mutaflow): main runtime package
 - [packages/devtools](packages/devtools): grouped timeline, filters, summary, and inspector UI
-- [packages/testkit](packages/testkit): test assertions and flow recording helpers
+- [packages/testkit](packages/testkit): test assertions, replay, race fuzzing and the `mutaflow-contracts` CLI
+- [packages/eslint-plugin](packages/eslint-plugin): ESLint rules for contracts, idempotent writes, registry tags and flow names
 
 ## Quick Start
 

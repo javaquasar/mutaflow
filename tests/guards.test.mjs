@@ -1,0 +1,181 @@
+// Server guards declared with the mutation: who may call it, how often, and
+// an audit entry for every call.
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { FlowActionError, actionFailure, runFlow } from "../packages/mutaflow/dist/index.js";
+import { createHttpAction, createMutationHandler } from "../packages/mutaflow/dist/http.js";
+import { defineMutation } from "../packages/mutaflow/dist/next.js";
+import {
+  createMemoryIdempotencyStore,
+  createMemoryRateLimiter,
+  createMutationAction,
+  withFlowContract,
+} from "../packages/mutaflow/dist/next/server.js";
+import { createRedisRateLimiter } from "../packages/mutaflow/dist/redis.js";
+
+const schema = {
+  "~standard": {
+    version: 1,
+    vendor: "test",
+    validate: (value) => (typeof value?.id === "string" ? { value: { ...value, id: value.id.trim() } } : { issues: [{ message: "id is required", path: ["id"] }] }),
+  },
+};
+const deleteTodo = defineMutation({ name: "deleteTodo", input: schema });
+
+test("authorize runs on the validated input; false is a forbidden failure and the handler does not run", async () => {
+  const seen = [];
+  let deleted = 0;
+  const action = createMutationAction(deleteTodo, async () => { deleted += 1; return { ok: true }; }, {}, {
+    authorize: (input) => { seen.push(input.id); return input.id !== "theirs"; },
+  });
+
+  assert.deepEqual(await action({ id: " mine " }), { ok: true });
+  const refused = await action({ id: "theirs" });
+  const invalid = await action({});
+
+  assert.equal(refused.code, "forbidden");
+  assert.equal(invalid.code, "invalid_input");
+  assert.deepEqual(seen, ["mine", "theirs"], "not called for invalid input, and called with the trimmed id");
+  assert.equal(deleted, 1);
+});
+
+test("authorize can return its own failure, and runs before the precondition", async () => {
+  const order = [];
+  const action = withFlowContract({}, async () => { order.push("handler"); return 1; }, {}, {
+    authorize: () => { order.push("authorize"); return actionFailure({ code: "plan_limit", message: "Upgrade to delete more." }); },
+    precondition: { expected: () => 1, current: () => { order.push("precondition"); return { version: 1 }; } },
+  });
+
+  const result = await action({});
+
+  assert.equal(result.code, "plan_limit");
+  assert.deepEqual(order, ["authorize"]);
+});
+
+test("the rate limit answers with rate_limited and retryAfterMs; keys are counted apart", async () => {
+  let now = 1_000;
+  const limiter = createMemoryRateLimiter({ now: () => now });
+  let calls = 0;
+  const action = createMutationAction(deleteTodo, async () => { calls += 1; return true; }, {}, {
+    rateLimit: { limiter, limit: 2, windowMs: 60_000, key: (input, context) => context?.userId ?? input.user },
+  });
+
+  assert.equal(await action({ id: "1", user: "ann" }), true);
+  assert.equal(await action({ id: "2", user: "ann" }), true);
+  const limited = await action({ id: "3", user: "ann" });
+  assert.equal(await action({ id: "4", user: "bob" }), true);
+
+  assert.equal(limited.code, "rate_limited");
+  assert.equal(limited.retryAfterMs, 60_000);
+  assert.equal(calls, 3);
+
+  now += 60_000;
+  assert.equal(await action({ id: "5", user: "ann" }), true, "a new window");
+});
+
+test("on the client, rate_limited fails the flow without retries and carries retryAfterMs", async () => {
+  const action = createMutationAction(deleteTodo, async () => true, {}, {
+    rateLimit: { limiter: createMemoryRateLimiter(), limit: 0, windowMs: 5_000, key: () => "u1" },
+  });
+
+  const run = await runFlow(deleteTodo.client(action), { id: "1" }, { retries: 3 });
+
+  assert.equal(run.attempts, 1);
+  assert.ok(run.error instanceof FlowActionError);
+  assert.equal(run.error.code, "rate_limited");
+  assert.ok(run.error.retryAfterMs > 4_000);
+});
+
+test("the audit log gets one entry per call, without input unless picked", async () => {
+  const entries = [];
+  const store = createMemoryIdempotencyStore();
+  let fail = false;
+  const action = createMutationAction(deleteTodo, async (input) => {
+    if (input.id === "boom") throw new Error("db down");
+    return fail ? actionFailure({ code: "not_found" }) : { deleted: input.id };
+  }, {}, {
+    idempotency: { store },
+    audit: { write: (entry) => entries.push(entry), input: (input) => ({ id: input.id }) },
+  });
+
+  await action({ id: "t1", secret: "x" }, { mutationId: "m-1", traceparent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01" });
+  await action({ id: "t1", secret: "x" }, { mutationId: "m-1" });
+  fail = true;
+  await action({ id: "t2" });
+  await assert.rejects(action({ id: "boom" }), /db down/);
+
+  assert.deepEqual(entries.map((entry) => [entry.outcome, entry.code, entry.mutationId]), [
+    ["success", undefined, "m-1"],
+    ["replayed", undefined, "m-1"],
+    ["failure", "not_found", undefined],
+    ["error", undefined, undefined],
+  ]);
+  assert.equal(entries[0].action, "deleteTodo");
+  assert.deepEqual(entries[0].input, { id: "t1" });
+  assert.equal(entries[0].traceparent, "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01");
+  assert.match(entries[0].at, /^\d{4}-\d\d-\d\dT/);
+  assert.equal(typeof entries[0].durationMs, "number");
+});
+
+test("forbidden and rate-limited calls are audited too, and a failing audit write does not change the answer", async () => {
+  const entries = [];
+  const action = withFlowContract({}, async () => "done", {}, {
+    name: "publish",
+    authorize: () => false,
+    audit: { write: (entry) => { entries.push(entry.code); throw new Error("log store down"); } },
+  });
+  const errors = [];
+  const original = console.error;
+  console.error = (...args) => errors.push(args[0]);
+
+  try {
+    assert.equal((await action({})).code, "forbidden");
+  } finally {
+    console.error = original;
+  }
+
+  assert.deepEqual(entries, ["forbidden"]);
+  assert.match(errors[0], /audit write failed/);
+});
+
+test("over HTTP, forbidden is 403 and rate_limited is 429 with Retry-After", async () => {
+  const handler = createMutationHandler(deleteTodo, async () => true, {
+    authorize: (input) => input.id !== "theirs",
+    rateLimit: { limiter: createMemoryRateLimiter(), limit: 1, windowMs: 30_000, key: () => "ip" },
+  });
+  const post = (input) => handler(new Request("http://app.test/x", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ input }) }));
+
+  const forbidden = await post({ id: "theirs" });
+  const limited = await post({ id: "mine" });
+
+  assert.equal(forbidden.status, 403);
+  assert.equal(limited.status, 429);
+  assert.equal(limited.headers.get("retry-after"), "30");
+
+  const action = createHttpAction("/x", { fetch: async (url, init) => post(JSON.parse(init.body).input) });
+  const answer = await action({ id: "mine" });
+  assert.equal(answer.code, "rate_limited");
+  assert.ok(answer.retryAfterMs > 0);
+});
+
+test("the Redis rate limiter counts with one atomic script", async () => {
+  const counts = new Map();
+  const sent = [];
+  const redis = async (args) => {
+    sent.push(args);
+    const [, , , key, windowMs] = args;
+    const count = (counts.get(key) ?? 0) + 1;
+    counts.set(key, count);
+    return [count, Number(windowMs) - 10];
+  };
+  const limiter = createRedisRateLimiter(redis, { prefix: "app:" });
+
+  assert.deepEqual(await limiter.hit("u1", 2, 1_000), { allowed: true, remaining: 1, retryAfterMs: 990 });
+  await limiter.hit("u1", 2, 1_000);
+  assert.deepEqual(await limiter.hit("u1", 2, 1_000), { allowed: false, remaining: 0, retryAfterMs: 990 });
+  assert.equal(sent[0][0], "EVAL");
+  assert.match(sent[0][1], /INCR/);
+  assert.equal(sent[0][3], "app:u1");
+  await assert.rejects(createRedisRateLimiter(async () => "OK").hit("u1", 1, 1_000), /unexpected reply/);
+});

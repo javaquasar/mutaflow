@@ -14,6 +14,7 @@ type ActionFailure<TInput = unknown> = {
     };
     formErrors: string[];
     conflict?: MutationConflict;
+    retryAfterMs?: number;
 };
 type ActionFailureInit<TInput = unknown> = {
     message?: string;
@@ -23,6 +24,7 @@ type ActionFailureInit<TInput = unknown> = {
     };
     formErrors?: string[];
     conflict?: MutationConflict;
+    retryAfterMs?: number;
 };
 type ActionResult<T> = Exclude<T, ActionFailure<any>>;
 type ConsistencyPreset = {
@@ -37,9 +39,48 @@ type CreateRecordingOptions = {
     includeData?: boolean;
     redact?: (event: SerializedMutationEvent) => SerializedMutationEvent;
 };
+class DependencyError extends Error {
+    readonly reason: DependencyErrorReason;
+    readonly tempId: string;
+    constructor(reason: DependencyErrorReason, tempId: string, cause?: unknown);
+}
+type DependencyErrorReason = "failed" | "queued";
 type ErrorContext<TInput> = {
     input: TInput;
     error: unknown;
+};
+type Fault = {
+    latencyMs?: number;
+    offline?: boolean;
+    serverError?: number;
+    lostResponse?: boolean;
+    conflict?: boolean | {
+        currentVersion: string | number | null;
+        current?: unknown;
+    };
+    probability?: number;
+    times?: number;
+};
+type FaultInjector = {
+    set(flowName: string, fault: Fault): void;
+    remove(flowName: string): void;
+    clear(): void;
+    get(flowName: string): Fault | undefined;
+    list(): Array<{
+        flowName: string;
+        fault: Fault;
+    }>;
+    subscribe(listener: () => void): () => void;
+    call<T>(flowName: string, action: () => Promise<T>, signal?: AbortSignal): Promise<T | ActionFailure<any>>;
+};
+type FaultInjectorOptions = {
+    random?: () => number;
+};
+type FieldConflict = {
+    path: string;
+    base: unknown;
+    mine: unknown;
+    theirs: unknown;
 };
 type FlowAction<TInput, TResult> = (input: TInput, context: FlowActionContext) => Promise<TResult>;
 type FlowActionAdapter<TInput, TResult> = {
@@ -59,6 +100,7 @@ class FlowActionError<TInput = unknown> extends Error {
     readonly fieldErrors: ActionFailure<TInput>["fieldErrors"];
     readonly formErrors: string[];
     readonly conflict?: MutationConflict;
+    readonly retryAfterMs?: number;
     constructor(init?: ActionFailureInit<TInput>);
     toFailure(): ActionFailure<TInput>;
 }
@@ -69,6 +111,12 @@ type FlowBaseContext<TInput, TResult, TMeta extends FlowMeta = FlowMeta> = {
     attempt: number;
     signal: AbortSignal;
     meta: TMeta;
+};
+type FlowCoalesce<TInput> = {
+    merge: (earlier: TInput, later: TInput) => TInput;
+    key?: (input: TInput) => string | number;
+    delayMs?: number;
+    maxWaitMs?: number;
 };
 type FlowConcurrency<TInput> = FlowConcurrencyMode | {
     mode: FlowConcurrencyMode;
@@ -82,6 +130,8 @@ type FlowConfig<TInput, TResult, TMeta extends FlowMeta = FlowMeta, TState = any
     name?: string;
     concurrency?: FlowConcurrency<TInput>;
     undo?: FlowUndo;
+    tempId?: FlowTempId<TInput, TResult>;
+    coalesce?: FlowCoalesce<TInput>;
     action: FlowAction<TInput, TResult | ActionFailure<any>> | FlowActionAdapter<TInput, TResult | ActionFailure<any>>;
     meta?: TMeta;
     middleware?: FlowMiddleware<TInput, TResult, TMeta>[];
@@ -136,6 +186,7 @@ type FlowJournalEntry = {
     flowName: string;
     flowId: string;
     input: unknown;
+    tempId?: string;
     notBefore: number;
     createdAt: number;
 };
@@ -159,6 +210,8 @@ type FlowRunOptions<TMeta extends FlowMeta = FlowMeta> = {
     applyOptimistic?: (input: unknown) => void;
     outbox?: FlowRunJournal;
     undoDelayMs?: number;
+    ids?: IdRegistry;
+    faults?: FaultInjector;
 };
 type FlowRunResult<TResult, TMeta extends FlowMeta = FlowMeta> = {
     flowId: string;
@@ -192,6 +245,10 @@ type FlowSuccessHookContext<TInput, TResult, TMeta extends FlowMeta = FlowMeta> 
     consistency?: ConsistencyPreset;
     redirectTo?: string;
 };
+type FlowTempId<TInput, TResult> = {
+    from: (input: TInput) => string | undefined;
+    to: (result: TResult, input: TInput) => string;
+};
 type FlowUndo = {
     delayMs: number;
 };
@@ -202,6 +259,24 @@ type FormFieldName<TInput> = TInput extends object ? Extract<keyof TInput, strin
 type FormFlowDefinition<TInput, TResult, TMeta extends FlowMeta = FlowMeta, TState = any> = FlowDefinition<TInput, TResult, TMeta, TState> & {
     parse(formData: FormData): TInput | Promise<TInput>;
 };
+type IdRegistry = {
+    create(prefix?: string): string;
+    resolve(id: string): string;
+    status(id: string): TempIdStatus | undefined;
+    begin(tempId: string): void;
+    settle(tempId: string, realId: string): void;
+    fail(tempId: string, error: unknown): void;
+    queue(tempId: string): void;
+    references(value: unknown, except?: string): boolean;
+    rewrite<T>(value: T, signal?: AbortSignal, except?: string): Promise<T>;
+    rewriteKnown<T>(value: T): T;
+    subscribe(listener: (tempId: string, realId: string) => void): () => void;
+};
+class InjectedFaultError extends Error {
+    readonly fault: "offline" | "server-error" | "lost-response";
+    readonly status?: number;
+    constructor(fault: InjectedFaultError["fault"], message: string, status?: number);
+}
 type InvalidateEntry = {
     kind: "tag";
     value: string;
@@ -216,6 +291,21 @@ type LockManagerLike = {
         signal?: AbortSignal;
     }, callback: (lock: unknown) => unknown): Promise<unknown>;
 };
+type MergeOptions = {
+    strategies?: Record<string, MergeStrategy>;
+    ignore?: string[];
+};
+type MergeResult<T> = {
+    merged: T;
+    conflicts: FieldConflict[];
+    clean: boolean;
+};
+type MergeStrategy = (values: {
+    base: unknown;
+    mine: unknown;
+    theirs: unknown;
+    path: string;
+}) => unknown;
 type MutationConflict<TCurrent = unknown> = {
     expectedVersion: MutationVersion | null;
     currentVersion: MutationVersion | null;
@@ -332,6 +422,11 @@ type ResourceStore = {
     update<TValue>(target: ResourceKey<TValue>, updater: (current: TValue | undefined) => TValue): TValue;
     subscribe(target: string, listener: ResourceListener): () => void;
     snapshot(): Record<string, unknown>;
+    getConfirmed?<TValue>(target: ResourceKey<TValue>): TValue | undefined;
+    pendingLayers?(target: string): number;
+    addLayer?<TValue>(target: ResourceKey<TValue>, id: string, apply: (current: TValue | undefined) => TValue): void;
+    removeLayer?(target: string, id: string): boolean;
+    commitLayer?<TValue>(target: ResourceKey<TValue>, id: string, then?: (confirmed: TValue | undefined) => TValue): boolean;
 };
 type SerializeMutationEventOptions = {
     includeInput?: boolean;
@@ -370,6 +465,7 @@ type SuccessContext<TInput, TResult> = {
     input: TInput;
     result: TResult;
 };
+type TempIdStatus = TempIdState["status"];
 type UseFlowFormOptions<TInput, TState, TMeta extends FlowMeta = FlowMeta> = UseOptimisticFlowOptions<TMeta> & {
     parse(formData: FormData): TInput | Promise<TInput>;
     state?: TState;
@@ -395,6 +491,7 @@ type UseFlowOptions<TMeta extends FlowMeta = FlowMeta> = {
     generateFlowId?: () => string;
     meta?: Partial<TMeta> & FlowMeta;
     outbox?: FlowRunJournal;
+    faults?: FaultInjector;
 };
 type UseFlowResult<TInput, TResult, TMeta extends FlowMeta = FlowMeta> = {
     run: (input: TInput, options?: UseFlowRunOptions<TMeta>) => Promise<FlowRunResult<TResult, TMeta>>;
@@ -422,10 +519,15 @@ type UseOptimisticFlowResult<TInput, TResult, TState, TMeta extends FlowMeta = F
 };
 function actionFailure<TInput = unknown>(init?: ActionFailureInit<TInput>): ActionFailure<TInput>;
 function conflictFailure<TInput = unknown, TCurrent = unknown>(conflict: MutationConflict<TCurrent>, init?: Omit<ActionFailureInit<TInput>, "conflict" | "code">): ActionFailure<TInput>;
+function createFaultInjector(options?: FaultInjectorOptions): FaultInjector;
 function createFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta, TState = any, TReconcileState = TState>(config: FlowConfig<TInput, TResult, TMeta, TState, TReconcileState>): FlowDefinition<TInput, TResult, TMeta, TState>;
+function createIdRegistry(): IdRegistry;
 function createMutationEventStore(options?: MutationEventStoreOptions): MutationEventStore;
 function createRecording(source: MutationEventStore | readonly MutationEvent[], options?: CreateRecordingOptions): MutationRecording;
 function createResourceStore(initialState?: Record<string, unknown>): ResourceStore;
+function createTempId(prefix?: string): string;
+function deepEqual(a: unknown, b: unknown): boolean;
+const defaultIdRegistry: IdRegistry;
 function defineFlowContract<TInput, TResult>(contract: FlowContract<TInput, TResult>): FlowContract<TInput, TResult>;
 function defineResource<TValue>(key: string): ResourceKey<TValue>;
 function formDataToObject(formData: FormData): Record<string, FormDataEntryValue | FormDataEntryValue[]>;
@@ -434,8 +536,11 @@ function formParser<TOutput>(schema: StandardSchemaLike<TOutput>, options?: {
 }): (formData: FormData) => Promise<TOutput>;
 function getConflict<TCurrent = unknown>(error: unknown): MutationConflict<TCurrent> | undefined;
 function getFlowName<TInput, TResult, TMeta extends FlowMeta>(flow: FlowDefinition<TInput, TResult, TMeta>): string;
+function getInstalledFaultInjector(): FaultInjector | undefined;
 function getMutationState<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(events: readonly MutationEvent[], flow: FlowDefinition<TInput, TResult, TMeta, any>, filter?: MutationStateFilter<TInput>, now?: number): MutationState<TInput, TResult>;
+function installFaultInjector(injector: FaultInjector): () => void;
 function isActionFailure(value: unknown): value is ActionFailure<any>;
+function isDependencyError(error: unknown): error is DependencyError;
 function isFlowActionAdapter<TInput, TResult>(action: FlowConfig<TInput, TResult>["action"]): action is FlowActionAdapter<TInput, TResult | ActionFailure<any>>;
 function isFlowActionError(error: unknown): error is FlowActionError<any>;
 function isFlowFormValidationError(error: unknown): error is FlowFormValidationError;
@@ -444,6 +549,19 @@ function issuesToFormErrors(issues: ReadonlyArray<StandardSchemaIssue>): {
     fieldErrors: FormFieldErrors;
     formErrors: string[];
 };
+function mergeChanges<T extends Record<string, unknown>>(values: {
+    base: Partial<T> | undefined;
+    mine: T;
+    theirs: Partial<T> | undefined;
+}, options?: MergeOptions): MergeResult<T>;
+const mergeStrategies: {
+    mine: () => MergeStrategy;
+    theirs: () => MergeStrategy;
+    max: () => MergeStrategy;
+    union: () => MergeStrategy;
+    text: () => MergeStrategy;
+};
+function mergeText(base: string, mine: string, theirs: string): string | undefined;
 const optimistic: {
     insert<TInput, TItem, TResult = unknown>(config: InsertConfig<TInput, TItem>): OptimisticPatch<TInput, TItem[]>;
     update<TInput, TItem, TResult = unknown>(config: UpdateConfig<TInput, TItem>): OptimisticPatch<TInput, TItem[]>;
@@ -453,9 +571,11 @@ const optimistic: {
 function parseRecording(value: string | unknown): MutationRecording;
 function resolveFlowAction<TInput, TResult>(action: FlowConfig<TInput, TResult>["action"]): FlowAction<TInput, TResult | ActionFailure<any>>;
 function resolveFlowContract<TInput, TResult>(contract: FlowContract<TInput, TResult>, input: TInput, result: TResult): ResolvedFlowContract;
+function resolveTempId(id: string): string;
 function reviveMutationError(error: unknown): unknown;
 function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(flow: FlowDefinition<TInput, TResult, TMeta>, input: TInput, options?: FlowRunOptions<TMeta>): Promise<FlowRunResult<TResult, TMeta>>;
 function serializeMutationEvent(event: MutationEvent, options?: SerializeMutationEventOptions): SerializedMutationEvent;
+const unresolved: unique symbol;
 function unwrapActionResult<T>(value: T): ActionResult<T>;
 function withActionFailures<TArgs extends unknown[], TResult>(action: (...args: TArgs) => Promise<TResult>): (...args: TArgs) => Promise<TResult | ActionFailure<TArgs[0]>>;
 ```
@@ -479,12 +599,37 @@ function useMutationEvents(store: MutationEventStore): MutationEvent[];
 function useMutationState<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(flow: FlowDefinition<TInput, TResult, TMeta, any>, options: UseMutationStateOptions<TInput>): MutationState<TInput, TResult>;
 function useOptimisticFlow<TInput, TResult, TState, TMeta extends FlowMeta = FlowMeta>(flow: FlowDefinition<TInput, TResult, TMeta, NoInferState<TState>>, state: TState, options?: UseOptimisticFlowOptions<TMeta>): UseOptimisticFlowResult<TInput, TResult, TState, TMeta>;
 function useOutbox(outbox: MutationOutbox): UseOutboxResult;
+function useResolvedId(id: string, ids?: IdRegistry): string;
 function useResource<TValue>(target: ResourceKey<TValue>, store: ResourceStore): TValue | undefined;
 ```
 
 ## mutaflow/next
 
 ```ts
+type ActionBatcher = {
+    action<TInput, TResult>(name: string): (input: TInput, context?: ServerActionContext) => Promise<TResult>;
+    flush(): Promise<void>;
+};
+type ActionBatcherOptions = {
+    delayMs?: number;
+    maxSize?: number;
+};
+type BatchAction = (items: BatchItem[]) => Promise<BatchItemResult[]>;
+class BatchCallError extends Error {
+    constructor(message: string);
+}
+type BatchItem = {
+    name: string;
+    input: unknown;
+    context?: ServerActionContext;
+};
+type BatchItemResult = {
+    ok: true;
+    value: unknown;
+} | {
+    ok: false;
+    error: string;
+};
 type Mutation<TInput, TResult> = {
     readonly kind: "mutaflow.mutation";
     readonly name: string;
@@ -492,6 +637,7 @@ type Mutation<TInput, TResult> = {
     readonly input?: StandardSchemaLike<TInput>;
     readonly version?: MutationVersionField<TInput>;
     rebase(input: TInput, conflict: MutationConflict): TInput;
+    merge(input: TInput, conflict: MutationConflict, base: Partial<TInput>, options?: MergeOptions): MutationMergeResult<TInput>;
     parse(formData: FormData): Promise<TInput>;
     client<TMeta extends FlowMeta = FlowMeta, TState = any>(serverAction: (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<any>>, options?: MutationClientOptions<TInput, TResult, TMeta, TState>): FormFlowDefinition<TInput, TResult, TMeta, TState>;
 };
@@ -500,6 +646,11 @@ type MutationDefinition<TInput, TResult> = FlowContract<TInput, TResult> & {
     name: string;
     input?: StandardSchemaLike<TInput>;
     version?: MutationVersionField<TInput>;
+};
+type MutationMergeResult<TInput> = {
+    input: TInput;
+    conflicts: FieldConflict[];
+    clean: boolean;
 };
 type MutationVersionField<TInput> = {
     read(input: TInput): MutationVersion | undefined;
@@ -536,6 +687,7 @@ const consistency: {
     tags(entries: InvalidateEntry[]): ConsistencyPreset;
     paths(entries: InvalidateEntry[]): ConsistencyPreset;
 };
+function createActionBatcher(batchAction: BatchAction, options?: ActionBatcherOptions): ActionBatcher;
 function createInvalidationRegistry<T extends InvalidationRegistryShape>(registry: T): T;
 function createNextSafeActionAdapter<TInput, TResult>(action: NextSafeActionLike<TInput, TResult>, options?: NextSafeActionAdapterOptions): FlowActionAdapter<TInput, TResult>;
 function createServerActionAdapter<TInput, TResult>(action: (input: TInput, context?: ServerActionContext) => Promise<TResult>, options?: ServerActionAdapterOptions): FlowActionAdapter<TInput, TResult>;
@@ -560,6 +712,20 @@ type ApplyInvalidationsOptions = {
     pathType?: NextPathType;
     revalidateProfile?: NextRevalidateTagProfile;
 };
+type AuditEntry = {
+    action: string;
+    mutationId?: string;
+    outcome: "success" | "replayed" | "failure" | "error";
+    code?: string;
+    at: string;
+    durationMs: number;
+    traceparent?: string;
+    input?: unknown;
+};
+type BatchActionOptions = {
+    maxItems?: number;
+    onError?: (error: unknown, name: string) => void | Promise<void>;
+};
 type FlowContractActionOptions<TInput = any> = ApplyFlowContractOptions & {
     onApplied?: (summary: NextServerExecutionSummary) => void | Promise<void>;
     tracer?: OtelTracerLike;
@@ -570,6 +736,17 @@ type FlowContractActionOptions<TInput = any> = ApplyFlowContractOptions & {
     name?: string;
     idempotency?: IdempotencyOptions<TInput>;
     precondition?: MutationPrecondition<TInput>;
+    authorize?: (input: TInput, context: ServerActionContext | undefined) => boolean | ActionFailure<any> | Promise<boolean | ActionFailure<any>>;
+    rateLimit?: MutationRateLimit<TInput>;
+    audit?: {
+        write: (entry: AuditEntry) => void | Promise<void>;
+        input?: (input: TInput) => unknown;
+    };
+    broadcast?: (message: {
+        action: string;
+        invalidations: InvalidateEntry[];
+        mutationId?: string;
+    }) => void | Promise<void>;
 };
 type IdempotencyOptions<TInput = unknown> = {
     store: IdempotencyStore;
@@ -604,6 +781,12 @@ type MutationPrecondition<TInput> = {
     } | undefined>;
     required?: boolean;
 };
+type MutationRateLimit<TInput> = {
+    limiter: RateLimiter;
+    limit: number;
+    windowMs: number;
+    key: (input: TInput, context: ServerActionContext | undefined) => string | Promise<string>;
+};
 type NextCacheBindings = {
     revalidateTag?: (tag: string, profile: NextRevalidateTagProfile) => void | Promise<void>;
     updateTag?: (tag: string) => void | Promise<void>;
@@ -621,23 +804,37 @@ type NextServerExecutionSummary = {
     revalidatedTags: string[];
     revalidatedPaths: string[];
 };
+type RateLimitResult = {
+    allowed: boolean;
+    remaining: number;
+    retryAfterMs: number;
+};
+type RateLimiter = {
+    hit(key: string, limit: number, windowMs: number): RateLimitResult | Promise<RateLimitResult>;
+};
 function applyFlowContract<TInput, TResult>(contract: FlowContract<TInput, TResult>, input: TInput, result: TResult, bindings: NextCacheBindings, options?: ApplyFlowContractOptions): Promise<NextServerExecutionSummary>;
 function applyNextInvalidations(invalidations: InvalidateEntry[], bindings: NextCacheBindings, options?: ApplyInvalidationsOptions): Promise<NextServerExecutionSummary>;
 function applyNextServerConsistency(preset: ConsistencyPreset, bindings: NextCacheBindings, options?: Omit<ApplyInvalidationsOptions, "strategy" | "readYourOwnWrites">): Promise<NextServerExecutionSummary>;
 function checkPrecondition<TInput>(precondition: MutationPrecondition<TInput>, input: TInput): Promise<ActionFailure<TInput> | undefined>;
+function createBatchAction(actions: Record<string, (input: any, context?: ServerActionContext) => Promise<unknown>>, options?: BatchActionOptions): BatchAction;
 function createMemoryIdempotencyStore(options?: {
     now?: () => number;
 }): IdempotencyStore & {
     size(): number;
 };
-function createMutationAction<TInput, TResult>(mutation: Mutation<TInput, TResult>, handler: (input: TInput) => Promise<TResult | ActionFailure<any>>, bindings: NextCacheBindings, options?: FlowContractActionOptions<TInput>): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>>;
+function createMemoryRateLimiter(options?: {
+    now?: () => number;
+}): RateLimiter & {
+    reset(): void;
+};
+function createMutationAction<TInput, TResult>(mutation: Mutation<TInput, TResult>, handler: (input: TInput, context: ServerActionContext | undefined) => Promise<TResult | ActionFailure<any>>, bindings: NextCacheBindings, options?: FlowContractActionOptions<TInput>): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>>;
 function createNextServerHelpers(bindings: NextCacheBindings): {
     withContract<TInput, TResult>(contract: FlowContract<TInput, TResult>, action: (input: TInput) => Promise<TResult | ActionFailure<any>>, options?: FlowContractActionOptions<TInput>): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>>;
     applyContract<TInput, TResult>(contract: FlowContract<TInput, TResult>, input: TInput, result: TResult, options?: ApplyFlowContractOptions): Promise<NextServerExecutionSummary>;
     applyConsistency(preset: ConsistencyPreset, options?: Omit<ApplyInvalidationsOptions, "strategy" | "readYourOwnWrites">): Promise<NextServerExecutionSummary>;
     applyInvalidations(invalidations: InvalidateEntry[], options?: ApplyInvalidationsOptions): Promise<NextServerExecutionSummary>;
 };
-function withFlowContract<TInput, TResult>(contract: FlowContract<TInput, TResult>, action: (input: TInput) => Promise<TResult | ActionFailure<any>>, bindings: NextCacheBindings, options?: FlowContractActionOptions<TInput>): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>>;
+function withFlowContract<TInput, TResult>(contract: FlowContract<TInput, TResult>, action: (input: TInput, context: ServerActionContext | undefined) => Promise<TResult | ActionFailure<any>>, bindings: NextCacheBindings, options?: FlowContractActionOptions<TInput>): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>>;
 ```
 
 ## mutaflow/next-safe-action
@@ -780,11 +977,24 @@ type RedisIdempotencyStoreOptions = {
     prefix?: string;
     serializer?: RedisSerializer;
 };
+type RedisSagaStoreOptions = {
+    prefix?: string;
+    serializer?: RedisSerializer;
+};
 type RedisSerializer = {
     stringify(value: unknown): string;
     parse(text: string): unknown;
 };
+type RedisSubscribe = (channel: string, listener: (text: string) => void) => () => void;
 function createRedisIdempotencyStore(client: RedisClientLike, options?: RedisIdempotencyStoreOptions): IdempotencyStore;
+function createRedisInvalidationTransport(client: RedisClientLike, subscribe: RedisSubscribe, options?: {
+    channel?: string;
+    serializer?: RedisSerializer;
+}): InvalidationTransport;
+function createRedisRateLimiter(client: RedisClientLike, options?: {
+    prefix?: string;
+}): RateLimiter;
+function createRedisSagaStore(client: RedisClientLike, options?: RedisSagaStoreOptions): SagaStore;
 ```
 
 ## mutaflow/outbox
@@ -795,6 +1005,7 @@ type FlowJournalEntry = {
     flowName: string;
     flowId: string;
     input: unknown;
+    tempId?: string;
     notBefore: number;
     createdAt: number;
 };
@@ -832,6 +1043,7 @@ type MutationOutboxOptions = {
     retryDelayMs?: (attempts: number) => number;
     maxAgeMs?: number;
     onDrop?: (entry: OutboxEntry, reason: "expired") => void;
+    ids?: IdRegistry;
     now?: () => number;
 };
 type OutboxEntry = FlowJournalEntry & {
@@ -922,4 +1134,116 @@ type MutationResponseBody<TResult> = {
 };
 function createHttpAction<TInput, TResult>(url: string | URL, options?: HttpActionOptions): (input: TInput, context?: Partial<FlowActionContext>) => Promise<TResult | ActionFailure<TInput>>;
 function createMutationHandler<TInput, TResult>(mutation: Mutation<TInput, TResult>, handler: (input: TInput) => Promise<TResult | ActionFailure<any>>, options?: MutationHandlerOptions<TInput>): (argument: MutationHandlerArgument) => Promise<Response>;
+```
+
+## mutaflow/saga
+
+```ts
+type SagaDefinition<TInput, TResult> = {
+    name: string;
+    steps: SagaStep<TInput>[];
+    result?: (results: Record<string, unknown>, input: TInput) => TResult;
+};
+type SagaRunner<TInput, TResult> = {
+    (input: TInput, context?: {
+        mutationId?: string;
+    }): Promise<TResult | ActionFailure<TInput>>;
+    status(mutationId: string): Promise<{
+        status: SagaState["status"] | "unknown";
+        steps: Array<{
+            name: string;
+            state: SagaStepState;
+        }>;
+    }>;
+};
+type SagaRunnerOptions = {
+    store?: SagaStore;
+    ttlMs?: number;
+    onStep?: (event: {
+        saga: string;
+        step: string;
+        phase: "done" | "failed" | "compensated" | "skipped";
+        mutationId?: string;
+    }) => void;
+};
+type SagaState = {
+    status: "running" | "done" | "failed";
+    results: Record<string, unknown>;
+    compensated: string[];
+    failure?: ActionFailure<any>;
+    result?: unknown;
+    updatedAt: number;
+};
+type SagaStep<TInput> = {
+    name: string;
+    run: (context: SagaStepContext<TInput>) => Promise<unknown>;
+    compensate?: (context: SagaStepContext<TInput> & {
+        result: unknown;
+    }) => Promise<void>;
+};
+type SagaStepContext<TInput> = {
+    input: TInput;
+    results: Record<string, unknown>;
+    mutationId?: string;
+};
+type SagaStepState = "pending" | "done" | "compensated";
+type SagaStore = {
+    get(key: string): SagaState | undefined | Promise<SagaState | undefined>;
+    set(key: string, state: SagaState, ttlMs: number): void | Promise<void>;
+};
+function createMemorySagaStore(): SagaStore & {
+    size(): number;
+};
+function createSagaRunner<TInput, TResult>(saga: SagaDefinition<TInput, TResult>, options?: SagaRunnerOptions): SagaRunner<TInput, TResult>;
+function defineSaga<TInput, TResult>(definition: SagaDefinition<TInput, TResult>): SagaDefinition<TInput, TResult>;
+```
+
+## mutaflow/realtime
+
+```ts
+type EventSourceLike = {
+    addEventListener(type: string, listener: (event: {
+        data: string;
+        lastEventId?: string;
+    }) => void): void;
+    close(): void;
+};
+type InvalidationHub = {
+    publish(message: Omit<InvalidationMessage, "id" | "at"> & {
+        id?: string;
+        at?: number;
+    }): Promise<void>;
+    subscribe(listener: (message: InvalidationMessage) => void): () => void;
+    sseResponse(request: Request, options?: SseOptions): Response;
+    close(): void;
+};
+type InvalidationHubOptions = {
+    transport?: InvalidationTransport;
+    replay?: number;
+};
+type InvalidationMessage = {
+    id: string;
+    action: string;
+    invalidations: InvalidateEntry[];
+    mutationId?: string;
+    at: number;
+};
+type InvalidationSubscriptionOptions = {
+    url: string;
+    onInvalidate: (invalidations: InvalidateEntry[], message: InvalidationMessage) => void;
+    onReset?: () => void;
+    events?: MutationEventStore;
+    createEventSource?: (url: string) => EventSourceLike;
+};
+type InvalidationTransport = {
+    publish(message: InvalidationMessage): void | Promise<void>;
+    subscribe(listener: (message: InvalidationMessage) => void): () => void;
+};
+type SseOptions = {
+    filter?: (message: InvalidationMessage) => boolean;
+    heartbeatMs?: number;
+};
+function createInvalidationHub(options?: InvalidationHubOptions): InvalidationHub;
+function createLocalInvalidationTransport(): InvalidationTransport;
+function subscribeToInvalidations(options: InvalidationSubscriptionOptions): () => void;
 ```

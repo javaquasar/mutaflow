@@ -25,6 +25,8 @@ npm install mutaflow @mutaflow/testkit
 - `idempotencyStoreConformance(...)`: the checks every idempotency store must pass
 - `checkContractCoverage(...)` and `expectContractCoverage(...)`: every read is refreshed by a mutation, and every invalidation reaches a read
 - `replayRecording(...)` and `expectReplayToMatch(...)`: replay runs recorded in a page as a test
+- `mutaflow-contracts`: a CLI that prints the read × mutation matrix and fails CI on gaps
+- `fuzzRaces(...)` and `expectNoRaces(...)`: run mutations in many random orders of answers, failures and cancels, and check an invariant
 
 ## Example
 
@@ -169,6 +171,92 @@ test("a late answer does not overwrite a newer title", async () => {
 - Change the flow (say, `concurrency: "queue"`) and replay again to check a fix against the recorded race.
 - `actions: { renameTodo: fakeServer }` calls a function of yours instead of answering with the recorded results.
 - Undo windows are shortened to 1 ms, and the replay takes no Web Locks.
+
+## Contract Matrix in CI
+
+`mutaflow-contracts` runs `checkContractCoverage` from the command line: it prints which reads each mutation refreshes and exits with 1 when a read is never refreshed, an invalidation reaches no read, or a mutation invalidates nothing. Describe the app in `mutaflow.contracts.mjs`:
+
+```js
+// mutaflow.contracts.mjs
+import { todoTags } from "./lib/tags.js";
+import { createTodo, renameTodo, deleteTodo } from "./lib/mutations.js";
+
+export default {
+  reads: {
+    "todo list": [todoTags.todos.list()],
+    "todo page": [todoTags.todos.byId("t1")],
+  },
+  mutations: [
+    { mutation: createTodo, input: { title: "x" }, result: { id: "t1", title: "x" } },
+    { mutation: renameTodo, input: { id: "t1", title: "y" }, result: { id: "t1", title: "y" } },
+    { mutation: deleteTodo, input: { id: "t1" }, result: { id: "t1" } },
+  ],
+  // Known exceptions:
+  allow: { staleReads: ["changelog"] },
+};
+```
+
+```bash
+npx mutaflow-contracts
+```
+
+```text
+Read       createTodo  renameTodo  deleteTodo
+---------------------------------------------
+todo list  ✓           ·           ✓
+todo page  ✓           ✓           ✓
+
+Every read is refreshed by a mutation (2 reads, 3 mutations).
+```
+
+- `npx mutaflow-contracts path/to/config.mjs` for another file. The default export may be a function (async too) that returns the config.
+- `--markdown` prints the matrix as a Markdown table, e.g. for a PR comment; `--json` prints the whole report.
+- Exit codes: 0 when there are no gaps, 1 with gaps, 2 when the config cannot be loaded. The config is plain JavaScript; for TypeScript modules run it with a loader, e.g. `npx tsx node_modules/@mutaflow/testkit/dist/cli.js`.
+- In code: `runContractCli(args, { cwd, stdout, stderr })` and `formatCoverageMatrix(report)` from `@mutaflow/testkit/contracts`.
+
+## Fuzzing Races
+
+A lost update needs a rare order: an older answer that lands after a newer one, a cancel between the request and the answer. `fuzzRaces` runs the same mutations hundreds of times, each time in another order, against a fake server, and checks an invariant after every case:
+
+```ts
+import { createResourceStore } from "mutaflow";
+import { expectNoRaces, fuzzRaces } from "@mutaflow/testkit";
+
+let db: { title: string; version: number };
+
+test("the screen ends with the title the server has", async () => {
+  const result = await fuzzRaces({
+    // A fresh world for every case: the client store and the server.
+    setup: () => {
+      db = { title: "Milk", version: 1 };
+      return {
+        store: createResourceStore({ todo: { ...db } }),
+        server: {
+          // Runs when the request arrives; the answer comes back later, in a random order.
+          renameTodo: (input) => (db = { title: input.title, version: db.version + 1 }),
+        },
+      };
+    },
+    // The runs of one case, from a seeded random source.
+    operations: (random) => Array.from({ length: random.int(2, 4) }, () => ({
+      flow: renameTodoFlow,
+      input: { title: random.pick(["Oat milk", "Soy milk", "Rice milk"]) },
+    })),
+    invariant: ({ store }) => assert.equal(store.get("todo").title, db.title),
+    iterations: 200,
+    faults: { lostResponse: 0.05, networkError: 0.05, cancel: 0.05 },
+  });
+
+  expectNoRaces(result);
+});
+```
+
+With `renameTodoFlow` in the default `parallel` mode this fails in a few cases: two renames are sent, the server saves the second, and the answer of the first comes back last and is shown. `concurrency: "queue"` (or `"latest"`) makes it pass.
+
+- Each case starts its runs one after another. Between the starts, the server answers runs in flight in a random order. With `faults`, requests fail before they reach the server (`networkError`), the server saves a change but the answer is lost (`lostResponse`), and runs are cancelled (`cancel`). Runs are not retried.
+- The invariant throws (`assert`) or returns `false` to fail a case.
+- The first failing case is shrunk: runs are dropped while it still fails. `result.failure` has the `seed` (repeat it with `{ seed, iterations: 1 }`), the `steps` (`start #0 renameTodo {...}`, `answer #1`, `cancel #0`), the `operations` and a `recording`. Save `JSON.stringify(failure.recording)` as a fixture and replay it with `replayRecording` once the bug is fixed.
+- Timers (coalescing, undo windows) still run in real time; the fuzzer waits for them.
 
 ## Status
 

@@ -35,6 +35,62 @@ type CoverageMutation = {
     input: unknown;
     result: unknown;
 };
+type FuzzFailure = {
+    seed: number;
+    message: string;
+    steps: string[];
+    operations: Array<{
+        flowName: string;
+        input: unknown;
+    }>;
+    recording: MutationRecording;
+};
+type FuzzFaults = {
+    networkError?: number;
+    lostResponse?: number;
+    cancel?: number;
+};
+type FuzzInvariantContext = {
+    store: ResourceStore;
+    events: MutationEvent[];
+    runs: Array<{
+        flowName: string;
+        input: unknown;
+        result: FlowRunResult<unknown> | undefined;
+    }>;
+};
+type FuzzOperation = {
+    flow: FlowDefinition<any, any, any, any>;
+    input: unknown;
+};
+type FuzzOptions = {
+    setup: () => FuzzSetup;
+    operations: (random: FuzzRandom) => FuzzOperation[];
+    invariant: (context: FuzzInvariantContext & {
+        server: FuzzServer;
+    }) => void | boolean | Promise<void | boolean>;
+    seed?: number;
+    iterations?: number;
+    faults?: FuzzFaults;
+    shrink?: boolean;
+    caseTimeoutMs?: number;
+};
+type FuzzRandom = {
+    next(): number;
+    int(min: number, max: number): number;
+    pick<T>(items: readonly T[]): T;
+    chance(probability: number): boolean;
+};
+type FuzzResult = {
+    ok: boolean;
+    cases: number;
+    failure?: FuzzFailure;
+};
+type FuzzServer = Record<string, (input: any) => unknown>;
+type FuzzSetup = {
+    store: ResourceStore;
+    server: FuzzServer;
+};
 type IdempotencyStoreCheck = {
     name: string;
     run: () => Promise<void>;
@@ -130,6 +186,7 @@ function checkContractCoverage(options: {
     reads: Record<string, InvalidateEntry[]>;
     mutations: CoverageMutation[];
 }): ContractCoverageReport;
+function createFuzzRandom(seed: number): FuzzRandom;
 function createNextCacheRecorder(options?: {
     updateTag?: boolean;
 }): NextCacheRecorder;
@@ -147,12 +204,14 @@ function expectNextCache(recorder: NextCacheRecorder, expected: {
     revalidatedTags?: string[];
     revalidatedPaths?: string[];
 }): void;
+function expectNoRaces(result: FuzzResult): void;
 function expectOptimisticState<TValue>(source: ResourceStore | RunFlowAndCollectEventsResult<unknown> | MutaflowTestStore | Record<string, unknown>, target: ResourceKey<TValue>, expected: TValue): void;
 function expectReconciled<TValue>(source: RunFlowAndCollectEventsResult<unknown>, target: ResourceKey<TValue>, expected: TValue): void;
 function expectReplayToMatch(replay: ReplayResult): void;
 function expectResource<TValue>(source: ResourceStore | RunFlowAndCollectEventsResult<unknown> | MutaflowTestStore | Record<string, unknown>, target: ResourceKey<TValue>, expected: TValue): void;
 function expectRollback<TValue>(source: RunFlowAndCollectEventsResult<unknown>, target: ResourceKey<TValue>, expected: TValue): void;
 function expectSummary(source: MutationEvent[] | MutationEventStore | RunFlowAndCollectEventsResult<unknown> | MutaflowTestStore, expected: Partial<MutationSummary>): void;
+function fuzzRaces(options: FuzzOptions): Promise<FuzzResult>;
 function idempotencyStoreConformance(createStore: () => IdempotencyStoreUnderTest | Promise<IdempotencyStoreUnderTest>, options?: IdempotencyStoreConformanceOptions): IdempotencyStoreCheck[];
 const recordFlow: typeof runFlowAndCollectEvents;
 function replayRecording(recordingOrJson: MutationRecording | string, options: ReplayOptions): Promise<ReplayResult>;
@@ -161,4 +220,26 @@ function runFlowAndCollectEvents<TInput, TResult>(flow: FlowDefinition<TInput, T
     events?: MutationEventStore;
 }) | MutaflowTestStore): Promise<RunFlowAndCollectEventsResult<TResult>>;
 function summarizeEvents(events: MutationEvent[]): MutationSummary;
+```
+
+## @mutaflow/testkit/contracts
+
+```ts
+type ContractCliIo = {
+    cwd: string;
+    stdout: (text: string) => void;
+    stderr: (text: string) => void;
+};
+type ContractConfig = {
+    reads: Record<string, InvalidateEntry[]>;
+    mutations: CoverageMutation[];
+    allow?: {
+        staleReads?: string[];
+        unusedInvalidations?: boolean;
+        silentMutations?: string[];
+    };
+};
+function coverageProblems(report: ContractCoverageReport, allow?: ContractConfig["allow"]): string[];
+function formatCoverageMatrix(report: ContractCoverageReport): string;
+function runContractCli(args: string[], io: ContractCliIo): Promise<number>;
 ```

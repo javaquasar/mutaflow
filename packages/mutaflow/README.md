@@ -60,6 +60,7 @@ import { createFlow, optimistic } from "mutaflow";
 import { createServerActionAdapter } from "mutaflow/next";
 
 export const createPostFlow = createFlow({
+  name: "createPost",
   action: createServerActionAdapter(createPost),
   ...createPostContract,
   optimistic: optimistic.insert({
@@ -384,6 +385,224 @@ const { pending, flush } = useOutbox(outbox); // "3 changes not saved yet. Retry
 - Storages: `createIndexedDbOutboxStorage()` in the browser, `createLocalStorageOutboxStorage()`, and `createMemoryOutboxStorage()` for tests. Or implement `OutboxStorage` (`list`, `put`, `delete`). Inputs must survive structured clone (IndexedDB) or JSON (localStorage).
 - `useFlow` returns the run with `queued: true`, and `useMutationState` reports the run as `queued` in `latest`. The event log has `flow:queued`.
 
+## Fewer Requests
+
+### Coalescing
+
+Autosave sends a request per keystroke; ten edits of one record made offline are ten requests later. `coalesce` merges runs started in quick succession into one call:
+
+```ts
+export const saveDraftFlow = saveDraft.client(saveDraftAction, {
+  coalesce: {
+    key: (input) => input.id,                             // only edits of the same draft
+    merge: (earlier, later) => ({ ...earlier, ...later }), // the later fields win
+    delayMs: 500,                                          // send when typing pauses for 500 ms
+    maxWaitMs: 5_000,                                      // but at least every 5 s
+  },
+  optimistic: { target: "draft", apply: (draft, input) => ({ ...draft, ...input }) },
+});
+```
+
+- The first run waits for the quiet period; runs that start meanwhile have their input merged into it and end with its outcome (`status`, `data`, `error`). Every run shows its optimistic update at once.
+- Only the merged input is sent, once. When it fails, every merged run fails and rolls back; with an outbox, the merged runs are one entry.
+- Cancelling the run that waits to send cancels the runs merged into it. A run merged into another cannot be cancelled on its own any more.
+- `delayMs` defaults to 0: only runs started in the same tick are merged. `key` defaults to the flow's concurrency key.
+
+### Batching
+
+Next.js sends the server actions of a page one after another, so ten quick changes to different records are ten round trips. `createActionBatcher` sends calls made at about the same time in one server action call:
+
+```ts
+// app/actions.ts
+"use server";
+export const todoBatch = createBatchAction({ renameTodo: renameTodoAction, toggleTodo: toggleTodoAction });
+
+// lib/flows.ts ("use client")
+const batcher = createActionBatcher(todoBatch, { delayMs: 20 });
+export const renameTodoFlow = renameTodo.client(batcher.action("renameTodo"));
+export const toggleTodoFlow = toggleTodo.client(batcher.action("toggleTodo"));
+```
+
+- Each call runs through its own action on the server, in order, with its validation, precondition, idempotency and invalidations, and keeps its own mutation id.
+- The calls are not a transaction: a failure of one does not undo the others. A call whose action threw rejects with `BatchCallError` (no details), and the flow may retry it.
+- `maxSize` (25) sends at once when that many calls are collected; `createBatchAction` refuses batches over `maxItems` (50) and answers unknown names with code `"unknown_action"`.
+
+## Optimistic Layers
+
+In `createResourceStore`, the optimistic update of each run in flight is a layer over the confirmed value, not a write over it. Fresh data from the server is set under the layers, so a change that is still on its way stays on screen:
+
+```ts
+const store = createResourceStore({ todos });
+toggle.run({ id: "a", done: true }, { store });   // a layer: "a" shows as done
+
+// A refetch lands before the toggle is answered:
+store.set("todos", freshTodosFromServer);         // "a" still shows as done, the fresh titles show too
+
+store.get("todos");          // fresh data with the pending toggle on top
+store.getConfirmed("todos"); // fresh data only
+store.pendingLayers("todos"); // 1
+```
+
+- A run that fails takes away only its own layer. The updates of other runs in flight stay, also when the failed run was older.
+- A run that succeeds folds its layer into the confirmed value; `reconcile.onSuccess` (on the same resource) and `optimistic.onSuccess` then get the confirmed value with this run's update, without the updates of runs still in flight.
+- A layer that no longer applies to fresh data (its `apply` throws, e.g. the item was deleted) is skipped.
+- `store.update(target, fn)` changes the confirmed value: `fn` gets it without the layers, and the layers are applied again on top.
+- A flow with a custom `optimistic.rollback` keeps the older way: the store value is written and its rollback writes it back.
+- With React's `useOptimistic` (`useOptimisticFlow`), React applies the pending updates over new server data itself.
+
+## Temporary Ids
+
+A todo created optimistically shows at once, and the user may tick it before the server has answered. The toggle then needs the id the server is about to give the todo. Give the new item a temporary id with `createTempId()`, and tell the create flow where the temporary id and the real id are:
+
+```ts
+// lib/flows.ts ("use client")
+import { createTempId } from "mutaflow";
+
+export const createTodoFlow = createTodo.client(createTodoAction, {
+  tempId: { from: (input) => input.id, to: (result) => result.id },
+  optimistic: optimistic.insert({ item: (input) => ({ id: input.id, title: input.title, done: false }) }),
+});
+
+// component
+const id = createTempId();               // "tmp_k2x9a7…"
+create.run({ id, title: "Milk" });
+toggle.run({ id, done: true });          // waits for the create, then is sent as { id: "42", done: true }
+```
+
+- A run whose input holds a temporary id (anywhere in plain objects and arrays) waits after its optimistic update, until the run that creates the id succeeds. Its action, its contract and the events from then on get the real id.
+- If the create fails or is undone, the runs that use its id fail with `DependencyError` (`reason: "failed"`) and roll back their optimistic updates.
+- With an outbox, a create that is queued offline queues the runs that use its id too (`reason: "queued"`). The outbox sends the create first and the others with the real id, also after a reload: the real id is written into the queued entries.
+- `useResolvedId(id)` from `mutaflow/react` re-renders with the real id when it arrives, e.g. for a link; `resolveTempId(id)` reads it once.
+- The server must accept the temporary id in the create input (and ignore it, or store it). Only whole strings equal to a temporary id are replaced.
+- Runs share one registry of temporary ids by default. Pass `ids: createIdRegistry()` to `runFlow` and `createMutationOutbox` to keep tests apart.
+
+## Server Guards
+
+A server action is a public endpoint. `createMutationAction` (and `withFlowContract`, and `createMutationHandler` for HTTP) take the checks every mutation needs, next to its contract:
+
+```ts
+// app/actions.ts
+"use server";
+export const deleteTodoAction = createMutationAction(deleteTodo, (input) => db.deleteTodo(input.id),
+  { revalidateTag, updateTag, revalidatePath },
+  {
+    // Who may: false is a failure with code "forbidden"; or return your own actionFailure.
+    authorize: async (input) => (await db.todoOwner(input.id)) === (await auth()).userId,
+    // How often: 30 deletes a minute per user, shared by every server instance.
+    rateLimit: { limiter: createRedisRateLimiter(redis), limit: 30, windowMs: 60_000, key: async () => (await auth()).userId },
+    // What happened: one entry per call, with the id of the todo but not the rest of the input.
+    audit: { write: (entry) => auditLog.insert(entry), input: (input) => ({ id: input.id }) },
+    idempotency: { store: idempotencyStore, scope: async () => (await auth()).userId },
+  },
+);
+```
+
+- Order: the rate limit first, on the raw input; then validation; then `authorize`, the precondition and the handler, on the validated input.
+- A call over the limit is answered with code `"rate_limited"` and `retryAfterMs`; the flow fails without retrying, and `error.retryAfterMs` says when to try again. Over HTTP it is a 429 with `Retry-After`, and `"forbidden"` is a 403.
+- Audit entries: `{ action, mutationId, outcome, code, at, durationMs, traceparent, input }`, where `outcome` is `success`, `replayed` (a retry answered from the idempotency store), `failure` (with its `code`, also `forbidden` and `rate_limited`) or `error` (the handler threw). A `write` that throws is logged and does not change the answer.
+- Limiters: `createMemoryRateLimiter()` for tests and one server, `createRedisRateLimiter(client)` from `mutaflow/redis` (one atomic script per call), or your own `RateLimiter` (`hit(key, limit, windowMs)`).
+
+## Multi-step Mutations (Sagas)
+
+A checkout reserves stock, charges the card and confirms the order. If the confirmation fails, the charge must be refunded and the stock released; if the server dies after the charge, a retry must not charge again. `mutaflow/saga` runs such mutations step by step, with a compensation for each step, and keeps the progress per mutation id:
+
+```ts
+// lib/checkout.ts (server)
+import { createSagaRunner, defineSaga } from "mutaflow/saga";
+import { createRedisSagaStore } from "mutaflow/redis";
+
+const checkout = defineSaga<CheckoutInput, { orderId: string }>({
+  name: "checkout",
+  steps: [
+    { name: "reserve", run: ({ input }) => stock.reserve(input.items), compensate: ({ result }) => stock.release(result) },
+    { name: "charge", run: ({ input }) => payments.charge(input.card, input.total), compensate: ({ result }) => payments.refund(result) },
+    { name: "confirm", run: ({ input, results }) => orders.confirm(input.orderId, results.charge) },
+  ],
+  result: (results) => ({ orderId: results.confirm.id }),
+});
+
+export const runCheckout = createSagaRunner(checkout, { store: createRedisSagaStore(redis) });
+
+// app/actions.ts
+"use server";
+export const checkoutAction = createMutationAction(checkoutMutation,
+  (input, context) => runCheckout(input, { mutationId: context?.mutationId }),
+  { revalidateTag, updateTag, revalidatePath },
+  { idempotency: { store: idempotencyStore } },
+);
+```
+
+- When a step returns `actionFailure(...)` (card declined) or throws, the steps done before it are compensated in reverse order, and the saga returns the step's failure, or code `"saga_failed"` for a thrown error. Error messages stay on the server; see them in `onStep`.
+- The progress is saved after every step. A retry with the same mutation id skips the steps that are done and goes on from the one it stopped at; a retry of a saga that ended returns its result or failure.
+- A compensation that throws stops the compensating; the progress is kept, and a retry compensates the rest. Write compensations that are safe to run twice.
+- `runCheckout.status(mutationId)` returns each step's state (`pending`, `done`, `compensated`), e.g. for a status page that polls a server action.
+- Stores: `createMemorySagaStore()` for tests and one server, `createRedisSagaStore(client)` from `mutaflow/redis`, or your own `SagaStore` (`get`, `set` with a TTL).
+- `createMutationAction` and `withFlowContract` handlers get the call's context as their second argument; pass its `mutationId` to the saga. With `idempotency`, a retry that arrives while the saga runs waits for it.
+
+## Realtime: Other Users' Changes
+
+When Ann renames a todo, Bob's open page still shows the old title until he reloads. `mutaflow/realtime` sends the invalidations of each successful mutation to the other browsers over Server-Sent Events, and they refresh what shows the data. Ann's own browser recognizes her mutation by its mutation id and does not refresh twice.
+
+```ts
+// lib/realtime.ts (server)
+import { createInvalidationHub } from "mutaflow/realtime";
+
+export const hub = createInvalidationHub();
+
+// app/actions.ts ("use server")
+export const renameTodoAction = createMutationAction(renameTodo, handler, { revalidateTag, updateTag }, {
+  idempotency: { store },
+  broadcast: hub.publish,
+});
+
+// app/api/invalidations/route.ts
+export const dynamic = "force-dynamic";
+export const GET = (request: Request) => hub.sseResponse(request, {
+  // Optional: only what this user may know about.
+  filter: (message) => message.invalidations.every((entry) => !entry.value.startsWith("admin:")),
+});
+```
+
+```tsx
+// app/live-refresh.tsx ("use client")
+import { subscribeToInvalidations } from "mutaflow/realtime";
+
+export function LiveRefresh() {
+  const router = useRouter();
+
+  useEffect(() => subscribeToInvalidations({
+    url: "/api/invalidations",
+    events, // this browser's event store: its own mutations are skipped
+    onInvalidate: () => router.refresh(),
+    onReset: () => router.refresh(),
+  }), [router]);
+
+  return null;
+}
+```
+
+- `broadcast` is called once per mutation that succeeded and invalidated something: not for failures, and not again for a retry answered from the idempotency store. A broadcast that throws is logged; the answer does not change.
+- Each message carries `action`, `invalidations`, `mutationId` and `at`. `subscribeToInvalidations` skips messages whose mutation id is one of this browser's runs, and calls `onInvalidate(invalidations, message)` for the others, e.g. to refresh only when a tag on screen changed.
+- The stream sends an `id` with every message. A browser that reconnects sends `Last-Event-ID` and gets the messages it missed; when they are no longer kept (`replay`, default 100), it gets a `reset` event: refresh everything.
+- Several server instances: pass a transport that reaches all of them. `createRedisInvalidationTransport(client, subscribe)` from `mutaflow/redis` uses Redis pub/sub; give it a connection of its own for subscribing (see `RedisSubscribe` for ioredis and node-redis).
+
+```ts
+import Redis from "ioredis";
+import { createRedisInvalidationTransport } from "mutaflow/redis";
+
+const redis = new Redis(process.env.REDIS_URL);
+const subscriber = new Redis(process.env.REDIS_URL);
+
+export const hub = createInvalidationHub({
+  transport: createRedisInvalidationTransport(redis, (channel, listener) => {
+    const onMessage = (from: string, text: string) => { if (from === channel) listener(text); };
+    subscriber.on("message", onMessage);
+    void subscriber.subscribe(channel);
+    return () => { subscriber.off("message", onMessage); void subscriber.unsubscribe(channel); };
+  }),
+});
+```
+
 ## Several Tabs
 
 `createTabSync` shares the mutation events of a tab with the other tabs of the site over a `BroadcastChannel`. Their runs show in `useMutationState`, devtools and `getMutationState`: "Paying…" shows in every tab that has the order open, not only the one where the user clicked.
@@ -445,6 +664,32 @@ if (conflict) {
 - The precondition runs after `idempotency`: a retry of an edit that was saved gets the saved result, not a conflict with its own change. It is a fast path; keep the write itself conditional, as another request can change the record between the check and the write.
 - `withFlowContract` takes `precondition` too, with `expected` to read the version from the input. `checkPrecondition(precondition, input)` runs the same check anywhere.
 
+### Merging instead of asking
+
+Most conflicts are not real: one user renamed the note, the other pinned it. `mutation.merge(input, conflict, base)` merges the edit with the record as it is now, field by field, from `base`, the record the user loaded. Only fields both changed differently are left to the user:
+
+```tsx
+const conflict = getConflict(save.error);
+
+if (conflict) {
+  const { input: merged, clean, conflicts } = updateNote.merge(edit, conflict, loadedNote, {
+    strategies: { tags: mergeStrategies.union(), body: mergeStrategies.text() },
+  });
+
+  if (clean) {
+    save.run(merged); // on the current version, with both changes
+  } else {
+    // Ask only about these: [{ path: "title", base, mine, theirs }]
+    showChoices(conflicts, merged);
+  }
+}
+```
+
+- Plain objects merge field by field at any depth (`"address.city"`); strings, arrays and dates as a whole.
+- A field changed the same way on both sides is not a conflict. A conflicting field holds the saved value in `merged` until the user picks.
+- Strategies by path: `mergeStrategies.union()` (arrays as sets: additions and removals of both sides), `text()` (line by line; a conflict only when both changed the same lines), `max()`, `mine()`, `theirs()`, or a function of yours that returns `unresolved` when it cannot merge.
+- `merge` needs `version` on the mutation and `current` in the conflict: give the precondition's `current` a `value`. `mergeChanges({ base, mine, theirs })` merges any two objects without a mutation.
+
 ## Cache Coverage
 
 Mutations invalidate tags and paths, and reads cache by them; a typo in a tag means a page that never refreshes. `cacheTags(...)` gives a read the same strings the mutations invalidate, from the typed registry:
@@ -471,6 +716,34 @@ assert.equal(replay.store.get("todo:t1").title, "Soy milk"); // and leave the ri
 
 - Inputs and results are user data. Leave them out with `includeData: false` (the recording then cannot be replayed), or mask fields with `redact`.
 - Events of other tabs are left out; each tab records its own runs.
+
+To find such races before users do, `fuzzRaces` from `@mutaflow/testkit` runs the mutations of a screen in hundreds of random orders of answers, lost responses and cancels against a fake server, and checks an invariant such as "the screen ends with what the server has". A failing case comes with a seed and a recording to replay:
+
+```ts
+const result = await fuzzRaces({
+  setup: () => ({ store: createResourceStore({ todo }), server: { renameTodo: (input) => db.rename(input) } }),
+  operations: (random) => [1, 2, 3].map(() => ({ flow: renameTodoFlow, input: { title: random.pick(titles) } })),
+  invariant: ({ store }) => assert.equal(store.get("todo").title, db.title),
+  faults: { lostResponse: 0.05, cancel: 0.05 },
+});
+expectNoRaces(result);
+```
+
+## Fault Injection
+
+`createFaultInjector()` makes the actions of a flow slow, offline, failing with a 5xx, losing their answer after the server saved the change, or answering with a conflict, to see how the screen behaves before users do. Install it in development; `@mutaflow/devtools` has a panel to set faults per flow and a time travel panel to step through the runs afterwards:
+
+```ts
+import { createFaultInjector, installFaultInjector } from "mutaflow";
+
+export const faults = createFaultInjector();
+if (process.env.NODE_ENV === "development") installFaultInjector(faults);
+
+faults.set("renameTodo", { latencyMs: 2000, lostResponse: true });
+faults.set("*", { offline: true, probability: 0.2 });
+```
+
+Offline, 5xx and lost answers fail with `InjectedFaultError` (retried, and queued by an outbox); a conflict fault is a `"conflict"` answer. See the devtools README for every option.
 
 ## Other Frameworks: HTTP
 
@@ -622,12 +895,15 @@ Mutaflow centralizes that behavior in flow definitions and gives you a more insp
 - `mutaflow/redis`: idempotency store in Redis, for ioredis and node-redis
 - `mutaflow/outbox`: keeps mutations across reloads and lost connections
 - `mutaflow/tabs`: shares mutation state between browser tabs
+- `mutaflow/saga`: mutations of several steps, with compensations and progress kept per mutation id
+- `mutaflow/realtime`: sends the invalidations of mutations to other users' browsers over Server-Sent Events
 - `mutaflow/http`: mutations over HTTP, for React Router 7, TanStack Start and other `Request`/`Response` servers
 
 ## Ecosystem
 
-- `@mutaflow/devtools`
-- `@mutaflow/testkit`
+- `@mutaflow/devtools`: timeline, inspector, fault injection and time travel
+- `@mutaflow/testkit`: test helpers, race fuzzing, and the `mutaflow-contracts` CLI
+- `@mutaflow/eslint-plugin`: rules for contracts on server actions, idempotent writes, registry tags and stable flow names
 
 ## Examples
 
