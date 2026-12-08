@@ -384,6 +384,48 @@ const { pending, flush } = useOutbox(outbox); // "3 changes not saved yet. Retry
 - Storages: `createIndexedDbOutboxStorage()` in the browser, `createLocalStorageOutboxStorage()`, and `createMemoryOutboxStorage()` for tests. Or implement `OutboxStorage` (`list`, `put`, `delete`). Inputs must survive structured clone (IndexedDB) or JSON (localStorage).
 - `useFlow` returns the run with `queued: true`, and `useMutationState` reports the run as `queued` in `latest`. The event log has `flow:queued`.
 
+## Fewer Requests
+
+### Coalescing
+
+Autosave sends a request per keystroke; ten edits of one record made offline are ten requests later. `coalesce` merges runs started in quick succession into one call:
+
+```ts
+export const saveDraftFlow = saveDraft.client(saveDraftAction, {
+  coalesce: {
+    key: (input) => input.id,                             // only edits of the same draft
+    merge: (earlier, later) => ({ ...earlier, ...later }), // the later fields win
+    delayMs: 500,                                          // send when typing pauses for 500 ms
+    maxWaitMs: 5_000,                                      // but at least every 5 s
+  },
+  optimistic: { target: "draft", apply: (draft, input) => ({ ...draft, ...input }) },
+});
+```
+
+- The first run waits for the quiet period; runs that start meanwhile have their input merged into it and end with its outcome (`status`, `data`, `error`). Every run shows its optimistic update at once.
+- Only the merged input is sent, once. When it fails, every merged run fails and rolls back; with an outbox, the merged runs are one entry.
+- Cancelling the run that waits to send cancels the runs merged into it. A run merged into another cannot be cancelled on its own any more.
+- `delayMs` defaults to 0: only runs started in the same tick are merged. `key` defaults to the flow's concurrency key.
+
+### Batching
+
+Next.js sends the server actions of a page one after another, so ten quick changes to different records are ten round trips. `createActionBatcher` sends calls made at about the same time in one server action call:
+
+```ts
+// app/actions.ts
+"use server";
+export const todoBatch = createBatchAction({ renameTodo: renameTodoAction, toggleTodo: toggleTodoAction });
+
+// lib/flows.ts ("use client")
+const batcher = createActionBatcher(todoBatch, { delayMs: 20 });
+export const renameTodoFlow = renameTodo.client(batcher.action("renameTodo"));
+export const toggleTodoFlow = toggleTodo.client(batcher.action("toggleTodo"));
+```
+
+- Each call runs through its own action on the server, in order, with its validation, precondition, idempotency and invalidations, and keeps its own mutation id.
+- The calls are not a transaction: a failure of one does not undo the others. A call whose action threw rejects with `BatchCallError` (no details), and the flow may retry it.
+- `maxSize` (25) sends at once when that many calls are collected; `createBatchAction` refuses batches over `maxItems` (50) and answers unknown names with code `"unknown_action"`.
+
 ## Optimistic Layers
 
 In `createResourceStore`, the optimistic update of each run in flight is a layer over the confirmed value, not a write over it. Fresh data from the server is set under the layers, so a change that is still on its way stays on screen:

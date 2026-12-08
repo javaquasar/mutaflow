@@ -8,6 +8,7 @@ import {
 } from "./concurrency.js";
 import { resolveFlowContract } from "./contract.js";
 import { defaultIdRegistry, isDependencyError } from "./tempIds.js";
+import { joinCoalesced, settleCoalesced, waitForQuiet, type CoalescedOutcome, type CoalesceJoin } from "./coalesce.js";
 import { acquireLock, type LockHandle } from "./locks.js";
 import type {
   ConsistencyPreset,
@@ -169,6 +170,10 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
   const createdTempId = flow.config.tempId?.from(input);
   let tempIdSettled = false;
   let lastError: unknown;
+  let lastCancelled = false;
+  let wasQueued = false;
+  // The batch this run sends for runs merged into it (`coalesce`).
+  let hostBatch: Extract<CoalesceJoin, { role: "host" }>["batch"] | undefined;
 
   if (createdTempId) {
     ids.begin(createdTempId);
@@ -342,6 +347,7 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
   ): Promise<FlowRunResult<TResult, TMeta>> {
     const { attempt, attempts, cancelled, rolledBack, data } = state;
     lastError = error;
+    lastCancelled = cancelled;
     const resultFields = data ? { result: data.value } : {};
 
     if (cancelled) {
@@ -554,12 +560,53 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
       }
     }
 
+    // Coalescing: join the input waiting to be sent for this key, or wait
+    // for runs to join this one.
+    let guest: Extract<CoalesceJoin, { role: "guest" }> | undefined;
+    const coalesce = flow.config.coalesce;
+
+    if (coalesce) {
+      let join: CoalesceJoin;
+
+      try {
+        const key = coalesce.key ? String(coalesce.key(input)) : concurrency.key;
+        join = joinCoalesced(flow.config, coalesce, key, input, {
+          flowId,
+          entry: { mutationId, flowName: getFlowName(flow), flowId, notBefore: Date.now(), createdAt: startedAt },
+        });
+      } catch (error) {
+        await journal(() => outbox?.finish(mutationId));
+        const rolledBack = rollbackOptimistic(error, false, 1);
+        return await settleWithError(error, { attempt: 1, attempts: 0, cancelled: false, rolledBack });
+      }
+
+      if (join.role === "guest") {
+        guest = join;
+        // This run's change travels in the other run's entry from now on.
+        const { entry } = join;
+        if (outbox && entry) {
+          await journal(() => outbox.begin({ ...entry, input: join.input }));
+          await journal(() => outbox.finish(mutationId));
+        }
+      } else {
+        hostBatch = join.batch;
+
+        try {
+          input = (await waitForQuiet(flow.config, join.batch, coalesce, controller.signal)) as TInput;
+        } catch (error) {
+          await journal(() => outbox?.finish(mutationId));
+          const rolledBack = rollbackOptimistic(error, true, 1);
+          return await settleWithError(error, { attempt: 1, attempts: 0, cancelled: true, rolledBack });
+        }
+      }
+    }
+
     // Phase 2: the action. Only this phase is retried and rolled back.
     let attempts = 0;
     let data!: TResult;
     let slot: ConcurrencySlot | undefined;
 
-    if (concurrency.mode !== "parallel") {
+    if (!guest && concurrency.mode !== "parallel") {
       // The optimistic state is already shown; the action waits for its turn.
       slot = schedulerFor(flow.config).acquire(concurrency.mode, concurrency.key, controller.signal);
 
@@ -584,7 +631,20 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
       }
     }
 
-    try {
+    if (guest) {
+      // Sent within another run: end as it ended.
+      const outcome: CoalescedOutcome<TResult> = await guest.outcome;
+
+      if (outcome.ok) {
+        data = outcome.data;
+        attempts = outcome.attempts;
+      } else {
+        wasQueued = outcome.queued;
+        const rolledBack = rollbackOptimistic(outcome.error, outcome.cancelled, 1);
+        const settled = await settleWithError(outcome.error, { attempt: 1, attempts: 0, cancelled: outcome.cancelled, rolledBack });
+        return outcome.queued ? { ...settled, queued: true } : settled;
+      }
+    } else try {
       for (;;) {
         attempts += 1;
         const attempt = attempts;
@@ -635,6 +695,8 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
             tempIdSettled = true;
           }
 
+          wasQueued = queued;
+
           if (queued) {
             emit({
               type: "flow:queued",
@@ -665,6 +727,12 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
 
     // The server has the mutation: nothing to send again.
     await journal(() => outbox?.finish(mutationId));
+
+    // The runs merged into this one succeeded with it.
+    if (hostBatch) {
+      settleCoalesced(hostBatch, { ok: true, data, attempts, hostFlowId: flowId });
+      hostBatch = undefined;
+    }
 
     // Runs waiting for the real id may go on now.
     if (createdTempId && flow.config.tempId) {
@@ -800,6 +868,17 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
   } finally {
     // A run that ended before its action (skipped, failed preparation) still holds it.
     tabLock?.release();
+
+    // The runs merged into this one end as it ended.
+    if (hostBatch) {
+      settleCoalesced(hostBatch, {
+        ok: false,
+        error: lastError,
+        cancelled: lastCancelled,
+        queued: wasQueued,
+        hostFlowId: flowId,
+      });
+    }
 
     // Failed, cancelled or skipped: runs that use the id cannot be saved.
     if (createdTempId && !tempIdSettled) {

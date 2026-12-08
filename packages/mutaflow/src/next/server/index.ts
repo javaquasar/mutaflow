@@ -19,6 +19,7 @@ import {
 } from "../../otel.js";
 import type { ConsistencyPreset, FlowContract, InvalidateEntry } from "../../types.js";
 import type { ServerActionContext } from "../adapters.js";
+import type { BatchAction, BatchItemResult } from "../batch.js";
 import type { Mutation } from "../mutation.js";
 import {
   fingerprintInput,
@@ -567,6 +568,60 @@ export function createMutationAction<TInput, TResult>(
   }
 
   return withFlowContract(mutation.contract, validated, bindings, { name: mutation.name, ...contractOptions });
+}
+
+export type BatchActionOptions = {
+  /** The most calls one batch may carry; a larger batch is refused. Default: 50. */
+  maxItems?: number;
+  /** Called when an action throws, with its name. The call is answered without the error message. */
+  onError?: (error: unknown, name: string) => void | Promise<void>;
+};
+
+/**
+ * The server action behind `createActionBatcher`: runs the calls of a batch
+ * one after another, in order, each through its own action, so each keeps its
+ * validation, precondition, idempotency and invalidations.
+ *
+ * ```ts
+ * "use server";
+ * export const todoBatch = createBatchAction({ renameTodo: renameTodoAction, toggleTodo: toggleTodoAction });
+ * ```
+ *
+ * The calls are not one transaction: a failure of one does not undo the
+ * others. Names not in the map are answered with `actionFailure` code
+ * `"unknown_action"`.
+ */
+export function createBatchAction(
+  actions: Record<string, (input: any, context?: ServerActionContext) => Promise<unknown>>,
+  options: BatchActionOptions = {},
+): BatchAction {
+  const maxItems = options.maxItems ?? 50;
+
+  return async function batchAction(items) {
+    if (!Array.isArray(items) || items.length > maxItems) {
+      throw new Error(`A batch carries at most ${maxItems} calls.`);
+    }
+
+    const results: BatchItemResult[] = [];
+
+    for (const item of items) {
+      const action = item && typeof item.name === "string" && Object.hasOwn(actions, item.name) ? actions[item.name] : undefined;
+
+      if (!action) {
+        results.push({ ok: true, value: actionFailure({ code: "unknown_action", message: "This action is not part of the batch." }) });
+        continue;
+      }
+
+      try {
+        results.push({ ok: true, value: await action(item.input, item.context) });
+      } catch (error) {
+        await options.onError?.(error, item.name);
+        results.push({ ok: false, error: "The action failed." });
+      }
+    }
+
+    return results;
+  };
 }
 
 export function createNextServerHelpers(bindings: NextCacheBindings) {

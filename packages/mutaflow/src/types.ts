@@ -348,6 +348,13 @@ export type FlowConfig<
    */
   tempId?: FlowTempId<TInput, TResult>;
   /**
+   * Merges runs started in quick succession into one call: autosave while
+   * typing, or several edits of one record. A run that starts while an
+   * earlier run with the same key waits for its quiet period has its input
+   * merged into that run and ends with its outcome; only the merged input is sent.
+   */
+  coalesce?: FlowCoalesce<TInput>;
+  /**
    * The action may return `actionFailure(...)` for expected failures. `TResult`
    * is the success type: failures are excluded from it and reported as `FlowActionError`.
    */
@@ -421,6 +428,17 @@ export type FlowRunJournal = {
 };
 
 /** What a journal keeps of a run. `input` must survive structured cloning (or JSON, for some storages). */
+export type FlowCoalesce<TInput> = {
+  /** Merges a later input into the input waiting to be sent. */
+  merge: (earlier: TInput, later: TInput) => TInput;
+  /** Runs with different keys are not merged. Default: the concurrency key, else one key. */
+  key?: (input: TInput) => string | number;
+  /** Sends when no run joined for this long. Default: 0 (runs started in the same tick). */
+  delayMs?: number;
+  /** Sends at the latest this long after the first run, while runs keep joining. */
+  maxWaitMs?: number;
+};
+
 export type FlowTempId<TInput, TResult> = {
   /** The temporary id the run creates, e.g. `(input) => input.id`. */
   from: (input: TInput) => string | undefined;

@@ -82,6 +82,12 @@ type FlowBaseContext<TInput, TResult, TMeta extends FlowMeta = FlowMeta> = {
     signal: AbortSignal;
     meta: TMeta;
 };
+type FlowCoalesce<TInput> = {
+    merge: (earlier: TInput, later: TInput) => TInput;
+    key?: (input: TInput) => string | number;
+    delayMs?: number;
+    maxWaitMs?: number;
+};
 type FlowConcurrency<TInput> = FlowConcurrencyMode | {
     mode: FlowConcurrencyMode;
     key?: (input: TInput) => string | number;
@@ -95,6 +101,7 @@ type FlowConfig<TInput, TResult, TMeta extends FlowMeta = FlowMeta, TState = any
     concurrency?: FlowConcurrency<TInput>;
     undo?: FlowUndo;
     tempId?: FlowTempId<TInput, TResult>;
+    coalesce?: FlowCoalesce<TInput>;
     action: FlowAction<TInput, TResult | ActionFailure<any>> | FlowActionAdapter<TInput, TResult | ActionFailure<any>>;
     meta?: TMeta;
     middleware?: FlowMiddleware<TInput, TResult, TMeta>[];
@@ -559,6 +566,30 @@ function useResource<TValue>(target: ResourceKey<TValue>, store: ResourceStore):
 ## mutaflow/next
 
 ```ts
+type ActionBatcher = {
+    action<TInput, TResult>(name: string): (input: TInput, context?: ServerActionContext) => Promise<TResult>;
+    flush(): Promise<void>;
+};
+type ActionBatcherOptions = {
+    delayMs?: number;
+    maxSize?: number;
+};
+type BatchAction = (items: BatchItem[]) => Promise<BatchItemResult[]>;
+class BatchCallError extends Error {
+    constructor(message: string);
+}
+type BatchItem = {
+    name: string;
+    input: unknown;
+    context?: ServerActionContext;
+};
+type BatchItemResult = {
+    ok: true;
+    value: unknown;
+} | {
+    ok: false;
+    error: string;
+};
 type Mutation<TInput, TResult> = {
     readonly kind: "mutaflow.mutation";
     readonly name: string;
@@ -616,6 +647,7 @@ const consistency: {
     tags(entries: InvalidateEntry[]): ConsistencyPreset;
     paths(entries: InvalidateEntry[]): ConsistencyPreset;
 };
+function createActionBatcher(batchAction: BatchAction, options?: ActionBatcherOptions): ActionBatcher;
 function createInvalidationRegistry<T extends InvalidationRegistryShape>(registry: T): T;
 function createNextSafeActionAdapter<TInput, TResult>(action: NextSafeActionLike<TInput, TResult>, options?: NextSafeActionAdapterOptions): FlowActionAdapter<TInput, TResult>;
 function createServerActionAdapter<TInput, TResult>(action: (input: TInput, context?: ServerActionContext) => Promise<TResult>, options?: ServerActionAdapterOptions): FlowActionAdapter<TInput, TResult>;
@@ -639,6 +671,10 @@ type ApplyInvalidationsOptions = {
     readYourOwnWrites?: boolean;
     pathType?: NextPathType;
     revalidateProfile?: NextRevalidateTagProfile;
+};
+type BatchActionOptions = {
+    maxItems?: number;
+    onError?: (error: unknown, name: string) => void | Promise<void>;
 };
 type FlowContractActionOptions<TInput = any> = ApplyFlowContractOptions & {
     onApplied?: (summary: NextServerExecutionSummary) => void | Promise<void>;
@@ -705,6 +741,7 @@ function applyFlowContract<TInput, TResult>(contract: FlowContract<TInput, TResu
 function applyNextInvalidations(invalidations: InvalidateEntry[], bindings: NextCacheBindings, options?: ApplyInvalidationsOptions): Promise<NextServerExecutionSummary>;
 function applyNextServerConsistency(preset: ConsistencyPreset, bindings: NextCacheBindings, options?: Omit<ApplyInvalidationsOptions, "strategy" | "readYourOwnWrites">): Promise<NextServerExecutionSummary>;
 function checkPrecondition<TInput>(precondition: MutationPrecondition<TInput>, input: TInput): Promise<ActionFailure<TInput> | undefined>;
+function createBatchAction(actions: Record<string, (input: any, context?: ServerActionContext) => Promise<unknown>>, options?: BatchActionOptions): BatchAction;
 function createMemoryIdempotencyStore(options?: {
     now?: () => number;
 }): IdempotencyStore & {

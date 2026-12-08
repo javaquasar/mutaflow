@@ -63,6 +63,7 @@ export type {
   FlowFieldErrors,
   FlowJournalEntry,
   FlowTempId,
+  FlowCoalesce,
   FlowRunJournal,
   FlowFormState,
   FlowFormStatus,

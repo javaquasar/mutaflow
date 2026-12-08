@@ -3,6 +3,7 @@ export {
   applyNextInvalidations,
   applyNextServerConsistency,
   checkPrecondition,
+  createBatchAction,
   createMemoryIdempotencyStore,
   createMutationAction,
   createNextServerHelpers,
@@ -11,6 +12,7 @@ export {
 export type {
   ApplyFlowContractOptions,
   ApplyInvalidationsOptions,
+  BatchActionOptions,
   FlowContractActionOptions,
   IdempotencyOptions,
   IdempotencyRecord,
