@@ -7,6 +7,7 @@ import {
   type ConcurrencySlot,
 } from "./concurrency.js";
 import { resolveFlowContract } from "./contract.js";
+import { defaultIdRegistry, isDependencyError } from "./tempIds.js";
 import { acquireLock, type LockHandle } from "./locks.js";
 import type {
   ConsistencyPreset,
@@ -163,6 +164,15 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
   const startedAt = Date.now();
   const action = resolveFlowAction(flow.config.action);
   const { store, events, signal, retries = 0, outbox } = options;
+  const ids = options.ids ?? defaultIdRegistry;
+  // Claimed before anything is awaited, so a run started right after this one sees it.
+  const createdTempId = flow.config.tempId?.from(input);
+  let tempIdSettled = false;
+  let lastError: unknown;
+
+  if (createdTempId) {
+    ids.begin(createdTempId);
+  }
   const { optimistic, reconcile } = flow.config;
   const flowId = options.flowId ?? createFlowId();
   const mutationId = options.mutationId ?? createMutationId();
@@ -324,6 +334,7 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
     },
   ): Promise<FlowRunResult<TResult, TMeta>> {
     const { attempt, attempts, cancelled, rolledBack, data } = state;
+    lastError = error;
     const resultFields = data ? { result: data.value } : {};
 
     if (cancelled) {
@@ -461,6 +472,7 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
           input,
           notBefore: Date.now() + undoDelayMs,
           createdAt: startedAt,
+          ...(createdTempId ? { tempId: createdTempId } : {}),
         });
       } catch (error) {
         // Not recorded: the run must not go on as if it would survive a reload.
@@ -499,6 +511,27 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
           cancelled: true,
           rolledBack,
         });
+      }
+    }
+
+    // Temporary ids in the input: wait for the runs that create them, and
+    // send the real ids. Events from here on show the input with real ids.
+    if (ids.references(input, createdTempId)) {
+      try {
+        input = await ids.rewrite(input, controller.signal, createdTempId);
+      } catch (error) {
+        const cancelled = controller.signal.aborted || isAbortError(error);
+        // The run that creates the id is in the outbox: this one waits there too.
+        const queued = Boolean(outbox) && !cancelled && isDependencyError(error) && error.reason === "queued";
+        await journal(() => (queued ? outbox?.defer(mutationId, error) : outbox?.finish(mutationId)));
+
+        if (queued) {
+          emit({ type: "flow:queued", attempt: 1, stage: "error", error, target: optimisticTarget });
+        }
+
+        const rolledBack = rollbackOptimistic(error, cancelled, 1);
+        const settled = await settleWithError(error, { attempt: 1, attempts: 0, cancelled, rolledBack });
+        return queued ? { ...settled, queued: true } : settled;
       }
     }
 
@@ -577,6 +610,12 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
           const queued = Boolean(outbox) && !cancelled && !isFlowActionError(error);
           await journal(() => (queued ? outbox?.defer(mutationId, error) : outbox?.finish(mutationId)));
 
+          if (createdTempId && queued) {
+            // Runs that use the id wait in the outbox for this one.
+            ids.queue(createdTempId);
+            tempIdSettled = true;
+          }
+
           if (queued) {
             emit({
               type: "flow:queued",
@@ -607,6 +646,17 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
 
     // The server has the mutation: nothing to send again.
     await journal(() => outbox?.finish(mutationId));
+
+    // Runs waiting for the real id may go on now.
+    if (createdTempId && flow.config.tempId) {
+      try {
+        ids.settle(createdTempId, flow.config.tempId.to(data, input));
+      } catch (error) {
+        ids.fail(createdTempId, error);
+        hookErrors.push(error);
+      }
+      tempIdSettled = true;
+    }
 
     // Phase 3: post-success processing. The mutation is already committed on
     // the server, so failures here are never retried and never roll back.
@@ -696,6 +746,11 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
   } finally {
     // A run that ended before its action (skipped, failed preparation) still holds it.
     tabLock?.release();
+
+    // Failed, cancelled or skipped: runs that use the id cannot be saved.
+    if (createdTempId && !tempIdSettled) {
+      ids.fail(createdTempId, lastError ?? new Error(`The run that creates ${createdTempId} did not succeed`));
+    }
     signal?.removeEventListener("abort", abortFromParent);
   }
 }

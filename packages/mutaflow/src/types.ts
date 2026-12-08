@@ -1,3 +1,4 @@
+import type { IdRegistry } from "./core/tempIds.js";
 import type { ActionFailure } from "./core/actionFailure.js";
 
 export type FlowStage =
@@ -325,6 +326,13 @@ export type FlowConfig<
    */
   undo?: FlowUndo;
   /**
+   * For a flow that creates an item with a temporary id (`createTempId()`):
+   * where the temporary id is in the input, and the real id in the result.
+   * Runs of other flows whose input holds the temporary id wait for the real
+   * id and are sent with it; if this run fails, they fail with `DependencyError`.
+   */
+  tempId?: FlowTempId<TInput, TResult>;
+  /**
    * The action may return `actionFailure(...)` for expected failures. `TResult`
    * is the success type: failures are excluded from it and reported as `FlowActionError`.
    */
@@ -398,11 +406,20 @@ export type FlowRunJournal = {
 };
 
 /** What a journal keeps of a run. `input` must survive structured cloning (or JSON, for some storages). */
+export type FlowTempId<TInput, TResult> = {
+  /** The temporary id the run creates, e.g. `(input) => input.id`. */
+  from: (input: TInput) => string | undefined;
+  /** The real id the server gave it, e.g. `(result) => result.id`. */
+  to: (result: TResult, input: TInput) => string;
+};
+
 export type FlowJournalEntry = {
   mutationId: string;
   flowName: string;
   flowId: string;
   input: unknown;
+  /** The temporary id the run creates (see `tempId`), so the outbox sends it before the runs that use it. */
+  tempId?: string;
   /** When the action may be called (the end of the undo window), in epoch milliseconds. */
   notBefore: number;
   createdAt: number;
@@ -433,6 +450,8 @@ export type FlowRunOptions<TMeta extends FlowMeta = FlowMeta> = {
   outbox?: FlowRunJournal;
   /** Replaces `undo.delayMs` of the flow for this run; the outbox sends queued runs with `0`. */
   undoDelayMs?: number;
+  /** The registry of temporary ids. Default: the shared one `createTempId` uses. */
+  ids?: IdRegistry;
 };
 
 export type FlowRunStatus = "success" | "error" | "cancelled";

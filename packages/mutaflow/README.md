@@ -384,6 +384,32 @@ const { pending, flush } = useOutbox(outbox); // "3 changes not saved yet. Retry
 - Storages: `createIndexedDbOutboxStorage()` in the browser, `createLocalStorageOutboxStorage()`, and `createMemoryOutboxStorage()` for tests. Or implement `OutboxStorage` (`list`, `put`, `delete`). Inputs must survive structured clone (IndexedDB) or JSON (localStorage).
 - `useFlow` returns the run with `queued: true`, and `useMutationState` reports the run as `queued` in `latest`. The event log has `flow:queued`.
 
+## Temporary Ids
+
+A todo created optimistically shows at once, and the user may tick it before the server has answered. The toggle then needs the id the server is about to give the todo. Give the new item a temporary id with `createTempId()`, and tell the create flow where the temporary id and the real id are:
+
+```ts
+// lib/flows.ts ("use client")
+import { createTempId } from "mutaflow";
+
+export const createTodoFlow = createTodo.client(createTodoAction, {
+  tempId: { from: (input) => input.id, to: (result) => result.id },
+  optimistic: optimistic.insert({ item: (input) => ({ id: input.id, title: input.title, done: false }) }),
+});
+
+// component
+const id = createTempId();               // "tmp_k2x9a7…"
+create.run({ id, title: "Milk" });
+toggle.run({ id, done: true });          // waits for the create, then is sent as { id: "42", done: true }
+```
+
+- A run whose input holds a temporary id (anywhere in plain objects and arrays) waits after its optimistic update, until the run that creates the id succeeds. Its action, its contract and the events from then on get the real id.
+- If the create fails or is undone, the runs that use its id fail with `DependencyError` (`reason: "failed"`) and roll back their optimistic updates.
+- With an outbox, a create that is queued offline queues the runs that use its id too (`reason: "queued"`). The outbox sends the create first and the others with the real id, also after a reload: the real id is written into the queued entries.
+- `useResolvedId(id)` from `mutaflow/react` re-renders with the real id when it arrives, e.g. for a link; `resolveTempId(id)` reads it once.
+- The server must accept the temporary id in the create input (and ignore it, or store it). Only whole strings equal to a temporary id are replaced.
+- Runs share one registry of temporary ids by default. Pass `ids: createIdRegistry()` to `runFlow` and `createMutationOutbox` to keep tests apart.
+
 ## Several Tabs
 
 `createTabSync` shares the mutation events of a tab with the other tabs of the site over a `BroadcastChannel`. Their runs show in `useMutationState`, devtools and `getMutationState`: "Paying…" shows in every tab that has the order open, not only the one where the user clicked.

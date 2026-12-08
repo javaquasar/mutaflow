@@ -1,5 +1,6 @@
 import { acquireLock, defaultLockManager } from "./core/locks.js";
 import { getFlowName, runFlow } from "./core/runFlow.js";
+import { defaultIdRegistry, type IdRegistry } from "./core/tempIds.js";
 import type {
   FlowDefinition,
   FlowJournalEntry,
@@ -59,6 +60,8 @@ export type MutationOutboxOptions = {
   maxAgeMs?: number;
   /** Called for an entry that is dropped because it is older than `maxAgeMs`. */
   onDrop?: (entry: OutboxEntry, reason: "expired") => void;
+  /** The registry of temporary ids. Default: the shared one `createTempId` uses. */
+  ids?: IdRegistry;
   /** Clock, for tests. */
   now?: () => number;
 };
@@ -154,8 +157,32 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
   // Runs of this page between `begin` and `finish` / `defer`: never sent twice from here.
   const inFlight = new Set<string>();
 
+  const ids = options.ids ?? defaultIdRegistry;
   let snapshot: readonly OutboxEntry[] = [];
   let flushing: Promise<OutboxFlushResult> | undefined;
+
+  // A temporary id got its real id: entries that use it keep the real id, so
+  // they are sent with it even after a reload, when the registry is empty.
+  ids.subscribe(() => {
+    void (async () => {
+      let changed = false;
+
+      for (const entry of await storage.list()) {
+        const input = ids.rewriteKnown(entry.input);
+
+        if (input !== entry.input) {
+          await storage.put({ ...entry, input });
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        await refresh();
+      }
+    })().catch((error: unknown) => {
+      console.error("[mutaflow] outbox could not store a real id", error);
+    });
+  });
 
   function notify() {
     for (const listener of listeners) {
@@ -185,6 +212,14 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
       const entries = [...(await storage.list())].sort(byCreatedAt);
       const runs: Promise<void>[] = [];
 
+      // Temporary ids created by queued entries (after a reload the registry
+      // does not know them): the entries that use them wait for those first.
+      for (const entry of entries) {
+        if (entry.tempId && ids.status(entry.tempId) === undefined) {
+          ids.queue(entry.tempId);
+        }
+      }
+
       for (const entry of entries) {
         if (now() - entry.createdAt > maxAgeMs) {
           await storage.delete(entry.mutationId);
@@ -212,6 +247,7 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
           events,
           store,
           outbox: journal,
+          ids,
           undoDelayMs: 0,
           meta: { outbox: true },
         }).then((run) => {

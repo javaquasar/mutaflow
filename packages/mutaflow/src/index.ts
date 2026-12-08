@@ -30,6 +30,15 @@ export { FlowFormValidationError, formDataToObject, formParser, isFlowFormValida
 export type { FormFieldErrors, StandardSchemaIssue, StandardSchemaLike, StandardSchemaResult } from "./core/form.js";
 export type { SerializedError, SerializedMutationEvent, SerializeMutationEventOptions } from "./core/serialize.js";
 export { getFlowName, runFlow } from "./core/runFlow.js";
+export {
+  createIdRegistry,
+  createTempId,
+  defaultIdRegistry,
+  DependencyError,
+  isDependencyError,
+  resolveTempId,
+} from "./core/tempIds.js";
+export type { DependencyErrorReason, IdRegistry, TempIdStatus } from "./core/tempIds.js";
 export { createResourceStore } from "./core/store.js";
 export { optimistic } from "./optimistic.js";
 export type { OptimisticPatch } from "./optimistic.js";
@@ -51,6 +60,7 @@ export type {
   FlowErrorHookContext,
   FlowFieldErrors,
   FlowJournalEntry,
+  FlowTempId,
   FlowRunJournal,
   FlowFormState,
   FlowFormStatus,
