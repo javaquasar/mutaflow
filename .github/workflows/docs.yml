@@ -14,6 +14,9 @@ on:
       - "docs/**"
       - "api/**"
       - "packages/*/README.md"
+      # The live demo is built from the package sources.
+      - "packages/mutaflow/src/**"
+      - "packages/devtools/src/**"
       - ".github/workflows/docs.yml"
   pull_request:
     paths:
@@ -21,6 +24,9 @@ on:
       - "docs/**"
       - "api/**"
       - "packages/*/README.md"
+      # The live demo is built from the package sources.
+      - "packages/mutaflow/src/**"
+      - "packages/devtools/src/**"
       - ".github/workflows/docs.yml"
   workflow_dispatch:
 
@@ -53,6 +59,15 @@ jobs:
       # Generates the feature, package and API pages from the READMEs, docs/
       # and api/, then builds. VitePress fails on dead links.
       - run: npm run build
+        working-directory: website
+
+      - name: Install the Playwright browser
+        run: npx playwright install --with-deps chromium
+        working-directory: website
+
+      # Drives the live demo (/demo) of the built site in a browser.
+      - name: Test the live demo
+        run: npm run test:demo
         working-directory: website
 
       - uses: actions/upload-pages-artifact@v3

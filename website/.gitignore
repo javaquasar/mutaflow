@@ -6,3 +6,7 @@ guide/concepts.md
 .vitepress/generated.json
 .vitepress/cache/
 .vitepress/dist/
+
+# Playwright
+test-results/
+playwright-report/
