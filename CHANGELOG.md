@@ -10,10 +10,12 @@ Mutations that survive what users do: go offline, open a second tab, edit a reco
 
 - Update the packages together: the new `@mutaflow/testkit` and `@mutaflow/devtools` use exports that are new in `mutaflow`.
 - `MutationEventType` has a new member, `"flow:queued"`. A `switch` over event types that TypeScript checks for exhaustiveness needs a case for it.
+- `createResourceStore` keeps optimistic updates as layers. `store.set` while a run is in flight keeps that run's update on top instead of erasing it, and `store.update(target, fn)` now gives `fn` the confirmed value, without the optimistic updates of runs in flight. A run skipped or failed while a newer run changed the same resource now reports `rolledBack: true`: its own update is taken away and the newer one stays. Flows with a custom `optimistic.rollback` behave as before.
 - `MutationEvent` has two new optional fields, `mutationId` and `origin`; events are otherwise unchanged. Nothing is removed or renamed.
 
 ### Added
 
+- **Optimistic layers** in `createResourceStore`: each run's optimistic update is a layer over the confirmed value. `set` with fresh data keeps the layers of runs in flight on top, a failed run removes only its own layer, and a successful one folds it into the confirmed value. New store methods `getConfirmed`, `pendingLayers`, `addLayer`, `removeLayer`, `commitLayer`.
 - **Temporary ids**: `createTempId()`, `tempId: { from, to }` on a flow, and `useResolvedId` / `resolveTempId`. A run whose input holds the temporary id of an item still being created waits for the real id and is sent with it; when the create fails, it fails with `DependencyError`. The outbox sends queued creates first and writes real ids into the queued entries.
 - **`mutaflow/outbox`**: `createMutationOutbox({ storage, flows })` keeps runs until the server answers. A run that fails without an answer ends with `queued: true` and is sent again later, after a reload too, with the same mutation id; one tab sends at a time, and `flush({ force: true })` skips the wait between attempts for a "Retry now" button. Storages for IndexedDB, localStorage and memory. `runFlow` and `useFlow` take `outbox`; `useOutbox(outbox)` in `mutaflow/react` shows what is not saved yet. New event `flow:queued`.
 - **`mutaflow/tabs`**: `createTabSync({ events })` shares mutation events between the tabs of a site over `BroadcastChannel`; runs of other tabs carry `origin`. `concurrency: { mode, key, tabs: true }` applies the mode across tabs with Web Locks.

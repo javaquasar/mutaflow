@@ -384,6 +384,29 @@ const { pending, flush } = useOutbox(outbox); // "3 changes not saved yet. Retry
 - Storages: `createIndexedDbOutboxStorage()` in the browser, `createLocalStorageOutboxStorage()`, and `createMemoryOutboxStorage()` for tests. Or implement `OutboxStorage` (`list`, `put`, `delete`). Inputs must survive structured clone (IndexedDB) or JSON (localStorage).
 - `useFlow` returns the run with `queued: true`, and `useMutationState` reports the run as `queued` in `latest`. The event log has `flow:queued`.
 
+## Optimistic Layers
+
+In `createResourceStore`, the optimistic update of each run in flight is a layer over the confirmed value, not a write over it. Fresh data from the server is set under the layers, so a change that is still on its way stays on screen:
+
+```ts
+const store = createResourceStore({ todos });
+toggle.run({ id: "a", done: true }, { store });   // a layer: "a" shows as done
+
+// A refetch lands before the toggle is answered:
+store.set("todos", freshTodosFromServer);         // "a" still shows as done, the fresh titles show too
+
+store.get("todos");          // fresh data with the pending toggle on top
+store.getConfirmed("todos"); // fresh data only
+store.pendingLayers("todos"); // 1
+```
+
+- A run that fails takes away only its own layer. The updates of other runs in flight stay, also when the failed run was older.
+- A run that succeeds folds its layer into the confirmed value; `reconcile.onSuccess` (on the same resource) and `optimistic.onSuccess` then get the confirmed value with this run's update, without the updates of runs still in flight.
+- A layer that no longer applies to fresh data (its `apply` throws, e.g. the item was deleted) is skipped.
+- `store.update(target, fn)` changes the confirmed value: `fn` gets it without the layers, and the layers are applied again on top.
+- A flow with a custom `optimistic.rollback` keeps the older way: the store value is written and its rollback writes it back.
+- With React's `useOptimistic` (`useOptimisticFlow`), React applies the pending updates over new server data itself.
+
 ## Temporary Ids
 
 A todo created optimistically shows at once, and the user may tick it before the server has answered. The toggle then needs the id the server is about to give the todo. Give the new item a temporary id with `createTempId()`, and tell the create flow where the temporary id and the real id are:

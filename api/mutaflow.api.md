@@ -358,6 +358,11 @@ type ResourceStore = {
     update<TValue>(target: ResourceKey<TValue>, updater: (current: TValue | undefined) => TValue): TValue;
     subscribe(target: string, listener: ResourceListener): () => void;
     snapshot(): Record<string, unknown>;
+    getConfirmed?<TValue>(target: ResourceKey<TValue>): TValue | undefined;
+    pendingLayers?(target: string): number;
+    addLayer?<TValue>(target: ResourceKey<TValue>, id: string, apply: (current: TValue | undefined) => TValue): void;
+    removeLayer?(target: string, id: string): boolean;
+    commitLayer?<TValue>(target: ResourceKey<TValue>, id: string, then?: (confirmed: TValue | undefined) => TValue): boolean;
 };
 type SerializeMutationEventOptions = {
     includeInput?: boolean;

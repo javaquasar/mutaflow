@@ -185,6 +185,9 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
   const externalOptimistic = Boolean(options.applyOptimistic && optimistic?.apply);
 
   let optimisticApplied = false;
+  // The optimistic update is a layer of the store (see createResourceStore).
+  // A custom `rollback` keeps the older way: snapshot and write back.
+  const layered = Boolean(store?.addLayer && store.removeLayer && store.commitLayer && !optimistic?.rollback);
   let optimisticSnapshot: unknown;
   let optimisticValue: unknown;
 
@@ -288,7 +291,11 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
       return false;
     }
 
-    if (optimistic?.rollback) {
+    if (layered) {
+      if (!optimisticApplied || !store.removeLayer!(optimisticTarget, flowId)) {
+        return false;
+      }
+    } else if (optimistic?.rollback) {
       try {
         store.set(optimisticTarget, optimistic.rollback(store.get(optimisticTarget), input, error));
       } catch (rollbackError) {
@@ -431,6 +438,18 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
         // The caller owns the optimistic state (e.g. React useOptimistic) and
         // runs optimistic.apply as its reducer.
         options.applyOptimistic(input);
+        optimisticApplied = true;
+
+        emit({
+          type: "flow:optimistic-applied",
+          attempt: 1,
+          stage: "optimistic",
+          target: optimisticTarget,
+        });
+      } else if (store && optimisticTarget && optimistic?.apply && layered) {
+        // The input as it is now: temporary ids stay as shown.
+        const shownInput = input;
+        store.addLayer!(optimisticTarget, flowId, (current) => optimistic.apply!(current, shownInput));
         optimisticApplied = true;
 
         emit({
@@ -668,7 +687,42 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
       ({ invalidations, consistency } = resolveFlowContract(flow.config, input, data));
       redirectTo = resolveRedirect(flow, input, data);
 
-      if (store && reconcileTarget && reconcile?.onSuccess) {
+      // The server has the change: its layer becomes part of the confirmed value.
+      const committed = layered && optimisticApplied && optimisticTarget
+        ? { target: optimisticTarget, done: false }
+        : undefined;
+
+      if (committed && store) {
+        if (reconcileTarget === committed.target && reconcile?.onSuccess) {
+          store.commitLayer!(committed.target, flowId, (confirmed) => reconcile.onSuccess!(confirmed, data));
+          committed.done = true;
+        } else if (!(reconcileTarget && reconcile?.onSuccess) && optimistic?.onSuccess) {
+          store.commitLayer!(committed.target, flowId, (confirmed) => optimistic.onSuccess!(confirmed, data, input));
+          committed.done = true;
+        } else {
+          store.commitLayer!(committed.target, flowId);
+        }
+      }
+
+      if (committed?.done) {
+        emit({
+          type: "flow:reconciled",
+          attempt: attempts,
+          stage: "success",
+          result: data,
+          target: committed.target,
+        });
+      } else if (store && reconcileTarget && reconcile?.onSuccess && layered) {
+        store.update(reconcileTarget, (confirmed) => reconcile.onSuccess!(confirmed, data));
+
+        emit({
+          type: "flow:reconciled",
+          attempt: attempts,
+          stage: "success",
+          result: data,
+          target: reconcileTarget,
+        });
+      } else if (store && reconcileTarget && reconcile?.onSuccess) {
         store.set(reconcileTarget, reconcile.onSuccess(store.get(reconcileTarget), data));
 
         emit({

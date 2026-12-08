@@ -56,9 +56,24 @@ export type ResourceStore = {
   has(target: string): boolean;
   get<TValue>(target: ResourceKey<TValue>): TValue | undefined;
   set<TValue>(target: ResourceKey<TValue>, value: TValue): TValue;
+  /**
+   * Changes the confirmed value. In `createResourceStore`, `updater` gets the
+   * confirmed value, without the optimistic layers, and the layers are
+   * applied again on top.
+   */
   update<TValue>(target: ResourceKey<TValue>, updater: (current: TValue | undefined) => TValue): TValue;
   subscribe(target: string, listener: ResourceListener): () => void;
   snapshot(): Record<string, unknown>;
+  /** The confirmed value, without the optimistic layers of runs in flight. */
+  getConfirmed?<TValue>(target: ResourceKey<TValue>): TValue | undefined;
+  /** How many runs have an optimistic layer on the resource. */
+  pendingLayers?(target: string): number;
+  /** Adds the optimistic update of a run as a layer over the confirmed value. Throws if `apply` throws. */
+  addLayer?<TValue>(target: ResourceKey<TValue>, id: string, apply: (current: TValue | undefined) => TValue): void;
+  /** Takes a run's layer away (rollback). Other layers stay. */
+  removeLayer?(target: string, id: string): boolean;
+  /** Folds a run's layer into the confirmed value (success), then applies `then` to it (reconcile). */
+  commitLayer?<TValue>(target: ResourceKey<TValue>, id: string, then?: (confirmed: TValue | undefined) => TValue): boolean;
 };
 
 export type MutationEventType =
