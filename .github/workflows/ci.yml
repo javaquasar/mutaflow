@@ -93,7 +93,9 @@ jobs:
       - run: npm ci
 
       # The conformance checks and two "server instances" (ioredis and
-      # node-redis) sharing one store; skipped only when REDIS_URL is unset.
+      # node-redis) sharing one Redis: idempotent retries over HTTP, the
+      # shared rate limit, sagas resumed on the other instance, and realtime
+      # invalidations over pub/sub. Skipped only when REDIS_URL is unset.
       - name: Redis tests
         run: npm run test:redis
 
