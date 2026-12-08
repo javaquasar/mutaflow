@@ -221,3 +221,25 @@ function runFlowAndCollectEvents<TInput, TResult>(flow: FlowDefinition<TInput, T
 }) | MutaflowTestStore): Promise<RunFlowAndCollectEventsResult<TResult>>;
 function summarizeEvents(events: MutationEvent[]): MutationSummary;
 ```
+
+## @mutaflow/testkit/contracts
+
+```ts
+type ContractCliIo = {
+    cwd: string;
+    stdout: (text: string) => void;
+    stderr: (text: string) => void;
+};
+type ContractConfig = {
+    reads: Record<string, InvalidateEntry[]>;
+    mutations: CoverageMutation[];
+    allow?: {
+        staleReads?: string[];
+        unusedInvalidations?: boolean;
+        silentMutations?: string[];
+    };
+};
+function coverageProblems(report: ContractCoverageReport, allow?: ContractConfig["allow"]): string[];
+function formatCoverageMatrix(report: ContractCoverageReport): string;
+function runContractCli(args: string[], io: ContractCliIo): Promise<number>;
+```

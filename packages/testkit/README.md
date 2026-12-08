@@ -25,6 +25,7 @@ npm install mutaflow @mutaflow/testkit
 - `idempotencyStoreConformance(...)`: the checks every idempotency store must pass
 - `checkContractCoverage(...)` and `expectContractCoverage(...)`: every read is refreshed by a mutation, and every invalidation reaches a read
 - `replayRecording(...)` and `expectReplayToMatch(...)`: replay runs recorded in a page as a test
+- `mutaflow-contracts`: a CLI that prints the read × mutation matrix and fails CI on gaps
 - `fuzzRaces(...)` and `expectNoRaces(...)`: run mutations in many random orders of answers, failures and cancels, and check an invariant
 
 ## Example
@@ -170,6 +171,48 @@ test("a late answer does not overwrite a newer title", async () => {
 - Change the flow (say, `concurrency: "queue"`) and replay again to check a fix against the recorded race.
 - `actions: { renameTodo: fakeServer }` calls a function of yours instead of answering with the recorded results.
 - Undo windows are shortened to 1 ms, and the replay takes no Web Locks.
+
+## Contract Matrix in CI
+
+`mutaflow-contracts` runs `checkContractCoverage` from the command line: it prints which reads each mutation refreshes and exits with 1 when a read is never refreshed, an invalidation reaches no read, or a mutation invalidates nothing. Describe the app in `mutaflow.contracts.mjs`:
+
+```js
+// mutaflow.contracts.mjs
+import { todoTags } from "./lib/tags.js";
+import { createTodo, renameTodo, deleteTodo } from "./lib/mutations.js";
+
+export default {
+  reads: {
+    "todo list": [todoTags.todos.list()],
+    "todo page": [todoTags.todos.byId("t1")],
+  },
+  mutations: [
+    { mutation: createTodo, input: { title: "x" }, result: { id: "t1", title: "x" } },
+    { mutation: renameTodo, input: { id: "t1", title: "y" }, result: { id: "t1", title: "y" } },
+    { mutation: deleteTodo, input: { id: "t1" }, result: { id: "t1" } },
+  ],
+  // Known exceptions:
+  allow: { staleReads: ["changelog"] },
+};
+```
+
+```bash
+npx mutaflow-contracts
+```
+
+```text
+Read       createTodo  renameTodo  deleteTodo
+---------------------------------------------
+todo list  ✓           ·           ✓
+todo page  ✓           ✓           ✓
+
+Every read is refreshed by a mutation (2 reads, 3 mutations).
+```
+
+- `npx mutaflow-contracts path/to/config.mjs` for another file. The default export may be a function (async too) that returns the config.
+- `--markdown` prints the matrix as a Markdown table, e.g. for a PR comment; `--json` prints the whole report.
+- Exit codes: 0 when there are no gaps, 1 with gaps, 2 when the config cannot be loaded. The config is plain JavaScript; for TypeScript modules run it with a loader, e.g. `npx tsx node_modules/@mutaflow/testkit/dist/cli.js`.
+- In code: `runContractCli(args, { cwd, stdout, stderr })` and `formatCoverageMatrix(report)` from `@mutaflow/testkit/contracts`.
 
 ## Fuzzing Races
 

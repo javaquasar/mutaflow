@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 
 const root = path.join(import.meta.dirname, "..");
-const packages = ["packages/mutaflow", "packages/devtools", "packages/testkit"];
+const packages = ["packages/mutaflow", "packages/devtools", "packages/testkit", "packages/eslint-plugin"];
 const dryRun = process.env.DRY_RUN === "true";
 
 // npm is a .cmd script on Windows, which only a shell can start. The arguments

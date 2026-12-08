@@ -900,8 +900,9 @@ Mutaflow centralizes that behavior in flow definitions and gives you a more insp
 
 ## Ecosystem
 
-- `@mutaflow/devtools`
-- `@mutaflow/testkit`
+- `@mutaflow/devtools`: timeline, inspector, fault injection and time travel
+- `@mutaflow/testkit`: test helpers, race fuzzing, and the `mutaflow-contracts` CLI
+- `@mutaflow/eslint-plugin`: rules for contracts on server actions, idempotent writes, registry tags and stable flow names
 
 ## Examples
 

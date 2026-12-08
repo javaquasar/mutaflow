@@ -14,7 +14,7 @@ import ts from "typescript";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const update = process.argv.includes("--update");
-const packages = ["mutaflow", "devtools", "testkit"];
+const packages = ["mutaflow", "devtools", "testkit", "eslint-plugin"];
 
 const printer = ts.createPrinter({ removeComments: true, newLine: ts.NewLineKind.LineFeed });
 
