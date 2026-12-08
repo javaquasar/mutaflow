@@ -4,11 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
-Mutations that survive what users do: go offline, open a second tab, edit a record someone else changed. Plus a test for the cache contract, replays of recorded races, and mutations over HTTP for React Router 7 and TanStack Start.
+## 0.6.0
+
+Mutations that survive what users do: go offline, open a second tab, edit a record someone else changed. Plus a test for the cache contract, replays of recorded races, and mutations over HTTP for React Router 7 and TanStack Start. `mutaflow`, `@mutaflow/devtools` and `@mutaflow/testkit` are released at 0.6.0, together with a new package, `@mutaflow/eslint-plugin` 0.6.0.
 
 ### Upgrading from 0.5
 
-- Update the packages together: the new `@mutaflow/testkit` and `@mutaflow/devtools` use exports that are new in `mutaflow`.
+- Update the packages together: `@mutaflow/devtools` and `@mutaflow/testkit` 0.6.0 require `mutaflow` ^0.6.0, and use exports that are new in it.
 - `MutationEventType` has a new member, `"flow:queued"`. A `switch` over event types that TypeScript checks for exhaustiveness needs a case for it.
 - `createResourceStore` keeps optimistic updates as layers. `store.set` while a run is in flight keeps that run's update on top instead of erasing it, and `store.update(target, fn)` now gives `fn` the confirmed value, without the optimistic updates of runs in flight. A run skipped or failed while a newer run changed the same resource now reports `rolledBack: true`: its own update is taken away and the newer one stays. Flows with a custom `optimistic.rollback` behave as before.
 - `MutationEvent` has two new optional fields, `mutationId` and `origin`; events are otherwise unchanged. Nothing is removed or renamed.
@@ -42,6 +44,8 @@ Mutations that survive what users do: go offline, open a second tab, edit a reco
 
 - `examples/next-app` has a note editor, `/notes/[noteId]`: an edit made offline is kept across a reload and saved once, a save in one tab shows in the others, and an edit of an old version asks what to keep. End-to-end tests cover each case.
 - `npm test` runs the tests of the new modules, including a real HTTP server for `mutaflow/http` and IndexedDB (`fake-indexeddb`) for the outbox.
+- `npm run test:redis` runs integration tests of the Redis stores and the realtime transport across two server instances, one on ioredis and one on node-redis; CI runs them against Redis 6.2, Redis 8 and Valkey 8.
+- **Live demo** at https://javaquasar.github.io/mutaflow/demo: a todo list in the browser against a pretend server, with faults to switch on, the outbox, conflicts, undo and the devtools panels. Playwright tests it before the site is published.
 
 ## 0.5.0
 
