@@ -25,6 +25,7 @@ npm install mutaflow @mutaflow/testkit
 - `idempotencyStoreConformance(...)`: the checks every idempotency store must pass
 - `checkContractCoverage(...)` and `expectContractCoverage(...)`: every read is refreshed by a mutation, and every invalidation reaches a read
 - `replayRecording(...)` and `expectReplayToMatch(...)`: replay runs recorded in a page as a test
+- `fuzzRaces(...)` and `expectNoRaces(...)`: run mutations in many random orders of answers, failures and cancels, and check an invariant
 
 ## Example
 
@@ -169,6 +170,50 @@ test("a late answer does not overwrite a newer title", async () => {
 - Change the flow (say, `concurrency: "queue"`) and replay again to check a fix against the recorded race.
 - `actions: { renameTodo: fakeServer }` calls a function of yours instead of answering with the recorded results.
 - Undo windows are shortened to 1 ms, and the replay takes no Web Locks.
+
+## Fuzzing Races
+
+A lost update needs a rare order: an older answer that lands after a newer one, a cancel between the request and the answer. `fuzzRaces` runs the same mutations hundreds of times, each time in another order, against a fake server, and checks an invariant after every case:
+
+```ts
+import { createResourceStore } from "mutaflow";
+import { expectNoRaces, fuzzRaces } from "@mutaflow/testkit";
+
+let db: { title: string; version: number };
+
+test("the screen ends with the title the server has", async () => {
+  const result = await fuzzRaces({
+    // A fresh world for every case: the client store and the server.
+    setup: () => {
+      db = { title: "Milk", version: 1 };
+      return {
+        store: createResourceStore({ todo: { ...db } }),
+        server: {
+          // Runs when the request arrives; the answer comes back later, in a random order.
+          renameTodo: (input) => (db = { title: input.title, version: db.version + 1 }),
+        },
+      };
+    },
+    // The runs of one case, from a seeded random source.
+    operations: (random) => Array.from({ length: random.int(2, 4) }, () => ({
+      flow: renameTodoFlow,
+      input: { title: random.pick(["Oat milk", "Soy milk", "Rice milk"]) },
+    })),
+    invariant: ({ store }) => assert.equal(store.get("todo").title, db.title),
+    iterations: 200,
+    faults: { lostResponse: 0.05, networkError: 0.05, cancel: 0.05 },
+  });
+
+  expectNoRaces(result);
+});
+```
+
+With `renameTodoFlow` in the default `parallel` mode this fails in a few cases: two renames are sent, the server saves the second, and the answer of the first comes back last and is shown. `concurrency: "queue"` (or `"latest"`) makes it pass.
+
+- Each case starts its runs one after another. Between the starts, the server answers runs in flight in a random order. With `faults`, requests fail before they reach the server (`networkError`), the server saves a change but the answer is lost (`lostResponse`), and runs are cancelled (`cancel`). Runs are not retried.
+- The invariant throws (`assert`) or returns `false` to fail a case.
+- The first failing case is shrunk: runs are dropped while it still fails. `result.failure` has the `seed` (repeat it with `{ seed, iterations: 1 }`), the `steps` (`start #0 renameTodo {...}`, `answer #1`, `cancel #0`), the `operations` and a `recording`. Save `JSON.stringify(failure.recording)` as a fixture and replay it with `replayRecording` once the bug is fixed.
+- Timers (coalescing, undo windows) still run in real time; the fuzzer waits for them.
 
 ## Status
 

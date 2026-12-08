@@ -716,6 +716,18 @@ assert.equal(replay.store.get("todo:t1").title, "Soy milk"); // and leave the ri
 - Inputs and results are user data. Leave them out with `includeData: false` (the recording then cannot be replayed), or mask fields with `redact`.
 - Events of other tabs are left out; each tab records its own runs.
 
+To find such races before users do, `fuzzRaces` from `@mutaflow/testkit` runs the mutations of a screen in hundreds of random orders of answers, lost responses and cancels against a fake server, and checks an invariant such as "the screen ends with what the server has". A failing case comes with a seed and a recording to replay:
+
+```ts
+const result = await fuzzRaces({
+  setup: () => ({ store: createResourceStore({ todo }), server: { renameTodo: (input) => db.rename(input) } }),
+  operations: (random) => [1, 2, 3].map(() => ({ flow: renameTodoFlow, input: { title: random.pick(titles) } })),
+  invariant: ({ store }) => assert.equal(store.get("todo").title, db.title),
+  faults: { lostResponse: 0.05, cancel: 0.05 },
+});
+expectNoRaces(result);
+```
+
 ## Other Frameworks: HTTP
 
 `mutaflow/http` runs a mutation behind any route that answers a Web `Request` with a `Response`: React Router 7 actions and resource routes, TanStack Start server routes, Remix, Hono, or a Next.js route handler. The server half validates the input, checks the precondition, runs the handler once per mutation id and applies the contract, as `createMutationAction` does:
