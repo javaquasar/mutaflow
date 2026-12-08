@@ -60,6 +60,7 @@ import { createFlow, optimistic } from "mutaflow";
 import { createServerActionAdapter } from "mutaflow/next";
 
 export const createPostFlow = createFlow({
+  name: "createPost",
   action: createServerActionAdapter(createPost),
   ...createPostContract,
   optimistic: optimistic.insert({

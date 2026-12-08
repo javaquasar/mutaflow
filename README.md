@@ -5,6 +5,8 @@
 
 Mutation orchestration for Next.js Server Actions.
 
+**Documentation:** https://javaquasar.github.io/mutaflow/
+
 Mutaflow is for the part that starts after an action is callable:
 - optimistic UI
 - rollback and reconcile
