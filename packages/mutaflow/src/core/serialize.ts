@@ -166,6 +166,7 @@ export function reviveMutationError(error: unknown): unknown {
     fieldErrors?: Record<string, string[]>;
     formErrors?: string[];
     conflict?: MutationConflict;
+    retryAfterMs?: number;
   };
 
   if (data.name === "MutationSkippedError") {
@@ -179,6 +180,7 @@ export function reviveMutationError(error: unknown): unknown {
       fieldErrors: data.fieldErrors,
       formErrors: data.formErrors,
       conflict: data.conflict,
+      ...(typeof data.retryAfterMs === "number" ? { retryAfterMs: data.retryAfterMs } : {}),
     });
   }
 

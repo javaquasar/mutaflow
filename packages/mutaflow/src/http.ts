@@ -53,6 +53,8 @@ const FAILURE_STATUS: Record<string, number> = {
   precondition_required: 428,
   idempotency_key_reused: 422,
   mutation_in_progress: 409,
+  forbidden: 403,
+  rate_limited: 429,
 };
 
 function json(body: unknown, status: number, headers: Record<string, string> = {}) {
@@ -65,7 +67,10 @@ function json(body: unknown, status: number, headers: Record<string, string> = {
 /** 4xx for a failure: an answer, so the client does not retry or queue it. */
 function failureResponse(failure: ActionFailure<any>) {
   const body: MutationResponseBody<never> = { ok: false, failure };
-  return json(body, FAILURE_STATUS[failure.code ?? ""] ?? 400);
+  const headers: Record<string, string> = failure.retryAfterMs !== undefined
+    ? { "retry-after": String(Math.max(1, Math.ceil(failure.retryAfterMs / 1000))) }
+    : {};
+  return json(body, FAILURE_STATUS[failure.code ?? ""] ?? 400, headers);
 }
 
 async function readInput(request: Request): Promise<{ input: unknown } | { failure: ActionFailure<any> }> {

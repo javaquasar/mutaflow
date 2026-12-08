@@ -14,6 +14,7 @@ type ActionFailure<TInput = unknown> = {
     };
     formErrors: string[];
     conflict?: MutationConflict;
+    retryAfterMs?: number;
 };
 type ActionFailureInit<TInput = unknown> = {
     message?: string;
@@ -23,6 +24,7 @@ type ActionFailureInit<TInput = unknown> = {
     };
     formErrors?: string[];
     conflict?: MutationConflict;
+    retryAfterMs?: number;
 };
 type ActionResult<T> = Exclude<T, ActionFailure<any>>;
 type ConsistencyPreset = {
@@ -71,6 +73,7 @@ class FlowActionError<TInput = unknown> extends Error {
     readonly fieldErrors: ActionFailure<TInput>["fieldErrors"];
     readonly formErrors: string[];
     readonly conflict?: MutationConflict;
+    readonly retryAfterMs?: number;
     constructor(init?: ActionFailureInit<TInput>);
     toFailure(): ActionFailure<TInput>;
 }
@@ -672,6 +675,16 @@ type ApplyInvalidationsOptions = {
     pathType?: NextPathType;
     revalidateProfile?: NextRevalidateTagProfile;
 };
+type AuditEntry = {
+    action: string;
+    mutationId?: string;
+    outcome: "success" | "replayed" | "failure" | "error";
+    code?: string;
+    at: string;
+    durationMs: number;
+    traceparent?: string;
+    input?: unknown;
+};
 type BatchActionOptions = {
     maxItems?: number;
     onError?: (error: unknown, name: string) => void | Promise<void>;
@@ -686,6 +699,12 @@ type FlowContractActionOptions<TInput = any> = ApplyFlowContractOptions & {
     name?: string;
     idempotency?: IdempotencyOptions<TInput>;
     precondition?: MutationPrecondition<TInput>;
+    authorize?: (input: TInput, context: ServerActionContext | undefined) => boolean | ActionFailure<any> | Promise<boolean | ActionFailure<any>>;
+    rateLimit?: MutationRateLimit<TInput>;
+    audit?: {
+        write: (entry: AuditEntry) => void | Promise<void>;
+        input?: (input: TInput) => unknown;
+    };
 };
 type IdempotencyOptions<TInput = unknown> = {
     store: IdempotencyStore;
@@ -720,6 +739,12 @@ type MutationPrecondition<TInput> = {
     } | undefined>;
     required?: boolean;
 };
+type MutationRateLimit<TInput> = {
+    limiter: RateLimiter;
+    limit: number;
+    windowMs: number;
+    key: (input: TInput, context: ServerActionContext | undefined) => string | Promise<string>;
+};
 type NextCacheBindings = {
     revalidateTag?: (tag: string, profile: NextRevalidateTagProfile) => void | Promise<void>;
     updateTag?: (tag: string) => void | Promise<void>;
@@ -737,6 +762,14 @@ type NextServerExecutionSummary = {
     revalidatedTags: string[];
     revalidatedPaths: string[];
 };
+type RateLimitResult = {
+    allowed: boolean;
+    remaining: number;
+    retryAfterMs: number;
+};
+type RateLimiter = {
+    hit(key: string, limit: number, windowMs: number): RateLimitResult | Promise<RateLimitResult>;
+};
 function applyFlowContract<TInput, TResult>(contract: FlowContract<TInput, TResult>, input: TInput, result: TResult, bindings: NextCacheBindings, options?: ApplyFlowContractOptions): Promise<NextServerExecutionSummary>;
 function applyNextInvalidations(invalidations: InvalidateEntry[], bindings: NextCacheBindings, options?: ApplyInvalidationsOptions): Promise<NextServerExecutionSummary>;
 function applyNextServerConsistency(preset: ConsistencyPreset, bindings: NextCacheBindings, options?: Omit<ApplyInvalidationsOptions, "strategy" | "readYourOwnWrites">): Promise<NextServerExecutionSummary>;
@@ -746,6 +779,11 @@ function createMemoryIdempotencyStore(options?: {
     now?: () => number;
 }): IdempotencyStore & {
     size(): number;
+};
+function createMemoryRateLimiter(options?: {
+    now?: () => number;
+}): RateLimiter & {
+    reset(): void;
 };
 function createMutationAction<TInput, TResult>(mutation: Mutation<TInput, TResult>, handler: (input: TInput, context: ServerActionContext | undefined) => Promise<TResult | ActionFailure<any>>, bindings: NextCacheBindings, options?: FlowContractActionOptions<TInput>): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>>;
 function createNextServerHelpers(bindings: NextCacheBindings): {
@@ -906,6 +944,9 @@ type RedisSerializer = {
     parse(text: string): unknown;
 };
 function createRedisIdempotencyStore(client: RedisClientLike, options?: RedisIdempotencyStoreOptions): IdempotencyStore;
+function createRedisRateLimiter(client: RedisClientLike, options?: {
+    prefix?: string;
+}): RateLimiter;
 function createRedisSagaStore(client: RedisClientLike, options?: RedisSagaStoreOptions): SagaStore;
 ```
 

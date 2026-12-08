@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 
 import { idempotencyStoreConformance } from "../packages/testkit/dist/index.js";
 import { createMemoryIdempotencyStore, withFlowContract } from "../packages/mutaflow/dist/next/server.js";
-import { createRedisIdempotencyStore } from "../packages/mutaflow/dist/redis.js";
+import { createRedisIdempotencyStore, createRedisRateLimiter, createRedisSagaStore } from "../packages/mutaflow/dist/redis.js";
 
 const REDIS_URL = process.env.REDIS_URL;
 
@@ -198,6 +198,41 @@ describe("against a real Redis server", { skip: REDIS_URL ? false : "set REDIS_U
   test("connect", async () => {
     io = await ioredisStore();
     node = await nodeRedisStore();
+  });
+
+  test("the rate limiter counts across clients and starts a new window when it ends", async () => {
+    const { Redis } = await import("ioredis");
+    const { createClient } = await import("redis");
+    const ioClient = new Redis(REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1 });
+    await ioClient.connect();
+    const nodeClient = createClient({ url: REDIS_URL });
+    await nodeClient.connect();
+    clients.push(() => ioClient.quit(), () => nodeClient.close?.() ?? nodeClient.quit());
+    const a = createRedisRateLimiter(ioClient, { prefix });
+    const b = createRedisRateLimiter(nodeClient, { prefix });
+
+    assert.equal((await a.hit("rate", 2, 300)).allowed, true);
+    assert.equal((await b.hit("rate", 2, 300)).allowed, true);
+    const third = await a.hit("rate", 2, 300);
+    assert.equal(third.allowed, false);
+    assert.ok(third.retryAfterMs > 0 && third.retryAfterMs <= 300);
+
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    assert.equal((await b.hit("rate", 2, 300)).allowed, true);
+  });
+
+  test("the saga store keeps progress with a TTL", async () => {
+    const { Redis } = await import("ioredis");
+    const client = new Redis(REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1 });
+    await client.connect();
+    clients.push(() => client.quit());
+    const store = createRedisSagaStore(client, { prefix });
+    const state = { status: "running", results: { reserve: { id: "r1" } }, compensated: [], updatedAt: 1 };
+
+    await store.set("saga", state, 200);
+    assert.deepEqual(await store.get("saga"), state);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    assert.equal(await store.get("saga"), undefined);
   });
 
   runConformance("ioredis", shared(() => io), { shortTtlMs: 200 });

@@ -475,6 +475,32 @@ toggle.run({ id, done: true });          // waits for the create, then is sent a
 - The server must accept the temporary id in the create input (and ignore it, or store it). Only whole strings equal to a temporary id are replaced.
 - Runs share one registry of temporary ids by default. Pass `ids: createIdRegistry()` to `runFlow` and `createMutationOutbox` to keep tests apart.
 
+## Server Guards
+
+A server action is a public endpoint. `createMutationAction` (and `withFlowContract`, and `createMutationHandler` for HTTP) take the checks every mutation needs, next to its contract:
+
+```ts
+// app/actions.ts
+"use server";
+export const deleteTodoAction = createMutationAction(deleteTodo, (input) => db.deleteTodo(input.id),
+  { revalidateTag, updateTag, revalidatePath },
+  {
+    // Who may: false is a failure with code "forbidden"; or return your own actionFailure.
+    authorize: async (input) => (await db.todoOwner(input.id)) === (await auth()).userId,
+    // How often: 30 deletes a minute per user, shared by every server instance.
+    rateLimit: { limiter: createRedisRateLimiter(redis), limit: 30, windowMs: 60_000, key: async () => (await auth()).userId },
+    // What happened: one entry per call, with the id of the todo but not the rest of the input.
+    audit: { write: (entry) => auditLog.insert(entry), input: (input) => ({ id: input.id }) },
+    idempotency: { store: idempotencyStore, scope: async () => (await auth()).userId },
+  },
+);
+```
+
+- Order: the rate limit first, on the raw input; then validation; then `authorize`, the precondition and the handler, on the validated input.
+- A call over the limit is answered with code `"rate_limited"` and `retryAfterMs`; the flow fails without retrying, and `error.retryAfterMs` says when to try again. Over HTTP it is a 429 with `Retry-After`, and `"forbidden"` is a 403.
+- Audit entries: `{ action, mutationId, outcome, code, at, durationMs, traceparent, input }`, where `outcome` is `success`, `replayed` (a retry answered from the idempotency store), `failure` (with its `code`, also `forbidden` and `rate_limited`) or `error` (the handler threw). A `write` that throws is logged and does not change the answer.
+- Limiters: `createMemoryRateLimiter()` for tests and one server, `createRedisRateLimiter(client)` from `mutaflow/redis` (one atomic script per call), or your own `RateLimiter` (`hit(key, limit, windowMs)`).
+
 ## Multi-step Mutations (Sagas)
 
 A checkout reserves stock, charges the card and confirms the order. If the confirmation fails, the charge must be refunded and the stock released; if the server dies after the charge, a retry must not charge again. `mutaflow/saga` runs such mutations step by step, with a compensation for each step, and keeps the progress per mutation id:

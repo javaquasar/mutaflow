@@ -1,3 +1,4 @@
+import type { RateLimiter } from "./next/server/guards.js";
 import type { SagaState, SagaStore } from "./saga.js";
 import type { IdempotencyRecord, IdempotencyStore } from "./next/server/idempotency.js";
 
@@ -202,6 +203,50 @@ export function createRedisSagaStore(client: RedisClientLike, options: RedisSaga
     },
     async set(key, state, ttlMs) {
       await command(["SET", `${prefix}${key}`, serializer.stringify(state), "PX", ttl(ttlMs)]);
+    },
+  };
+}
+
+// Counts a call and starts the window on the first one, atomically.
+const RATE_LIMIT_SCRIPT = `local count = redis.call('INCR', KEYS[1])
+if count == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
+local ttl = redis.call('PTTL', KEYS[1])
+if ttl < 0 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) ttl = tonumber(ARGV[1]) end
+return {count, ttl}`;
+
+function replyNumber(reply: unknown): number {
+  const value = typeof reply === "number" ? reply : Number(replyText(reply));
+
+  if (!Number.isFinite(value)) {
+    throw new TypeError(`createRedisRateLimiter: unexpected Redis reply ${String(reply)}.`);
+  }
+
+  return value;
+}
+
+/**
+ * A rate limiter in Redis, shared by every server instance: fixed windows,
+ * counted with one atomic script (`INCR` and `PEXPIRE`). For `rateLimit` on
+ * `createMutationAction`. Takes the same clients as `createRedisIdempotencyStore`.
+ */
+export function createRedisRateLimiter(client: RedisClientLike, options: { prefix?: string } = {}): RateLimiter {
+  const command = toCommand(client);
+  const prefix = options.prefix ?? "";
+
+  return {
+    async hit(key, limit, windowMs) {
+      const reply = await command(["EVAL", RATE_LIMIT_SCRIPT, "1", `${prefix}${key}`, ttl(windowMs)]);
+
+      if (!Array.isArray(reply) || reply.length < 2) {
+        throw new TypeError("createRedisRateLimiter: unexpected reply from the rate limit script.");
+      }
+
+      const count = replyNumber(reply[0]);
+      return {
+        allowed: count <= limit,
+        remaining: Math.max(0, limit - count),
+        retryAfterMs: Math.max(0, replyNumber(reply[1])),
+      };
     },
   };
 }
