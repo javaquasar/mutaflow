@@ -494,6 +494,32 @@ if (conflict) {
 - The precondition runs after `idempotency`: a retry of an edit that was saved gets the saved result, not a conflict with its own change. It is a fast path; keep the write itself conditional, as another request can change the record between the check and the write.
 - `withFlowContract` takes `precondition` too, with `expected` to read the version from the input. `checkPrecondition(precondition, input)` runs the same check anywhere.
 
+### Merging instead of asking
+
+Most conflicts are not real: one user renamed the note, the other pinned it. `mutation.merge(input, conflict, base)` merges the edit with the record as it is now, field by field, from `base`, the record the user loaded. Only fields both changed differently are left to the user:
+
+```tsx
+const conflict = getConflict(save.error);
+
+if (conflict) {
+  const { input: merged, clean, conflicts } = updateNote.merge(edit, conflict, loadedNote, {
+    strategies: { tags: mergeStrategies.union(), body: mergeStrategies.text() },
+  });
+
+  if (clean) {
+    save.run(merged); // on the current version, with both changes
+  } else {
+    // Ask only about these: [{ path: "title", base, mine, theirs }]
+    showChoices(conflicts, merged);
+  }
+}
+```
+
+- Plain objects merge field by field at any depth (`"address.city"`); strings, arrays and dates as a whole.
+- A field changed the same way on both sides is not a conflict. A conflicting field holds the saved value in `merged` until the user picks.
+- Strategies by path: `mergeStrategies.union()` (arrays as sets: additions and removals of both sides), `text()` (line by line; a conflict only when both changed the same lines), `max()`, `mine()`, `theirs()`, or a function of yours that returns `unresolved` when it cannot merge.
+- `merge` needs `version` on the mutation and `current` in the conflict: give the precondition's `current` a `value`. `mergeChanges({ base, mine, theirs })` merges any two objects without a mutation.
+
 ## Cache Coverage
 
 Mutations invalidate tags and paths, and reads cache by them; a typo in a tag means a page that never refreshes. `cacheTags(...)` gives a read the same strings the mutations invalidate, from the typed registry:

@@ -47,6 +47,12 @@ type ErrorContext<TInput> = {
     input: TInput;
     error: unknown;
 };
+type FieldConflict = {
+    path: string;
+    base: unknown;
+    mine: unknown;
+    theirs: unknown;
+};
 type FlowAction<TInput, TResult> = (input: TInput, context: FlowActionContext) => Promise<TResult>;
 type FlowActionAdapter<TInput, TResult> = {
     kind: string;
@@ -242,6 +248,21 @@ type LockManagerLike = {
         signal?: AbortSignal;
     }, callback: (lock: unknown) => unknown): Promise<unknown>;
 };
+type MergeOptions = {
+    strategies?: Record<string, MergeStrategy>;
+    ignore?: string[];
+};
+type MergeResult<T> = {
+    merged: T;
+    conflicts: FieldConflict[];
+    clean: boolean;
+};
+type MergeStrategy = (values: {
+    base: unknown;
+    mine: unknown;
+    theirs: unknown;
+    path: string;
+}) => unknown;
 type MutationConflict<TCurrent = unknown> = {
     expectedVersion: MutationVersion | null;
     currentVersion: MutationVersion | null;
@@ -460,6 +481,7 @@ function createMutationEventStore(options?: MutationEventStoreOptions): Mutation
 function createRecording(source: MutationEventStore | readonly MutationEvent[], options?: CreateRecordingOptions): MutationRecording;
 function createResourceStore(initialState?: Record<string, unknown>): ResourceStore;
 function createTempId(prefix?: string): string;
+function deepEqual(a: unknown, b: unknown): boolean;
 const defaultIdRegistry: IdRegistry;
 function defineFlowContract<TInput, TResult>(contract: FlowContract<TInput, TResult>): FlowContract<TInput, TResult>;
 function defineResource<TValue>(key: string): ResourceKey<TValue>;
@@ -480,6 +502,19 @@ function issuesToFormErrors(issues: ReadonlyArray<StandardSchemaIssue>): {
     fieldErrors: FormFieldErrors;
     formErrors: string[];
 };
+function mergeChanges<T extends Record<string, unknown>>(values: {
+    base: Partial<T> | undefined;
+    mine: T;
+    theirs: Partial<T> | undefined;
+}, options?: MergeOptions): MergeResult<T>;
+const mergeStrategies: {
+    mine: () => MergeStrategy;
+    theirs: () => MergeStrategy;
+    max: () => MergeStrategy;
+    union: () => MergeStrategy;
+    text: () => MergeStrategy;
+};
+function mergeText(base: string, mine: string, theirs: string): string | undefined;
 const optimistic: {
     insert<TInput, TItem, TResult = unknown>(config: InsertConfig<TInput, TItem>): OptimisticPatch<TInput, TItem[]>;
     update<TInput, TItem, TResult = unknown>(config: UpdateConfig<TInput, TItem>): OptimisticPatch<TInput, TItem[]>;
@@ -493,6 +528,7 @@ function resolveTempId(id: string): string;
 function reviveMutationError(error: unknown): unknown;
 function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(flow: FlowDefinition<TInput, TResult, TMeta>, input: TInput, options?: FlowRunOptions<TMeta>): Promise<FlowRunResult<TResult, TMeta>>;
 function serializeMutationEvent(event: MutationEvent, options?: SerializeMutationEventOptions): SerializedMutationEvent;
+const unresolved: unique symbol;
 function unwrapActionResult<T>(value: T): ActionResult<T>;
 function withActionFailures<TArgs extends unknown[], TResult>(action: (...args: TArgs) => Promise<TResult>): (...args: TArgs) => Promise<TResult | ActionFailure<TArgs[0]>>;
 ```
@@ -530,6 +566,7 @@ type Mutation<TInput, TResult> = {
     readonly input?: StandardSchemaLike<TInput>;
     readonly version?: MutationVersionField<TInput>;
     rebase(input: TInput, conflict: MutationConflict): TInput;
+    merge(input: TInput, conflict: MutationConflict, base: Partial<TInput>, options?: MergeOptions): MutationMergeResult<TInput>;
     parse(formData: FormData): Promise<TInput>;
     client<TMeta extends FlowMeta = FlowMeta, TState = any>(serverAction: (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<any>>, options?: MutationClientOptions<TInput, TResult, TMeta, TState>): FormFlowDefinition<TInput, TResult, TMeta, TState>;
 };
@@ -538,6 +575,11 @@ type MutationDefinition<TInput, TResult> = FlowContract<TInput, TResult> & {
     name: string;
     input?: StandardSchemaLike<TInput>;
     version?: MutationVersionField<TInput>;
+};
+type MutationMergeResult<TInput> = {
+    input: TInput;
+    conflicts: FieldConflict[];
+    clean: boolean;
 };
 type MutationVersionField<TInput> = {
     read(input: TInput): MutationVersion | undefined;

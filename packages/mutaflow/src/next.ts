@@ -15,4 +15,4 @@ export {
 } from "./next/adapters.js";
 export type { ServerActionAdapterOptions, ServerActionContext } from "./next/adapters.js";
 export { defineMutation } from "./next/mutation.js";
-export type { Mutation, MutationClientOptions, MutationDefinition, MutationVersionField } from "./next/mutation.js";
+export type { Mutation, MutationClientOptions, MutationDefinition, MutationMergeResult, MutationVersionField } from "./next/mutation.js";

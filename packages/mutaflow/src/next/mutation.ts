@@ -1,5 +1,6 @@
 import type { ActionFailure, MutationConflict, MutationVersion } from "../core/actionFailure.js";
 import { createFlow } from "../core/createFlow.js";
+import { mergeChanges, type FieldConflict, type MergeOptions } from "../core/merge.js";
 import { formDataToObject, formParser, type StandardSchemaLike } from "../core/form.js";
 import type { FlowConfig, FlowContract, FlowMeta, FormFlowDefinition } from "../types.js";
 import { createServerActionAdapter, type ServerActionContext } from "./adapters.js";
@@ -39,6 +40,13 @@ export type MutationClientOptions<TInput, TResult, TMeta extends FlowMeta, TStat
   "action" | "name" | "invalidate" | "consistency"
 >;
 
+export type MutationMergeResult<TInput> = {
+  /** The merged edit on the current version. A conflicting field holds the saved value. */
+  input: TInput;
+  conflicts: FieldConflict[];
+  clean: boolean;
+};
+
 export type Mutation<TInput, TResult> = {
   readonly kind: "mutaflow.mutation";
   readonly name: string;
@@ -52,6 +60,14 @@ export type Mutation<TInput, TResult> = {
    * mutation has no `version`, or the record was deleted (`currentVersion: null`).
    */
   rebase(input: TInput, conflict: MutationConflict): TInput;
+  /**
+   * Three-way merge of the edit with the record as it is now
+   * (`conflict.current`), both made from `base`, the record the user loaded.
+   * Fields only one side changed merge; `input` is the merged edit on the
+   * current version, ready to run when `clean`. Needs `version`, and a
+   * conflict with `current` (a precondition with `value` sends it).
+   */
+  merge(input: TInput, conflict: MutationConflict, base: Partial<TInput>, options?: MergeOptions): MutationMergeResult<TInput>;
   /**
    * Reads the input from a form and validates it with the input schema,
    * throwing `FlowFormValidationError` on issues. Without a schema it returns
@@ -119,6 +135,38 @@ export function defineMutation<TInput, TResult>(definition: MutationDefinition<T
       }
 
       return version.write(input, conflict.currentVersion);
+    },
+
+    merge(input, conflict, base, options) {
+      if (!version) {
+        throw new Error(`defineMutation(${name}): merge needs \`version\` in the mutation definition.`);
+      }
+
+      if (conflict.currentVersion === null) {
+        throw new Error(`defineMutation(${name}): the record was deleted; there is nothing to merge with.`);
+      }
+
+      if (!conflict.current || typeof conflict.current !== "object") {
+        throw new Error(`defineMutation(${name}): merge needs the current record in the conflict (precondition \`current\` with \`value\`).`);
+      }
+
+      // Only the fields of the input, all on the version of the edit: the
+      // version itself is not a change to merge.
+      const fields = Object.keys(input as object);
+      const pick = (record: object) =>
+        Object.fromEntries(fields.filter((key) => key in record).map((key) => [key, (record as Record<string, unknown>)[key]]));
+      const onMyVersion = (record: object) => version.write(pick(record) as TInput, version.read(input)!) as Record<string, unknown>;
+
+      const result = mergeChanges(
+        { base: onMyVersion(base as object), mine: input as Record<string, unknown>, theirs: onMyVersion(conflict.current as object) },
+        options,
+      );
+
+      return {
+        input: version.write(result.merged as TInput, conflict.currentVersion),
+        conflicts: result.conflicts,
+        clean: result.clean,
+      };
     },
 
     client(serverAction, options) {

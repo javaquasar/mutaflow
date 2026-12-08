@@ -30,6 +30,8 @@ export { FlowFormValidationError, formDataToObject, formParser, isFlowFormValida
 export type { FormFieldErrors, StandardSchemaIssue, StandardSchemaLike, StandardSchemaResult } from "./core/form.js";
 export type { SerializedError, SerializedMutationEvent, SerializeMutationEventOptions } from "./core/serialize.js";
 export { getFlowName, runFlow } from "./core/runFlow.js";
+export { deepEqual, mergeChanges, mergeStrategies, mergeText, unresolved } from "./core/merge.js";
+export type { FieldConflict, MergeOptions, MergeResult, MergeStrategy } from "./core/merge.js";
 export {
   createIdRegistry,
   createTempId,
