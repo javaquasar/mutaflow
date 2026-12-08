@@ -383,9 +383,12 @@ export function withFlowContract<TInput, TResult>(
 ): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>> {
   const name = options.name || action.name || "serverAction";
   const { precondition } = options;
+  // The context is passed only when the call has one: `action(input)` stays a one-argument call.
+  const call = (input: TInput, context: ServerActionContext | undefined) =>
+    context === undefined ? (action as (input: TInput) => ReturnType<typeof action>)(input) : action(input, context);
   const guarded = precondition
-    ? async (input: TInput, context: ServerActionContext | undefined) => (await checkPrecondition(precondition, input)) ?? action(input, context)
-    : action;
+    ? async (input: TInput, context: ServerActionContext | undefined) => (await checkPrecondition(precondition, input)) ?? call(input, context)
+    : call;
 
   async function succeed(span: OtelSpanLike | undefined, input: TInput, result: TResult) {
     const summary = await applyFlowContract(contract, input, result, bindings, options);
@@ -543,10 +546,12 @@ export function createMutationAction<TInput, TResult>(
   const { precondition, ...contractOptions } = options;
   const expected = precondition?.expected ?? mutation.version?.read;
   // Checked on the validated input, right before the handler.
+  const callHandler = (input: TInput, context: ServerActionContext | undefined) =>
+    context === undefined ? (handler as (input: TInput) => ReturnType<typeof handler>)(input) : handler(input, context);
   const guardedHandler = precondition
     ? async (input: TInput, context: ServerActionContext | undefined) =>
-      (await checkPrecondition({ ...precondition, ...(expected ? { expected } : {}) }, input)) ?? handler(input, context)
-    : handler;
+      (await checkPrecondition({ ...precondition, ...(expected ? { expected } : {}) }, input)) ?? callHandler(input, context)
+    : callHandler;
 
   async function validated(input: TInput, context: ServerActionContext | undefined): Promise<TResult | ActionFailure<any>> {
     if (!schema) {
