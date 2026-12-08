@@ -88,9 +88,8 @@ function wait(ms: number, signal?: AbortSignal) {
  * install it for every run of the page with `installFaultInjector`:
  *
  * ```ts
- * if (process.env.NODE_ENV === "development") {
- *   installFaultInjector(faults);
- * }
+ * // In development builds only, behind your bundler's development flag:
+ * installFaultInjector(faults);
  * faults.set("renameTodo", { latencyMs: 2000, lostResponse: true });
  * ```
  */
