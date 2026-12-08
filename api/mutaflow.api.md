@@ -747,14 +747,14 @@ function createMemoryIdempotencyStore(options?: {
 }): IdempotencyStore & {
     size(): number;
 };
-function createMutationAction<TInput, TResult>(mutation: Mutation<TInput, TResult>, handler: (input: TInput) => Promise<TResult | ActionFailure<any>>, bindings: NextCacheBindings, options?: FlowContractActionOptions<TInput>): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>>;
+function createMutationAction<TInput, TResult>(mutation: Mutation<TInput, TResult>, handler: (input: TInput, context: ServerActionContext | undefined) => Promise<TResult | ActionFailure<any>>, bindings: NextCacheBindings, options?: FlowContractActionOptions<TInput>): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>>;
 function createNextServerHelpers(bindings: NextCacheBindings): {
     withContract<TInput, TResult>(contract: FlowContract<TInput, TResult>, action: (input: TInput) => Promise<TResult | ActionFailure<any>>, options?: FlowContractActionOptions<TInput>): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>>;
     applyContract<TInput, TResult>(contract: FlowContract<TInput, TResult>, input: TInput, result: TResult, options?: ApplyFlowContractOptions): Promise<NextServerExecutionSummary>;
     applyConsistency(preset: ConsistencyPreset, options?: Omit<ApplyInvalidationsOptions, "strategy" | "readYourOwnWrites">): Promise<NextServerExecutionSummary>;
     applyInvalidations(invalidations: InvalidateEntry[], options?: ApplyInvalidationsOptions): Promise<NextServerExecutionSummary>;
 };
-function withFlowContract<TInput, TResult>(contract: FlowContract<TInput, TResult>, action: (input: TInput) => Promise<TResult | ActionFailure<any>>, bindings: NextCacheBindings, options?: FlowContractActionOptions<TInput>): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>>;
+function withFlowContract<TInput, TResult>(contract: FlowContract<TInput, TResult>, action: (input: TInput, context: ServerActionContext | undefined) => Promise<TResult | ActionFailure<any>>, bindings: NextCacheBindings, options?: FlowContractActionOptions<TInput>): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>>;
 ```
 
 ## mutaflow/next-safe-action
@@ -897,11 +897,16 @@ type RedisIdempotencyStoreOptions = {
     prefix?: string;
     serializer?: RedisSerializer;
 };
+type RedisSagaStoreOptions = {
+    prefix?: string;
+    serializer?: RedisSerializer;
+};
 type RedisSerializer = {
     stringify(value: unknown): string;
     parse(text: string): unknown;
 };
 function createRedisIdempotencyStore(client: RedisClientLike, options?: RedisIdempotencyStoreOptions): IdempotencyStore;
+function createRedisSagaStore(client: RedisClientLike, options?: RedisSagaStoreOptions): SagaStore;
 ```
 
 ## mutaflow/outbox
@@ -1041,4 +1046,66 @@ type MutationResponseBody<TResult> = {
 };
 function createHttpAction<TInput, TResult>(url: string | URL, options?: HttpActionOptions): (input: TInput, context?: Partial<FlowActionContext>) => Promise<TResult | ActionFailure<TInput>>;
 function createMutationHandler<TInput, TResult>(mutation: Mutation<TInput, TResult>, handler: (input: TInput) => Promise<TResult | ActionFailure<any>>, options?: MutationHandlerOptions<TInput>): (argument: MutationHandlerArgument) => Promise<Response>;
+```
+
+## mutaflow/saga
+
+```ts
+type SagaDefinition<TInput, TResult> = {
+    name: string;
+    steps: SagaStep<TInput>[];
+    result?: (results: Record<string, unknown>, input: TInput) => TResult;
+};
+type SagaRunner<TInput, TResult> = {
+    (input: TInput, context?: {
+        mutationId?: string;
+    }): Promise<TResult | ActionFailure<TInput>>;
+    status(mutationId: string): Promise<{
+        status: SagaState["status"] | "unknown";
+        steps: Array<{
+            name: string;
+            state: SagaStepState;
+        }>;
+    }>;
+};
+type SagaRunnerOptions = {
+    store?: SagaStore;
+    ttlMs?: number;
+    onStep?: (event: {
+        saga: string;
+        step: string;
+        phase: "done" | "failed" | "compensated" | "skipped";
+        mutationId?: string;
+    }) => void;
+};
+type SagaState = {
+    status: "running" | "done" | "failed";
+    results: Record<string, unknown>;
+    compensated: string[];
+    failure?: ActionFailure<any>;
+    result?: unknown;
+    updatedAt: number;
+};
+type SagaStep<TInput> = {
+    name: string;
+    run: (context: SagaStepContext<TInput>) => Promise<unknown>;
+    compensate?: (context: SagaStepContext<TInput> & {
+        result: unknown;
+    }) => Promise<void>;
+};
+type SagaStepContext<TInput> = {
+    input: TInput;
+    results: Record<string, unknown>;
+    mutationId?: string;
+};
+type SagaStepState = "pending" | "done" | "compensated";
+type SagaStore = {
+    get(key: string): SagaState | undefined | Promise<SagaState | undefined>;
+    set(key: string, state: SagaState, ttlMs: number): void | Promise<void>;
+};
+function createMemorySagaStore(): SagaStore & {
+    size(): number;
+};
+function createSagaRunner<TInput, TResult>(saga: SagaDefinition<TInput, TResult>, options?: SagaRunnerOptions): SagaRunner<TInput, TResult>;
+function defineSaga<TInput, TResult>(definition: SagaDefinition<TInput, TResult>): SagaDefinition<TInput, TResult>;
 ```

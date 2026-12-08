@@ -61,6 +61,10 @@
     "./http": {
       "types": "./dist/http.d.ts",
       "import": "./dist/http.js"
+    },
+    "./saga": {
+      "types": "./dist/saga.d.ts",
+      "import": "./dist/saga.js"
     }
   },
   "files": [

@@ -475,6 +475,43 @@ toggle.run({ id, done: true });          // waits for the create, then is sent a
 - The server must accept the temporary id in the create input (and ignore it, or store it). Only whole strings equal to a temporary id are replaced.
 - Runs share one registry of temporary ids by default. Pass `ids: createIdRegistry()` to `runFlow` and `createMutationOutbox` to keep tests apart.
 
+## Multi-step Mutations (Sagas)
+
+A checkout reserves stock, charges the card and confirms the order. If the confirmation fails, the charge must be refunded and the stock released; if the server dies after the charge, a retry must not charge again. `mutaflow/saga` runs such mutations step by step, with a compensation for each step, and keeps the progress per mutation id:
+
+```ts
+// lib/checkout.ts (server)
+import { createSagaRunner, defineSaga } from "mutaflow/saga";
+import { createRedisSagaStore } from "mutaflow/redis";
+
+const checkout = defineSaga<CheckoutInput, { orderId: string }>({
+  name: "checkout",
+  steps: [
+    { name: "reserve", run: ({ input }) => stock.reserve(input.items), compensate: ({ result }) => stock.release(result) },
+    { name: "charge", run: ({ input }) => payments.charge(input.card, input.total), compensate: ({ result }) => payments.refund(result) },
+    { name: "confirm", run: ({ input, results }) => orders.confirm(input.orderId, results.charge) },
+  ],
+  result: (results) => ({ orderId: results.confirm.id }),
+});
+
+export const runCheckout = createSagaRunner(checkout, { store: createRedisSagaStore(redis) });
+
+// app/actions.ts
+"use server";
+export const checkoutAction = createMutationAction(checkoutMutation,
+  (input, context) => runCheckout(input, { mutationId: context?.mutationId }),
+  { revalidateTag, updateTag, revalidatePath },
+  { idempotency: { store: idempotencyStore } },
+);
+```
+
+- When a step returns `actionFailure(...)` (card declined) or throws, the steps done before it are compensated in reverse order, and the saga returns the step's failure, or code `"saga_failed"` for a thrown error. Error messages stay on the server; see them in `onStep`.
+- The progress is saved after every step. A retry with the same mutation id skips the steps that are done and goes on from the one it stopped at; a retry of a saga that ended returns its result or failure.
+- A compensation that throws stops the compensating; the progress is kept, and a retry compensates the rest. Write compensations that are safe to run twice.
+- `runCheckout.status(mutationId)` returns each step's state (`pending`, `done`, `compensated`), e.g. for a status page that polls a server action.
+- Stores: `createMemorySagaStore()` for tests and one server, `createRedisSagaStore(client)` from `mutaflow/redis`, or your own `SagaStore` (`get`, `set` with a TTL).
+- `createMutationAction` and `withFlowContract` handlers get the call's context as their second argument; pass its `mutationId` to the saga. With `idempotency`, a retry that arrives while the saga runs waits for it.
+
 ## Several Tabs
 
 `createTabSync` shares the mutation events of a tab with the other tabs of the site over a `BroadcastChannel`. Their runs show in `useMutationState`, devtools and `getMutationState`: "Paying…" shows in every tab that has the order open, not only the one where the user clicked.
@@ -739,6 +776,7 @@ Mutaflow centralizes that behavior in flow definitions and gives you a more insp
 - `mutaflow/redis`: idempotency store in Redis, for ioredis and node-redis
 - `mutaflow/outbox`: keeps mutations across reloads and lost connections
 - `mutaflow/tabs`: shares mutation state between browser tabs
+- `mutaflow/saga`: mutations of several steps, with compensations and progress kept per mutation id
 - `mutaflow/http`: mutations over HTTP, for React Router 7, TanStack Start and other `Request`/`Response` servers
 
 ## Ecosystem

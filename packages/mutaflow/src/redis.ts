@@ -1,3 +1,4 @@
+import type { SagaState, SagaStore } from "./saga.js";
 import type { IdempotencyRecord, IdempotencyStore } from "./next/server/idempotency.js";
 
 export type { IdempotencyRecord, IdempotencyStore } from "./next/server/idempotency.js";
@@ -173,6 +174,34 @@ export function createRedisIdempotencyStore(
     },
     async release(key) {
       await command(["DEL", prefix + key]);
+    },
+  };
+}
+
+export type RedisSagaStoreOptions = {
+  /** Put in front of every key, e.g. `"myapp:"`. Keys already start with `mutaflow:saga:<saga name>:`. */
+  prefix?: string;
+  /** How progress is stored. Default: JSON. */
+  serializer?: RedisSerializer;
+};
+
+/**
+ * Keeps the progress of sagas (`createSagaRunner` from `mutaflow/saga`) in
+ * Redis, so a retry on another server instance goes on where the last call
+ * stopped. Takes the same clients as `createRedisIdempotencyStore`.
+ */
+export function createRedisSagaStore(client: RedisClientLike, options: RedisSagaStoreOptions = {}): SagaStore {
+  const command = toCommand(client);
+  const prefix = options.prefix ?? "";
+  const serializer = options.serializer ?? JSON;
+
+  return {
+    async get(key) {
+      const text = replyText(await command(["GET", `${prefix}${key}`]));
+      return text === undefined ? undefined : (serializer.parse(text) as SagaState);
+    },
+    async set(key, state, ttlMs) {
+      await command(["SET", `${prefix}${key}`, serializer.stringify(state), "PX", ttl(ttlMs)]);
     },
   };
 }

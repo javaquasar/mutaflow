@@ -377,14 +377,14 @@ export async function applyFlowContract<TInput, TResult>(
  */
 export function withFlowContract<TInput, TResult>(
   contract: FlowContract<TInput, TResult>,
-  action: (input: TInput) => Promise<TResult | ActionFailure<any>>,
+  action: (input: TInput, context: ServerActionContext | undefined) => Promise<TResult | ActionFailure<any>>,
   bindings: NextCacheBindings,
   options: FlowContractActionOptions<TInput> = {},
 ): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>> {
   const name = options.name || action.name || "serverAction";
   const { precondition } = options;
   const guarded = precondition
-    ? async (input: TInput) => (await checkPrecondition(precondition, input)) ?? action(input)
+    ? async (input: TInput, context: ServerActionContext | undefined) => (await checkPrecondition(precondition, input)) ?? action(input, context)
     : action;
 
   async function succeed(span: OtelSpanLike | undefined, input: TInput, result: TResult) {
@@ -412,11 +412,11 @@ export function withFlowContract<TInput, TResult>(
   }
 
   /** Runs the action; `ok` tells whether the mutation happened. */
-  async function execute(span: OtelSpanLike | undefined, input: TInput) {
+  async function execute(span: OtelSpanLike | undefined, input: TInput, context: ServerActionContext | undefined) {
     let result: TResult | ActionFailure<any>;
 
     try {
-      result = await guarded(input);
+      result = await guarded(input, context);
     } catch (error) {
       // Returned, not thrown: Next.js hides the message of thrown errors in production.
       if (isFlowActionError(error)) {
@@ -439,6 +439,7 @@ export function withFlowContract<TInput, TResult>(
     input: TInput,
     mutationId: string,
     idempotency: IdempotencyOptions<TInput>,
+    context: ServerActionContext | undefined,
   ): Promise<TResult | ActionFailure<TInput>> {
     const { store } = idempotency;
     const ttlMs = idempotency.ttlMs ?? DEFAULT_IDEMPOTENCY_TTL_MS;
@@ -485,7 +486,7 @@ export function withFlowContract<TInput, TResult>(
     let outcome: Awaited<ReturnType<typeof execute>>;
 
     try {
-      outcome = await execute(span, input);
+      outcome = await execute(span, input, context);
     } catch (error) {
       await store.release(key);
       throw error;
@@ -505,10 +506,10 @@ export function withFlowContract<TInput, TResult>(
       const mutationId = options.idempotency ? readMutationId(context) : undefined;
 
       if (options.idempotency && mutationId) {
-        return executeOnce(span, input, mutationId, options.idempotency);
+        return executeOnce(span, input, mutationId, options.idempotency, context);
       }
 
-      return (await execute(span, input)).value;
+      return (await execute(span, input, context)).value;
     }, { traceparent: context?.traceparent, continueTrace: options.continueTrace });
   };
 }
@@ -533,7 +534,8 @@ export function withFlowContract<TInput, TResult>(
  */
 export function createMutationAction<TInput, TResult>(
   mutation: Mutation<TInput, TResult>,
-  handler: (input: TInput) => Promise<TResult | ActionFailure<any>>,
+  /** Gets the validated input, and the context of the call: its `mutationId`, e.g. for a saga. */
+  handler: (input: TInput, context: ServerActionContext | undefined) => Promise<TResult | ActionFailure<any>>,
   bindings: NextCacheBindings,
   options: FlowContractActionOptions<TInput> = {},
 ): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>> {
@@ -542,13 +544,13 @@ export function createMutationAction<TInput, TResult>(
   const expected = precondition?.expected ?? mutation.version?.read;
   // Checked on the validated input, right before the handler.
   const guardedHandler = precondition
-    ? async (input: TInput) =>
-      (await checkPrecondition({ ...precondition, ...(expected ? { expected } : {}) }, input)) ?? handler(input)
+    ? async (input: TInput, context: ServerActionContext | undefined) =>
+      (await checkPrecondition({ ...precondition, ...(expected ? { expected } : {}) }, input)) ?? handler(input, context)
     : handler;
 
-  async function validated(input: TInput): Promise<TResult | ActionFailure<any>> {
+  async function validated(input: TInput, context: ServerActionContext | undefined): Promise<TResult | ActionFailure<any>> {
     if (!schema) {
-      return guardedHandler(input);
+      return guardedHandler(input, context);
     }
 
     const result = await schema["~standard"].validate(input);
@@ -564,7 +566,7 @@ export function createMutationAction<TInput, TResult>(
       });
     }
 
-    return guardedHandler(result.value);
+    return guardedHandler(result.value, context);
   }
 
   return withFlowContract(mutation.contract, validated, bindings, { name: mutation.name, ...contractOptions });
