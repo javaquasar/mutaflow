@@ -7,6 +7,7 @@ import {
   type ConcurrencySlot,
 } from "./concurrency.js";
 import { resolveFlowContract } from "./contract.js";
+import { acquireLock, type LockHandle } from "./locks.js";
 import type {
   ConsistencyPreset,
   FlowBaseContext,
@@ -161,7 +162,7 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
 ): Promise<FlowRunResult<TResult, TMeta>> {
   const startedAt = Date.now();
   const action = resolveFlowAction(flow.config.action);
-  const { store, events, signal, retries = 0 } = options;
+  const { store, events, signal, retries = 0, outbox } = options;
   const { optimistic, reconcile } = flow.config;
   const flowId = options.flowId ?? createFlowId();
   const mutationId = options.mutationId ?? createMutationId();
@@ -196,6 +197,7 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
 
     events.emit(createEvent(flow, {
       flowId,
+      mutationId,
       meta,
       input,
       ...event,
@@ -228,6 +230,16 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
       await hook();
     } catch (hookError) {
       hookErrors.push(hookError);
+    }
+  }
+
+  // The outbox must never turn a settled run into a failed one, nor hide it:
+  // a journal that throws is reported in `hookErrors`.
+  async function journal(step: () => void | Promise<void>) {
+    try {
+      await step();
+    } catch (journalError) {
+      hookErrors.push(journalError);
     }
   }
 
@@ -355,8 +367,13 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
     });
   }
 
+  // Held from the start of a cross-tab "drop" run, or from its turn in
+  // "queue" / "latest", until its action settles.
+  let tabLock: LockHandle | null = null;
+
   try {
     let concurrency: ReturnType<typeof resolveConcurrency> = { mode: "parallel", key: "*" };
+    const lockName = () => `mutaflow:${getFlowName(flow)}:${concurrency.key}`;
 
     // Phase 1: preparation. Nothing has reached the server yet.
     try {
@@ -370,6 +387,20 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
           cancelled: true,
           rolledBack: false,
         });
+      }
+
+      // ...and so does a run with the same key in another tab.
+      if (concurrency.mode === "drop" && concurrency.locks) {
+        tabLock = await acquireLock(concurrency.locks, lockName(), { ifAvailable: true });
+
+        if (!tabLock) {
+          return await settleWithError(new MutationSkippedError("busy", concurrency.key), {
+            attempt: 1,
+            attempts: 0,
+            cancelled: true,
+            rolledBack: false,
+          });
+        }
       }
 
       // Only await when a hook exists, so optimistic state is applied synchronously
@@ -419,9 +450,33 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
       });
     }
 
+    const undoDelayMs = options.undoDelayMs ?? flow.config.undo?.delayMs ?? 0;
+
+    if (outbox) {
+      try {
+        await outbox.begin({
+          mutationId,
+          flowName: getFlowName(flow),
+          flowId,
+          input,
+          notBefore: Date.now() + undoDelayMs,
+          createdAt: startedAt,
+        });
+      } catch (error) {
+        // Not recorded: the run must not go on as if it would survive a reload.
+        const rolledBack = rollbackOptimistic(error, false, 1);
+
+        return await settleWithError(error, {
+          attempt: 1,
+          attempts: 0,
+          cancelled: false,
+          rolledBack,
+        });
+      }
+    }
+
     // Undo window: the change is shown, the action waits. Cancelling now
     // takes the change back without a request.
-    const undoDelayMs = flow.config.undo?.delayMs ?? 0;
 
     if (undoDelayMs > 0) {
       emit({
@@ -435,6 +490,7 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
       try {
         await holdFor(undoDelayMs, controller.signal);
       } catch (error) {
+        await journal(() => outbox?.finish(mutationId));
         const rolledBack = rollbackOptimistic(error, true, 1);
 
         return await settleWithError(error, {
@@ -457,7 +513,14 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
 
       try {
         await slot.ready;
+
+        // Then the turn across tabs ("drop" took its lock in phase 1).
+        if (concurrency.locks && !tabLock) {
+          tabLock = await acquireLock(concurrency.locks, lockName(), { signal: controller.signal });
+        }
       } catch (error) {
+        slot.release();
+        await journal(() => outbox?.finish(mutationId));
         const rolledBack = rollbackOptimistic(error, true, 1);
 
         return await settleWithError(error, {
@@ -508,20 +571,42 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
             continue;
           }
 
-          const rolledBack = rollbackOptimistic(error, cancelled, attempt);
+          // No answer from the server (offline, a timeout): the outbox keeps
+          // the run and sends it again later with the same mutation id.
+          // An answer (a failure) or a cancellation ends it for good.
+          const queued = Boolean(outbox) && !cancelled && !isFlowActionError(error);
+          await journal(() => (queued ? outbox?.defer(mutationId, error) : outbox?.finish(mutationId)));
 
-          return await settleWithError(error, {
+          if (queued) {
+            emit({
+              type: "flow:queued",
+              attempt,
+              stage: "error",
+              error,
+              target: optimisticTarget,
+            });
+          }
+
+          const rolledBack = rollbackOptimistic(error, cancelled, attempt);
+          const settled = await settleWithError(error, {
             attempt,
             attempts,
             cancelled,
             rolledBack,
           });
+
+          return queued ? { ...settled, queued: true } : settled;
         }
       }
     } finally {
       // The server call has settled: the next run with this key may start.
       slot?.release();
+      tabLock?.release();
+      tabLock = null;
     }
+
+    // The server has the mutation: nothing to send again.
+    await journal(() => outbox?.finish(mutationId));
 
     // Phase 3: post-success processing. The mutation is already committed on
     // the server, so failures here are never retried and never roll back.
@@ -609,6 +694,8 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
       redirectTo,
     });
   } finally {
+    // A run that ended before its action (skipped, failed preparation) still holds it.
+    tabLock?.release();
     signal?.removeEventListener("abort", abortFromParent);
   }
 }

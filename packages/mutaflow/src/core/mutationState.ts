@@ -22,6 +22,10 @@ export type MutationRunSummary<TInput, TResult> = {
   undoable: boolean;
   /** Set once the run has ended. */
   settledAt?: number;
+  /** The run failed without an answer from the server, and its outbox sends it again later. */
+  queued?: boolean;
+  /** Set for a run of another tab, passed on by `createTabSync`: the id of that tab. */
+  origin?: string;
 };
 
 export type MutationState<TInput, TResult> = {
@@ -108,8 +112,29 @@ export function getMutationState<TInput, TResult, TMeta extends FlowMeta = FlowM
         continue;
       }
 
-      run = { flowId: event.flowId, status: "pending", input, startedAt: event.timestamp, undoable: false };
+      run = {
+        flowId: event.flowId,
+        status: "pending",
+        input,
+        startedAt: event.timestamp,
+        undoable: false,
+        ...(event.origin ? { origin: event.origin } : {}),
+      };
       runs.set(event.flowId, run);
+    }
+
+    // The outbox sends a queued run again under its flow id: it is pending again.
+    if (event.type === "flow:start" && run.settledAt !== undefined) {
+      run.status = "pending";
+      run.startedAt = event.timestamp;
+      delete run.settledAt;
+      delete run.result;
+      delete run.error;
+      delete run.queued;
+    }
+
+    if (event.type === "flow:queued") {
+      run.queued = true;
     }
 
     if (event.type === "flow:undo-window" && event.undoUntil !== undefined) {
@@ -142,6 +167,7 @@ export function getMutationState<TInput, TResult, TMeta extends FlowMeta = FlowM
   return {
     pending: pendingRuns.length > 0,
     pendingRuns,
-    ...(latest ? { latest } : {}),
+    // A run sent again by the outbox is pending, not the run that ended last.
+    ...(latest && latest.status !== "pending" ? { latest } : {}),
   };
 }

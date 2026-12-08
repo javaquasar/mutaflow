@@ -14,12 +14,28 @@ import type { FormFieldName } from "../types.js";
 
 export const ACTION_FAILURE_KIND = "mutaflow.action-failure";
 
+/** A version of a record, as the app keeps it: a counter, an updated-at time, an ETag. */
+export type MutationVersion = string | number;
+
+/**
+ * The record changed since the user loaded it: the mutation expected
+ * `expectedVersion`, the server has `currentVersion` (`null` when the record
+ * is gone) and, if the server sends it, the record as it is now.
+ */
+export type MutationConflict<TCurrent = unknown> = {
+  expectedVersion: MutationVersion | null;
+  currentVersion: MutationVersion | null;
+  current?: TCurrent;
+};
+
 export type ActionFailure<TInput = unknown> = {
   kind: typeof ACTION_FAILURE_KIND;
   message: string;
   code?: string;
   fieldErrors: { [K in FormFieldName<TInput>]?: string[] };
   formErrors: string[];
+  /** Set by `conflictFailure`: what the record looks like now. */
+  conflict?: MutationConflict;
 };
 
 export type ActionFailureInit<TInput = unknown> = {
@@ -29,6 +45,7 @@ export type ActionFailureInit<TInput = unknown> = {
   code?: string;
   fieldErrors?: { [K in FormFieldName<TInput>]?: string[] };
   formErrors?: string[];
+  conflict?: MutationConflict;
 };
 
 /** The success part of an action result. */
@@ -59,6 +76,7 @@ function normalize<TInput>(init: ActionFailureInit<TInput>): ActionFailure<TInpu
     ...(init.code !== undefined ? { code: init.code } : {}),
     fieldErrors: { ...(init.fieldErrors ?? {}) } as ActionFailure<TInput>["fieldErrors"],
     formErrors: [...(init.formErrors ?? [])],
+    ...(init.conflict ? { conflict: { ...init.conflict } } : {}),
   };
 }
 
@@ -73,6 +91,36 @@ function normalize<TInput>(init: ActionFailureInit<TInput>): ActionFailure<TInpu
  */
 export function actionFailure<TInput = unknown>(init: ActionFailureInit<TInput> = {}): ActionFailure<TInput> {
   return normalize(init);
+}
+
+/**
+ * The failure for a record that changed since the user loaded it (an
+ * optimistic-locking conflict). Return it from a handler whose conditional
+ * update found another version:
+ *
+ * ```ts
+ * const updated = await db.todo.updateMany({ where: { id, version }, data: { title, version: version + 1 } });
+ * if (updated.count === 0) {
+ *   const current = await db.todo.findUnique({ where: { id } });
+ *   return conflictFailure({ expectedVersion: version, currentVersion: current?.version ?? null, current });
+ * }
+ * ```
+ *
+ * On the client the flow fails with a `FlowActionError` whose `conflict` holds
+ * the same data; `getConflict(error)` reads it.
+ */
+export function conflictFailure<TInput = unknown, TCurrent = unknown>(
+  conflict: MutationConflict<TCurrent>,
+  init: Omit<ActionFailureInit<TInput>, "conflict" | "code"> = {},
+): ActionFailure<TInput> {
+  return normalize({
+    message: conflict.currentVersion === null
+      ? "This record no longer exists."
+      : "This record was changed by someone else.",
+    ...init,
+    code: "conflict",
+    conflict,
+  });
 }
 
 export function isActionFailure(value: unknown): value is ActionFailure<any> {
@@ -90,6 +138,8 @@ export class FlowActionError<TInput = unknown> extends Error {
   readonly code?: string;
   readonly fieldErrors: ActionFailure<TInput>["fieldErrors"];
   readonly formErrors: string[];
+  /** Set when the server reported a conflict (`conflictFailure`). */
+  readonly conflict?: MutationConflict;
 
   constructor(init: ActionFailureInit<TInput> = {}) {
     const failure = normalize(init);
@@ -100,6 +150,9 @@ export class FlowActionError<TInput = unknown> extends Error {
     }
     this.fieldErrors = failure.fieldErrors;
     this.formErrors = failure.formErrors;
+    if (failure.conflict) {
+      this.conflict = failure.conflict;
+    }
   }
 
   toFailure(): ActionFailure<TInput> {
@@ -108,8 +161,23 @@ export class FlowActionError<TInput = unknown> extends Error {
       code: this.code,
       fieldErrors: this.fieldErrors,
       formErrors: this.formErrors,
+      conflict: this.conflict,
     });
   }
+}
+
+/**
+ * The conflict a flow failed with, or `undefined` for any other outcome:
+ *
+ * ```tsx
+ * const conflict = getConflict<Todo>(rename.error);
+ * if (conflict) return <ConflictDialog theirs={conflict.current} onKeepMine={() => rename.run(renameTodo.rebase(input, conflict))} />;
+ * ```
+ */
+export function getConflict<TCurrent = unknown>(error: unknown): MutationConflict<TCurrent> | undefined {
+  return error instanceof FlowActionError && error.conflict
+    ? (error.conflict as MutationConflict<TCurrent>)
+    : undefined;
 }
 
 export function isFlowActionError(error: unknown): error is FlowActionError<any> {

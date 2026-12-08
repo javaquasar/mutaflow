@@ -31,6 +31,9 @@ export default async function Page() {
         <p style={{ margin: 0 }}>
           <Link href="/pay/demo-order">Payment example</Link>: one charge per order, whatever the clicks and the network do.
         </p>
+        <p style={{ margin: 0 }}>
+          <Link href="/notes/demo-note">Note editor</Link>: edits that survive going offline, show in every tab, and ask what to keep on a conflict.
+        </p>
       </section>
 
       <section style={{ display: "grid", gridTemplateColumns: "1.1fr 0.9fr", gap: 24, alignItems: "start" }}>

@@ -14,6 +14,7 @@ A full App Router example for Mutaflow.
 - `consistency.immediate(...)` for read-your-own-writes behavior
 - event-driven mutation tracking and a richer devtools panel
 - a payment that charges once, at `/pay/<any order id>` ([app/pay/[orderId]](app/pay/[orderId]), [app/payment-actions.ts](app/payment-actions.ts)): `drop` concurrency for double clicks, `idempotency` for a retry after a lost response (or one that arrives while the first call still runs), and a check of the order for a second tab. The fake card processor in [lib/payments.ts](lib/payments.ts) charges every call it gets, and the page shows the charge count
+- a note editor, at `/notes/<any note id>` ([app/notes/[noteId]](app/notes/[noteId]), [app/note-actions.ts](app/note-actions.ts), [lib/note-flows.ts](lib/note-flows.ts)): an edit made offline is kept in an outbox (IndexedDB) across reloads and saved once when the connection is back; a save in one tab shows in the others (`createTabSync`); an edit of an old version comes back as a conflict with the note as it is now, and **Keep mine** saves over it (`version`, `precondition`, `rebase`)
 
 ## Files to start with
 

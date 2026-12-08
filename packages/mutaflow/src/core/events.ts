@@ -25,6 +25,17 @@ export function createMutationEventStore(options: MutationEventStoreOptions = {}
     }
   }
 
+  function append(event: MutationEvent) {
+    if (limit === 0) {
+      return;
+    }
+
+    events = events.length >= limit
+      ? [...events.slice(events.length - limit + 1), event]
+      : [...events, event];
+    notify();
+  }
+
   return {
     emit(event) {
       for (const sink of sinks) {
@@ -39,14 +50,11 @@ export function createMutationEventStore(options: MutationEventStoreOptions = {}
         }
       }
 
-      if (limit === 0) {
-        return;
-      }
+      append(event);
+    },
 
-      events = events.length >= limit
-        ? [...events.slice(events.length - limit + 1), event]
-        : [...events, event];
-      notify();
+    ingest(event) {
+      append(event);
     },
 
     getEvents() {

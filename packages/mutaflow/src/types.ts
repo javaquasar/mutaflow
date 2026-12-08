@@ -65,6 +65,7 @@ export type MutationEventType =
   | "flow:optimistic-applied"
   | "flow:undo-window"
   | "flow:retrying"
+  | "flow:queued"
   | "flow:success"
   | "flow:error"
   | "flow:cancelled"
@@ -90,6 +91,13 @@ export type MutationEvent = {
   durationMs?: number;
   /** On `flow:undo-window`: when the window ends and the action is called (epoch milliseconds). */
   undoUntil?: number;
+  /** The mutation id of the run: the key of its outbox entry and of `idempotency` on the server. */
+  mutationId?: string;
+  /**
+   * Set on events that another browser tab emitted and `createTabSync` passed
+   * on: the id of that tab. Unset for this tab's own runs.
+   */
+  origin?: string;
 };
 
 export type MutationEventListener = () => void;
@@ -125,6 +133,12 @@ export type MutationEventStore = {
   subscribe: (listener: MutationEventListener) => () => void;
   /** The `traceparent` of a run in flight, from the first sink that provides one. */
   traceparent?: (flowId: string) => string | undefined;
+  /**
+   * Adds an event that happened elsewhere, such as in another tab
+   * (`createTabSync`), to the log without passing it to the sinks: the tab
+   * that ran the flow already reported it.
+   */
+  ingest?: (event: MutationEvent) => void;
 };
 
 export type FlowActionContext = {
@@ -250,12 +264,32 @@ export type FlowSettledHookContext<TInput, TResult, TMeta extends FlowMeta = Flo
  */
 export type FlowConcurrencyMode = "parallel" | "queue" | "drop" | "latest";
 
+/**
+ * The part of the Web Locks API (`navigator.locks`) that cross-tab
+ * concurrency and the outbox use. Pass your own for tests or other runtimes.
+ */
+export type LockManagerLike = {
+  request(
+    name: string,
+    options: { mode?: "exclusive" | "shared"; ifAvailable?: boolean; signal?: AbortSignal },
+    callback: (lock: unknown) => unknown,
+  ): Promise<unknown>;
+};
+
 export type FlowConcurrency<TInput> =
   | FlowConcurrencyMode
   | {
     mode: FlowConcurrencyMode;
     /** Runs with different keys do not wait for each other, e.g. `(input) => input.id`. */
     key?: (input: TInput) => string | number;
+    /**
+     * Applies the mode across the browser tabs of the site, not only within
+     * this page: with `"drop"`, a payment in flight in one tab skips a click in
+     * another; with `"queue"` and `"latest"`, tabs take turns. Uses the Web
+     * Locks API (`navigator.locks`); where it is missing, the mode applies
+     * within the page only. Pass `{ locks }` to use another lock manager.
+     */
+    tabs?: boolean | { locks?: LockManagerLike };
   };
 
 /** See `FlowConfig.undo`. */
@@ -349,6 +383,31 @@ export type FormFlowDefinition<TInput, TResult, TMeta extends FlowMeta = FlowMet
     parse(formData: FormData): TInput | Promise<TInput>;
   };
 
+/**
+ * Keeps runs that have not reached the server yet, so they survive a reload
+ * or a lost connection. `createMutationOutbox` from `mutaflow/outbox` is one;
+ * `runFlow` calls it at each step of a run.
+ */
+export type FlowRunJournal = {
+  /** A run is about to call its action (after its undo window, if any, is scheduled). */
+  begin(entry: FlowJournalEntry): void | Promise<void>;
+  /** The run is settled: the server answered, or the run was cancelled. Forget it. */
+  finish(mutationId: string): void | Promise<void>;
+  /** The action failed without an answer from the server (e.g. offline). Keep it for later. */
+  defer(mutationId: string, error: unknown): void | Promise<void>;
+};
+
+/** What a journal keeps of a run. `input` must survive structured cloning (or JSON, for some storages). */
+export type FlowJournalEntry = {
+  mutationId: string;
+  flowName: string;
+  flowId: string;
+  input: unknown;
+  /** When the action may be called (the end of the undo window), in epoch milliseconds. */
+  notBefore: number;
+  createdAt: number;
+};
+
 export type FlowRunOptions<TMeta extends FlowMeta = FlowMeta> = {
   store?: ResourceStore;
   events?: MutationEventStore;
@@ -366,6 +425,14 @@ export type FlowRunOptions<TMeta extends FlowMeta = FlowMeta> = {
    * `useOptimisticFlow` from `mutaflow/react` sets this for you.
    */
   applyOptimistic?: (input: unknown) => void;
+  /**
+   * Records the run until the server answers (see `createMutationOutbox`).
+   * A run that fails without an answer, e.g. offline, ends with `queued: true`
+   * and is sent again later with the same mutation id.
+   */
+  outbox?: FlowRunJournal;
+  /** Replaces `undo.delayMs` of the flow for this run; the outbox sends queued runs with `0`. */
+  undoDelayMs?: number;
 };
 
 export type FlowRunStatus = "success" | "error" | "cancelled";
@@ -399,6 +466,11 @@ export type FlowRunResult<TResult, TMeta extends FlowMeta = FlowMeta> = {
   redirectTo?: string;
   optimisticTarget?: string;
   meta: TMeta;
+  /**
+   * The run failed without an answer from the server and its outbox keeps it:
+   * it is sent again later with the same mutation id. `status` is `"error"`.
+   */
+  queued?: boolean;
 };
 
 export type UseFlowRunOptions<TMeta extends FlowMeta = FlowMeta> = {
@@ -413,6 +485,8 @@ export type UseFlowOptions<TMeta extends FlowMeta = FlowMeta> = {
   retries?: number;
   generateFlowId?: () => string;
   meta?: Partial<TMeta> & FlowMeta;
+  /** Keeps runs until the server answers; see `createMutationOutbox` in `mutaflow/outbox`. */
+  outbox?: FlowRunJournal;
 };
 
 /** Options for `useOptimisticFlow`: the optimistic state lives in React, so there is no `store`. */

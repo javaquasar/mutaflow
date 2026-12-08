@@ -1,6 +1,15 @@
 export { resolveFlowAction, isFlowActionAdapter } from "./core/action.js";
-export { actionFailure, FlowActionError, isActionFailure, isFlowActionError, unwrapActionResult, withActionFailures } from "./core/actionFailure.js";
-export type { ActionFailure, ActionFailureInit, ActionResult } from "./core/actionFailure.js";
+export {
+  actionFailure,
+  conflictFailure,
+  FlowActionError,
+  getConflict,
+  isActionFailure,
+  isFlowActionError,
+  unwrapActionResult,
+  withActionFailures,
+} from "./core/actionFailure.js";
+export type { ActionFailure, ActionFailureInit, ActionResult, MutationConflict, MutationVersion } from "./core/actionFailure.js";
 export { isMutationSkippedError, MutationSkippedError } from "./core/concurrency.js";
 export {
   getMutationState,
@@ -14,11 +23,13 @@ export { defineFlowContract, resolveFlowContract } from "./core/contract.js";
 export { createFlow } from "./core/createFlow.js";
 export { defineResource } from "./core/resource.js";
 export { createMutationEventStore } from "./core/events.js";
-export { serializeMutationEvent } from "./core/serialize.js";
+export { reviveMutationError, serializeMutationEvent } from "./core/serialize.js";
+export { createRecording, parseRecording } from "./core/recording.js";
+export type { CreateRecordingOptions, MutationRecording } from "./core/recording.js";
 export { FlowFormValidationError, formDataToObject, formParser, isFlowFormValidationError, issuesToFormErrors } from "./core/form.js";
 export type { FormFieldErrors, StandardSchemaIssue, StandardSchemaLike, StandardSchemaResult } from "./core/form.js";
 export type { SerializedError, SerializedMutationEvent, SerializeMutationEventOptions } from "./core/serialize.js";
-export { runFlow } from "./core/runFlow.js";
+export { getFlowName, runFlow } from "./core/runFlow.js";
 export { createResourceStore } from "./core/store.js";
 export { optimistic } from "./optimistic.js";
 export type { OptimisticPatch } from "./optimistic.js";
@@ -39,6 +50,8 @@ export type {
   FormFlowDefinition,
   FlowErrorHookContext,
   FlowFieldErrors,
+  FlowJournalEntry,
+  FlowRunJournal,
   FlowFormState,
   FlowFormStatus,
   FlowMeta,
@@ -53,6 +66,7 @@ export type {
   FlowSuccessHookContext,
   FormFieldName,
   InvalidateEntry,
+  LockManagerLike,
   MutationEvent,
   MutationEventListener,
   MutationEventSink,

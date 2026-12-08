@@ -1,0 +1,238 @@
+import { actionFailure, isActionFailure, type ActionFailure } from "./core/actionFailure.js";
+import { formDataToObject } from "./core/form.js";
+import type { ServerActionContext } from "./next/adapters.js";
+import type { Mutation } from "./next/mutation.js";
+import {
+  createMutationAction,
+  type FlowContractActionOptions,
+  type NextCacheBindings,
+} from "./next/server/index.js";
+import type { FlowActionContext } from "./types.js";
+
+/**
+ * Mutations over plain HTTP, for frameworks whose server code answers a Web
+ * `Request` with a `Response`: React Router 7 actions and resource routes,
+ * TanStack Start server routes, Remix, Hono, or a route handler in Next.js.
+ *
+ * The server half validates the input with the mutation's schema, checks the
+ * precondition, runs the handler once per mutation id and applies the
+ * contract, as `createMutationAction` does for a Next.js server action. The
+ * client half sends the mutation id and trace context with each attempt, so
+ * retries and the outbox stay idempotent.
+ */
+
+/** The header that carries the mutation id. */
+export const MUTATION_ID_HEADER = "x-mutaflow-mutation-id";
+
+/** The body of every answer of `createMutationHandler`. */
+export type MutationResponseBody<TResult> =
+  | { ok: true; result: TResult }
+  | { ok: false; failure: ActionFailure<any> };
+
+export type MutationHandlerOptions<TInput> = FlowContractActionOptions<TInput> & {
+  /**
+   * Called with the invalidations of a mutation that succeeded, e.g. to purge
+   * a CDN or a server cache. Default: nothing (React Router and TanStack
+   * Router reload their loaders after an action on their own).
+   */
+  cache?: NextCacheBindings;
+  /**
+   * Called when the handler throws. The response is a 500 without the error
+   * message, which can hold internal details; log the error here.
+   */
+  onError?: (error: unknown, request: Request) => void | Promise<void>;
+};
+
+/** What a route gives its handler: a `Request`, or React Router's and TanStack Start's `{ request }`. */
+export type MutationHandlerArgument = Request | { request: Request };
+
+const FAILURE_STATUS: Record<string, number> = {
+  invalid_input: 422,
+  invalid_request: 400,
+  conflict: 409,
+  precondition_required: 428,
+  idempotency_key_reused: 422,
+  mutation_in_progress: 409,
+};
+
+function json(body: unknown, status: number, headers: Record<string, string> = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers },
+  });
+}
+
+/** 4xx for a failure: an answer, so the client does not retry or queue it. */
+function failureResponse(failure: ActionFailure<any>) {
+  const body: MutationResponseBody<never> = { ok: false, failure };
+  return json(body, FAILURE_STATUS[failure.code ?? ""] ?? 400);
+}
+
+async function readInput(request: Request): Promise<{ input: unknown } | { failure: ActionFailure<any> }> {
+  const type = request.headers.get("content-type") ?? "";
+
+  try {
+    if (type.includes("application/json")) {
+      const body = (await request.json()) as unknown;
+
+      if (!body || typeof body !== "object" || !("input" in body)) {
+        return { failure: actionFailure({ code: "invalid_request", message: "The body must be { \"input\": ... }." }) };
+      }
+
+      return { input: (body as { input: unknown }).input };
+    }
+
+    if (type.includes("multipart/form-data") || type.includes("application/x-www-form-urlencoded")) {
+      // A <form method="post">, e.g. React Router's <Form> without JavaScript.
+      return { input: formDataToObject(await request.formData()) };
+    }
+  } catch {
+    return { failure: actionFailure({ code: "invalid_request", message: "The body could not be read." }) };
+  }
+
+  return { failure: actionFailure({ code: "invalid_request", message: "Send JSON or form data." }) };
+}
+
+/**
+ * The server half: answers a `POST` with the mutation's result.
+ *
+ * ```ts
+ * // React Router 7: app/routes/api.todos.rename.ts
+ * const handle = createMutationHandler(renameTodo, (input) => db.renameTodo(input), {
+ *   idempotency: { store },
+ *   precondition: { current: (input) => db.todoVersion(input.id) },
+ * });
+ * export const action = (args: Route.ActionArgs) => handle(args);
+ *
+ * // TanStack Start: a server route
+ * export const ServerRoute = createServerFileRoute("/api/todos/rename").methods({
+ *   POST: ({ request }) => handle(request),
+ * });
+ * ```
+ *
+ * Answers: 200 `{ ok: true, result }`; a failure (`actionFailure`, invalid
+ * input, a conflict) as 4xx `{ ok: false, failure }`, which the client
+ * returns to the flow as an answer; 405 for other methods; 500 without
+ * details when the handler throws.
+ */
+export function createMutationHandler<TInput, TResult>(
+  mutation: Mutation<TInput, TResult>,
+  handler: (input: TInput) => Promise<TResult | ActionFailure<any>>,
+  options: MutationHandlerOptions<TInput> = {},
+): (argument: MutationHandlerArgument) => Promise<Response> {
+  const { cache = {}, onError, ...actionOptions } = options;
+  const action = createMutationAction(mutation, handler, cache, actionOptions);
+
+  return async function mutationHandler(argument) {
+    const request = argument instanceof Request ? argument : argument.request;
+
+    if (request.method !== "POST") {
+      return json({ ok: false, failure: actionFailure({ code: "method_not_allowed", message: "Use POST." }) }, 405, { allow: "POST" });
+    }
+
+    const read = await readInput(request);
+
+    if ("failure" in read) {
+      return failureResponse(read.failure);
+    }
+
+    const mutationId = request.headers.get(MUTATION_ID_HEADER);
+    const traceparent = request.headers.get("traceparent");
+    const context: Partial<ServerActionContext> = {
+      ...(mutationId ? { mutationId } : {}),
+      ...(traceparent ? { traceparent } : {}),
+    };
+
+    try {
+      const result = await action(read.input as TInput, context as ServerActionContext);
+
+      if (isActionFailure(result)) {
+        return failureResponse(result);
+      }
+
+      const body: MutationResponseBody<TResult> = { ok: true, result: result as TResult };
+      return json(body, 200);
+    } catch (error) {
+      await onError?.(error, request);
+      return json({ ok: false, error: "Internal error" }, 500);
+    }
+  };
+}
+
+/** A server error or a response that is not from `createMutationHandler`: no answer, so the flow may retry or queue the run. */
+export class MutationHttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "MutationHttpError";
+    this.status = status;
+  }
+}
+
+export type HttpActionOptions = {
+  /** Default: the global `fetch`. */
+  fetch?: typeof fetch;
+  /** Extra headers, e.g. a CSRF token. A function is called for each attempt. */
+  headers?: Record<string, string> | (() => Record<string, string> | Promise<Record<string, string>>);
+  /** Default: `"same-origin"`. */
+  credentials?: RequestCredentials;
+};
+
+/**
+ * The client half: an action for a flow that posts to a `createMutationHandler` route.
+ *
+ * ```ts
+ * export const renameTodoFlow = renameTodo.client(createHttpAction("/api/todos/rename"), {
+ *   optimistic: optimistic.update({ ... }),
+ * });
+ * ```
+ *
+ * Each attempt sends the run's mutation id (`x-mutaflow-mutation-id`) and
+ * `traceparent`, and the run's abort signal. A 4xx `{ ok: false, failure }`
+ * is returned as the failure: the flow fails with a `FlowActionError` and
+ * does not retry it. A network error or a 5xx is thrown: the flow retries it
+ * and an outbox queues it.
+ */
+export function createHttpAction<TInput, TResult>(
+  url: string | URL,
+  options: HttpActionOptions = {},
+): (input: TInput, context?: Partial<FlowActionContext>) => Promise<TResult | ActionFailure<TInput>> {
+  return async function httpAction(input, context = {}) {
+    const doFetch = options.fetch ?? globalThis.fetch;
+    const extra = typeof options.headers === "function" ? await options.headers() : options.headers;
+    const response = await doFetch(url, {
+      method: "POST",
+      credentials: options.credentials ?? "same-origin",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json",
+        ...extra,
+        ...(context.mutationId ? { [MUTATION_ID_HEADER]: context.mutationId } : {}),
+        ...(context.traceparent ? { traceparent: context.traceparent } : {}),
+      },
+      body: JSON.stringify({ input }),
+      ...(context.signal ? { signal: context.signal } : {}),
+    });
+
+    let body: unknown;
+
+    try {
+      body = await response.json();
+    } catch {
+      body = undefined;
+    }
+
+    const answer = body as Partial<MutationResponseBody<TResult>> | undefined;
+
+    if (response.ok && answer?.ok === true) {
+      return answer.result as TResult;
+    }
+
+    if (response.status >= 400 && response.status < 500 && answer?.ok === false && isActionFailure(answer.failure)) {
+      return answer.failure as ActionFailure<TInput>;
+    }
+
+    throw new MutationHttpError(response.status, `The mutation request failed with status ${response.status}.`);
+  };
+}

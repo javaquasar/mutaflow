@@ -1,0 +1,479 @@
+import { acquireLock, defaultLockManager } from "./core/locks.js";
+import { getFlowName, runFlow } from "./core/runFlow.js";
+import type {
+  FlowDefinition,
+  FlowJournalEntry,
+  FlowRunJournal,
+  LockManagerLike,
+  MutationEventStore,
+  ResourceStore,
+} from "./types.js";
+
+export type { FlowJournalEntry, FlowRunJournal, LockManagerLike } from "./types.js";
+
+/** A run the outbox keeps until the server answers. */
+export type OutboxEntry = FlowJournalEntry & {
+  /** How many times the action was called without an answer. */
+  attempts: number;
+  /** When the outbox may send it again (epoch milliseconds). */
+  nextAttemptAt: number;
+  /** The message of the last error without an answer, e.g. "Failed to fetch". */
+  lastError?: string;
+};
+
+/** Where the outbox keeps its entries. Each method may be sync or async. */
+export type OutboxStorage = {
+  list(): OutboxEntry[] | Promise<OutboxEntry[]>;
+  put(entry: OutboxEntry): void | Promise<void>;
+  delete(mutationId: string): void | Promise<void>;
+};
+
+export type MutationOutboxOptions = {
+  /** Where entries are kept: `createIndexedDbOutboxStorage()` in the browser, so they survive a reload. */
+  storage: OutboxStorage;
+  /**
+   * The flows the outbox may send again, found by name. A flow must have a
+   * stable `name` (`defineMutation` flows do); entries of other flows wait.
+   */
+  flows: FlowDefinition<any, any, any, any>[];
+  /** Passed to the runs the outbox sends, like `runFlow` options. */
+  events?: MutationEventStore;
+  store?: ResourceStore;
+  /**
+   * The name of the outbox, part of its Web Lock: only one tab sends the
+   * entries at a time. Default: `"default"`.
+   */
+  name?: string;
+  /** Lock manager for that. Default: `navigator.locks`; without one, every tab may send. */
+  locks?: LockManagerLike;
+  /**
+   * Delay before an entry is sent again after the `attempts`-th failure.
+   * Default: 1 s, doubling, up to 5 minutes.
+   */
+  retryDelayMs?: (attempts: number) => number;
+  /**
+   * An entry older than this is dropped instead of sent: the server may have
+   * forgotten its mutation id. Keep it below the `ttlMs` of `idempotency` on
+   * the server. Default: 24 hours, the default `ttlMs`.
+   */
+  maxAgeMs?: number;
+  /** Called for an entry that is dropped because it is older than `maxAgeMs`. */
+  onDrop?: (entry: OutboxEntry, reason: "expired") => void;
+  /** Clock, for tests. */
+  now?: () => number;
+};
+
+export type OutboxFlushResult = {
+  /** Entries the server answered (success or a failure such as a conflict). */
+  settled: number;
+  /** Entries that failed again without an answer and stay queued. */
+  deferred: number;
+  /** Entries not sent yet: waiting for their undo window or their next attempt, or running in this tab. */
+  waiting: number;
+  /** Entries whose flow is not in `flows`. */
+  unknown: number;
+  /** Entries dropped as too old. */
+  dropped: number;
+  /** True when another tab holds the outbox lock and sends the entries. */
+  skipped: boolean;
+};
+
+export type MutationOutbox = FlowRunJournal & {
+  /** The entries, oldest first, as last read from storage. Stable between changes (for `useSyncExternalStore`). */
+  getSnapshot(): readonly OutboxEntry[];
+  /** Reads the entries from storage again, e.g. after another tab changed them. */
+  refresh(): Promise<readonly OutboxEntry[]>;
+  subscribe(listener: () => void): () => void;
+  /**
+   * Sends every entry that is due: once per entry, with its own mutation id,
+   * and without the undo window (it already passed). Runs in one tab at a time.
+   * With `force`, entries waiting for their next attempt are sent now too, e.g.
+   * from a "Retry now" button; entries in their undo window still wait.
+   */
+  flush(options?: { force?: boolean }): Promise<OutboxFlushResult>;
+  /**
+   * Flushes now, when the browser comes back online, and every `intervalMs`
+   * (default 30 s). Returns a function that stops it.
+   */
+  start(options?: { intervalMs?: number }): () => void;
+  /** Forgets an entry without sending it. */
+  discard(mutationId: string): Promise<void>;
+};
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function defaultRetryDelay(attempts: number) {
+  return Math.min(1000 * 2 ** Math.max(0, attempts - 1), 5 * 60 * 1000);
+}
+
+function errorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+
+  return typeof error === "string" ? error : "Unknown error";
+}
+
+function byCreatedAt(a: OutboxEntry, b: OutboxEntry) {
+  return a.createdAt - b.createdAt;
+}
+
+/**
+ * Keeps mutations until the server answers them, across reloads and lost
+ * connections. Pass it to `runFlow(..., { outbox })` or `useFlow(flow, { outbox })`.
+ *
+ * A run is recorded before its action is called. When the action fails
+ * without an answer (offline, a timeout), the run ends with `queued: true` and
+ * the outbox sends it again later: after a reload too, and from one tab at a
+ * time. It sends it with the same mutation id, so with `idempotency` on the
+ * server the mutation happens once, however many times it is sent.
+ *
+ * ```ts
+ * // lib/outbox.ts ("use client")
+ * export const outbox = createMutationOutbox({
+ *   storage: createIndexedDbOutboxStorage(),
+ *   flows: [createTodoFlow, deleteTodoFlow],
+ *   events,
+ * });
+ * outbox.start();
+ * ```
+ *
+ * With an undo window, the entry is recorded when the window opens: a
+ * change the user did not take back is sent even if the page was closed
+ * within the window.
+ */
+export function createMutationOutbox(options: MutationOutboxOptions): MutationOutbox {
+  const { storage, events, store } = options;
+  const now = options.now ?? Date.now;
+  const retryDelayMs = options.retryDelayMs ?? defaultRetryDelay;
+  const maxAgeMs = options.maxAgeMs ?? DAY_MS;
+  const locks = options.locks ?? defaultLockManager();
+  const lockName = `mutaflow:outbox:${options.name ?? "default"}`;
+  const flows = new Map(options.flows.map((flow) => [getFlowName(flow), flow]));
+  const listeners = new Set<() => void>();
+  // Runs of this page between `begin` and `finish` / `defer`: never sent twice from here.
+  const inFlight = new Set<string>();
+
+  let snapshot: readonly OutboxEntry[] = [];
+  let flushing: Promise<OutboxFlushResult> | undefined;
+
+  function notify() {
+    for (const listener of listeners) {
+      listener();
+    }
+  }
+
+  async function refresh() {
+    snapshot = Object.freeze([...(await storage.list())].sort(byCreatedAt));
+    notify();
+    return snapshot;
+  }
+
+  async function find(mutationId: string) {
+    return (await storage.list()).find((entry) => entry.mutationId === mutationId);
+  }
+
+  async function flushOnce(force: boolean): Promise<OutboxFlushResult> {
+    const result: OutboxFlushResult = { settled: 0, deferred: 0, waiting: 0, unknown: 0, dropped: 0, skipped: false };
+    const lock = locks ? await acquireLock(locks, lockName, { ifAvailable: true }) : undefined;
+
+    if (lock === null) {
+      return { ...result, skipped: true };
+    }
+
+    try {
+      const entries = [...(await storage.list())].sort(byCreatedAt);
+      const runs: Promise<void>[] = [];
+
+      for (const entry of entries) {
+        if (now() - entry.createdAt > maxAgeMs) {
+          await storage.delete(entry.mutationId);
+          options.onDrop?.(entry, "expired");
+          result.dropped += 1;
+          continue;
+        }
+
+        const flow = flows.get(entry.flowName);
+
+        if (!flow) {
+          result.unknown += 1;
+          continue;
+        }
+
+        if (inFlight.has(entry.mutationId) || entry.notBefore > now() || (!force && entry.nextAttemptAt > now())) {
+          result.waiting += 1;
+          continue;
+        }
+
+        // Concurrency still applies: runs of one key keep their order.
+        runs.push(runFlow(flow, entry.input, {
+          mutationId: entry.mutationId,
+          flowId: entry.flowId,
+          events,
+          store,
+          outbox: journal,
+          undoDelayMs: 0,
+          meta: { outbox: true },
+        }).then((run) => {
+          if (run.queued) {
+            result.deferred += 1;
+          } else {
+            result.settled += 1;
+          }
+        }));
+      }
+
+      await Promise.all(runs);
+      return result;
+    } finally {
+      lock?.release();
+      await refresh();
+    }
+  }
+
+  const journal: MutationOutbox = {
+    async begin(entry) {
+      inFlight.add(entry.mutationId);
+      const existing = await find(entry.mutationId);
+      // Times are kept on the outbox's clock: the undo window counts from now.
+      const notBefore = now() + Math.max(0, entry.notBefore - Date.now());
+
+      await storage.put({
+        ...entry,
+        // A run sent again keeps its place in line and its count.
+        createdAt: existing?.createdAt ?? now(),
+        notBefore,
+        attempts: existing?.attempts ?? 0,
+        nextAttemptAt: notBefore,
+        ...(existing?.lastError ? { lastError: existing.lastError } : {}),
+      });
+      await refresh();
+    },
+
+    async finish(mutationId) {
+      inFlight.delete(mutationId);
+      await storage.delete(mutationId);
+      await refresh();
+    },
+
+    async defer(mutationId, error) {
+      inFlight.delete(mutationId);
+      const entry = await find(mutationId);
+
+      if (entry) {
+        const attempts = entry.attempts + 1;
+        await storage.put({ ...entry, attempts, nextAttemptAt: now() + retryDelayMs(attempts), lastError: errorMessage(error) });
+      }
+
+      await refresh();
+    },
+
+    getSnapshot() {
+      return snapshot;
+    },
+
+    refresh,
+
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+
+    flush(flushOptions = {}) {
+      // One flush at a time per page: a call during a flush waits for it, and
+      // a forced one runs after it.
+      if (flushing && !flushOptions.force) {
+        return flushing;
+      }
+
+      const current: Promise<OutboxFlushResult> = (flushing ?? Promise.resolve())
+        .catch(() => undefined)
+        .then(() => flushOnce(flushOptions.force === true))
+        .finally(() => {
+          if (flushing === current) {
+            flushing = undefined;
+          }
+        });
+      flushing = current;
+      return current;
+    },
+
+    start(startOptions = {}) {
+      const intervalMs = startOptions.intervalMs ?? 30_000;
+      const target = globalThis as { addEventListener?: typeof addEventListener; removeEventListener?: typeof removeEventListener };
+      const flushQuietly = () => {
+        journal.flush().catch((error: unknown) => {
+          console.error("[mutaflow] outbox flush failed", error);
+        });
+      };
+
+      flushQuietly();
+      target.addEventListener?.("online", flushQuietly);
+      const timer = setInterval(flushQuietly, intervalMs);
+
+      return () => {
+        target.removeEventListener?.("online", flushQuietly);
+        clearInterval(timer);
+      };
+    },
+
+    async discard(mutationId) {
+      await storage.delete(mutationId);
+      await refresh();
+    },
+  };
+
+  void refresh().catch(() => {
+    // Storage that cannot be read yet: the snapshot stays empty until a flush.
+  });
+
+  return journal;
+}
+
+/** Entries in memory: for tests and for pages that only need to survive a lost connection. */
+export function createMemoryOutboxStorage(): OutboxStorage & { size(): number } {
+  const entries = new Map<string, OutboxEntry>();
+
+  return {
+    list: () => [...entries.values()].map((entry) => ({ ...entry })),
+    put: (entry) => {
+      entries.set(entry.mutationId, { ...entry });
+    },
+    delete: (mutationId) => {
+      entries.delete(mutationId);
+    },
+    size: () => entries.size,
+  };
+}
+
+type IndexedDbFactoryLike = {
+  open(name: string, version?: number): IDBOpenDBRequest;
+};
+
+function requestResult<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+/**
+ * Entries in IndexedDB: they survive reloads and are shared by the tabs of
+ * the site. Inputs are stored by structured clone, so `Date`, `Map` and the
+ * like keep their types.
+ */
+export function createIndexedDbOutboxStorage(options: {
+  /** Default: `"mutaflow"`. */
+  database?: string;
+  /** Default: `"outbox"`. */
+  objectStore?: string;
+  /** Default: `globalThis.indexedDB`. */
+  indexedDB?: IndexedDbFactoryLike;
+} = {}): OutboxStorage {
+  const databaseName = options.database ?? "mutaflow";
+  const storeName = options.objectStore ?? "outbox";
+  let database: Promise<IDBDatabase> | undefined;
+
+  function open(): Promise<IDBDatabase> {
+    database ??= new Promise<IDBDatabase>((resolve, reject) => {
+      const factory = options.indexedDB ?? (globalThis as { indexedDB?: IndexedDbFactoryLike }).indexedDB;
+
+      if (!factory) {
+        reject(new Error("createIndexedDbOutboxStorage: IndexedDB is not available here."));
+        return;
+      }
+
+      const request = factory.open(databaseName, 1);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains(storeName)) {
+          request.result.createObjectStore(storeName, { keyPath: "mutationId" });
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    }).catch((error: unknown) => {
+      database = undefined;
+      throw error;
+    });
+
+    return database;
+  }
+
+  async function transaction<T>(mode: IDBTransactionMode, run: (objectStore: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+    const db = await open();
+    const tx = db.transaction(storeName, mode);
+    const result = requestResult(run(tx.objectStore(storeName)));
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error("IndexedDB transaction aborted"));
+    });
+    return result;
+  }
+
+  return {
+    list: () => transaction("readonly", (objectStore) => objectStore.getAll() as IDBRequest<OutboxEntry[]>),
+    put: async (entry) => {
+      await transaction("readwrite", (objectStore) => objectStore.put(entry));
+    },
+    delete: async (mutationId) => {
+      await transaction("readwrite", (objectStore) => objectStore.delete(mutationId));
+    },
+  };
+}
+
+type StorageLike = Pick<Storage, "getItem" | "setItem">;
+
+/**
+ * Entries in `localStorage` under one key, as JSON: inputs must be plain
+ * JSON data. Use it where IndexedDB is not available.
+ */
+export function createLocalStorageOutboxStorage(options: {
+  /** Default: `"mutaflow:outbox"`. */
+  key?: string;
+  /** Default: `globalThis.localStorage`. */
+  storage?: StorageLike;
+} = {}): OutboxStorage {
+  const key = options.key ?? "mutaflow:outbox";
+
+  function target(): StorageLike {
+    const storage = options.storage ?? (globalThis as { localStorage?: StorageLike }).localStorage;
+
+    if (!storage) {
+      throw new Error("createLocalStorageOutboxStorage: localStorage is not available here.");
+    }
+
+    return storage;
+  }
+
+  function read(): OutboxEntry[] {
+    const text = target().getItem(key);
+
+    if (!text) {
+      return [];
+    }
+
+    try {
+      const value: unknown = JSON.parse(text);
+      return Array.isArray(value) ? (value as OutboxEntry[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function write(entries: OutboxEntry[]) {
+    target().setItem(key, JSON.stringify(entries));
+  }
+
+  return {
+    list: read,
+    put(entry) {
+      write([...read().filter((existing) => existing.mutationId !== entry.mutationId), entry]);
+    },
+    delete(mutationId) {
+      write(read().filter((existing) => existing.mutationId !== mutationId));
+    },
+  };
+}
