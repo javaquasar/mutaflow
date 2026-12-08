@@ -2,6 +2,31 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+Mutations that survive what users do: go offline, open a second tab, edit a record someone else changed. Plus a test for the cache contract, replays of recorded races, and mutations over HTTP for React Router 7 and TanStack Start.
+
+### Upgrading from 0.5
+
+- Update the packages together: the new `@mutaflow/testkit` and `@mutaflow/devtools` use exports that are new in `mutaflow`.
+- `MutationEventType` has a new member, `"flow:queued"`. A `switch` over event types that TypeScript checks for exhaustiveness needs a case for it.
+- `MutationEvent` has two new optional fields, `mutationId` and `origin`; events are otherwise unchanged. Nothing is removed or renamed.
+
+### Added
+
+- **`mutaflow/outbox`**: `createMutationOutbox({ storage, flows })` keeps runs until the server answers. A run that fails without an answer ends with `queued: true` and is sent again later, after a reload too, with the same mutation id; one tab sends at a time, and `flush({ force: true })` skips the wait between attempts for a "Retry now" button. Storages for IndexedDB, localStorage and memory. `runFlow` and `useFlow` take `outbox`; `useOutbox(outbox)` in `mutaflow/react` shows what is not saved yet. New event `flow:queued`.
+- **`mutaflow/tabs`**: `createTabSync({ events })` shares mutation events between the tabs of a site over `BroadcastChannel`; runs of other tabs carry `origin`. `concurrency: { mode, key, tabs: true }` applies the mode across tabs with Web Locks.
+- **Conflicts**: `conflictFailure(...)` and `getConflict(error)`; `version` on `defineMutation` with `mutation.rebase(input, conflict)`; `precondition` on `createMutationAction` and `withFlowContract`, and `checkPrecondition`. A stale edit is answered with code `"conflict"` and the record as it is now, after idempotency and before the handler.
+- **Cache coverage**: `cacheTags(...)` in `mutaflow/next`; `checkContractCoverage` and `expectContractCoverage` in `@mutaflow/testkit` find reads no mutation refreshes, invalidations no read uses, and mutations that invalidate nothing.
+- **Record and replay**: `createRecording(events)` and `parseRecording(json)` in `mutaflow`, an **Export recording** button in devtools, and `replayRecording` / `expectReplayToMatch` in `@mutaflow/testkit`.
+- **`mutaflow/http`**: `createMutationHandler(mutation, handler, options)` answers a Web `Request` (React Router 7 actions, TanStack Start server routes) with validation, precondition, idempotency and tracing; `createHttpAction(url)` is the client half.
+- `getFlowName(flow)` and `reviveMutationError(error)` in `mutaflow`. Every event carries the run's `mutationId`.
+
+### Examples and tooling
+
+- `examples/next-app` has a note editor, `/notes/[noteId]`: an edit made offline is kept across a reload and saved once, a save in one tab shows in the others, and an edit of an old version asks what to keep. End-to-end tests cover each case.
+- `npm test` runs the tests of the new modules, including a real HTTP server for `mutaflow/http` and IndexedDB (`fake-indexeddb`) for the outbox.
+
 ## 0.5.0
 
 Idempotent retries for apps with more than one server instance: an idempotency store in Redis, and checks for stores of your own. All three packages are released at 0.5.0.

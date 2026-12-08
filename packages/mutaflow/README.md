@@ -357,6 +357,148 @@ It returns:
 
 Filter with `key` (needs `concurrency: { mode, key }` on the flow) or with `match: (input) => boolean`. Pass the same `events` store the flow runs with (`useFlow`, `useOptimisticFlow` and `useFlowForm` take it as `events`). Runs are told apart by the flow name, so give flows that share a store distinct names. Outside React, `getMutationState(events.getEvents(), flow, { key })` computes the same summary.
 
+## Offline Outbox
+
+A change made on a train should not be lost when the page reloads. `createMutationOutbox` records each run before its action is called. A run that fails without an answer from the server (offline, a timeout) ends with `queued: true` instead of rolling back for good, and the outbox sends it again later, after a reload too, with the same `mutationId`. With `idempotency` on the server, the mutation happens once however many times it is sent:
+
+```ts
+// lib/outbox.ts ("use client")
+import { createIndexedDbOutboxStorage, createMutationOutbox } from "mutaflow/outbox";
+
+export const outbox = createMutationOutbox({
+  storage: createIndexedDbOutboxStorage(),
+  flows: [createTodoFlow, deleteTodoFlow], // found again by name after a reload
+  events,
+});
+if (typeof window !== "undefined") outbox.start(); // now, when back online, and every 30 s
+
+// component
+const create = useFlow(createTodoFlow, { outbox });
+const { pending, flush } = useOutbox(outbox); // "3 changes not saved yet. Retry"
+```
+
+- Only errors without an answer are queued. An answer, such as `actionFailure(...)`, invalid input or a conflict, ends the run as before: sending it again would fail the same way.
+- One tab sends the entries at a time (a Web Lock), so two open tabs do not send the same change twice.
+- With an undo window, the entry is recorded when the window opens and sent after it: a change the user did not take back is saved even if the page was closed within the window.
+- An entry older than `maxAgeMs` (24 hours, the default `ttlMs` of `idempotency`) is dropped and reported to `onDrop`: the server may have forgotten its mutation id.
+- Storages: `createIndexedDbOutboxStorage()` in the browser, `createLocalStorageOutboxStorage()`, and `createMemoryOutboxStorage()` for tests. Or implement `OutboxStorage` (`list`, `put`, `delete`). Inputs must survive structured clone (IndexedDB) or JSON (localStorage).
+- `useFlow` returns the run with `queued: true`, and `useMutationState` reports the run as `queued` in `latest`. The event log has `flow:queued`.
+
+## Several Tabs
+
+`createTabSync` shares the mutation events of a tab with the other tabs of the site over a `BroadcastChannel`. Their runs show in `useMutationState`, devtools and `getMutationState`: "Paying…" shows in every tab that has the order open, not only the one where the user clicked.
+
+```ts
+// lib/client-store.ts ("use client")
+import { createTabSync } from "mutaflow/tabs";
+
+export const events = createMutationEventStore();
+if (typeof window !== "undefined") createTabSync({ events });
+```
+
+To keep tabs from running the same mutation at once, add `tabs: true` to the flow's concurrency. It uses the Web Locks API; where it is missing, the mode applies within the page:
+
+```ts
+export const payFlow = pay.client(payAction, {
+  concurrency: { mode: "drop", key: (input) => input.orderId, tabs: true },
+});
+```
+
+- With `"drop"`, a payment in flight in one tab skips a click in another (`MutationSkippedError` with reason `"busy"`). With `"queue"` and `"latest"`, tabs take turns.
+- Runs of other tabs have `origin` set to that tab's id. They are added to the log without going through this tab's sinks, so OpenTelemetry and Sentry see each run once.
+- A new tab learns the runs in flight in the others. When a tab is closed, the others end its runs in flight as cancelled.
+- Inputs and results are sent to the other tabs of the same origin, as they are kept in each tab's log.
+
+## Conflicts
+
+Two people edit the same record: without a check, the second save silently overwrites the first. Give the mutation a `version` field and the server action a `precondition`. An edit made on an old version is answered with a conflict that carries the record as it is now, before the handler runs:
+
+```ts
+// lib/mutations.ts
+export const renameTodo = defineMutation({
+  name: "renameTodo",
+  input: renameTodoInput, // { id, title, version }
+  version: { read: (input) => input.version, write: (input, version) => ({ ...input, version }) },
+});
+
+// app/actions.ts
+"use server";
+export const renameTodoAction = createMutationAction(renameTodo, async (input) => {
+  const todo = await db.renameTodo(input); // UPDATE ... WHERE id = $1 AND version = $2
+  return todo ?? conflictFailure({ expectedVersion: input.version, currentVersion: (await db.todo(input.id))?.version ?? null });
+}, { revalidateTag, updateTag, revalidatePath }, {
+  idempotency: { store },
+  precondition: { current: async (input) => { const todo = await db.todo(input.id); return todo && { version: todo.version, value: todo }; } },
+});
+
+// component
+const conflict = getConflict(rename.error); // { expectedVersion, currentVersion, current }
+if (conflict) {
+  // Show theirs next to mine; "Keep mine" saves the edit over the change:
+  rename.run(renameTodo.rebase(input, conflict));
+}
+```
+
+- A conflict is an answer (`code: "conflict"`): it is not retried and the outbox does not queue it.
+- A record that was deleted is a conflict with `currentVersion: null`; `rebase` throws for it.
+- An edit without a version is refused with `code: "precondition_required"` unless the precondition says `required: false`.
+- The precondition runs after `idempotency`: a retry of an edit that was saved gets the saved result, not a conflict with its own change. It is a fast path; keep the write itself conditional, as another request can change the record between the check and the write.
+- `withFlowContract` takes `precondition` too, with `expected` to read the version from the input. `checkPrecondition(precondition, input)` runs the same check anywhere.
+
+## Cache Coverage
+
+Mutations invalidate tags and paths, and reads cache by them; a typo in a tag means a page that never refreshes. `cacheTags(...)` gives a read the same strings the mutations invalidate, from the typed registry:
+
+```ts
+// app/todos/page.tsx
+const getTodos = unstable_cache(loadTodos, ["todos"], { tags: cacheTags(registry.tags.todos.list()) });
+```
+
+`checkContractCoverage` from `@mutaflow/testkit` checks the whole contract in a test: every read is refreshed by some mutation, and every invalidation reaches a read. See the testkit README.
+
+## Record and Replay
+
+A race seen in production is hard to reproduce. Devtools has **Export recording**, or call `createRecording(events)`: the runs of the page, in order, with their inputs, results and errors. `replayRecording` from `@mutaflow/testkit` runs them again in a test against the flow code of now, with the recorded answers in the recorded order, and compares the events:
+
+```ts
+const recording = createRecording(events, { flowNames: ["renameTodo"] }); // JSON.stringify it for a bug report
+
+// test
+const replay = await replayRecording(recordingJson, { flows: [renameTodoFlow], store: createResourceStore(initialState) });
+expectReplayToMatch(replay);                    // the flows behave as recorded
+assert.equal(replay.store.get("todo:t1").title, "Soy milk"); // and leave the right state
+```
+
+- Inputs and results are user data. Leave them out with `includeData: false` (the recording then cannot be replayed), or mask fields with `redact`.
+- Events of other tabs are left out; each tab records its own runs.
+
+## Other Frameworks: HTTP
+
+`mutaflow/http` runs a mutation behind any route that answers a Web `Request` with a `Response`: React Router 7 actions and resource routes, TanStack Start server routes, Remix, Hono, or a Next.js route handler. The server half validates the input, checks the precondition, runs the handler once per mutation id and applies the contract, as `createMutationAction` does:
+
+```ts
+// app/routes/api.todos.rename.ts (React Router 7)
+import { createMutationHandler } from "mutaflow/http";
+
+const handle = createMutationHandler(renameTodo, (input) => db.renameTodo(input), {
+  idempotency: { store },
+  precondition: { current: (input) => db.todoVersion(input.id) },
+});
+export const action = (args: Route.ActionArgs) => handle(args);
+
+// TanStack Start: POST: ({ request }) => handle(request)
+
+// client
+import { createHttpAction } from "mutaflow/http";
+export const renameTodoFlow = renameTodo.client(createHttpAction("/api/todos/rename"));
+```
+
+- The client sends `{ "input": ... }` as JSON with the run's mutation id (`x-mutaflow-mutation-id`) and `traceparent`, so retries and the outbox stay idempotent and traces connect.
+- Answers: 200 `{ ok: true, result }`; a failure as 4xx `{ ok: false, failure }` (422 invalid input, 409 conflict, 428 precondition required), which the flow gets as a `FlowActionError` and does not retry; 500 without details when the handler throws (log it in `onError`).
+- A network error or a 5xx throws `MutationHttpError`: the flow retries it, and an outbox queues it.
+- The handler also reads form posts, so a `<Form method="post">` works before JavaScript loads.
+- Pass `cache` to purge a CDN or a server cache with the invalidations. React Router and TanStack Router reload their loaders after an action on their own.
+
 ## Why Mutaflow
 
 Mutaflow is aimed at teams that like Server Actions but do not want mutation logic to dissolve into ad hoc glue code.
@@ -478,6 +620,9 @@ Mutaflow centralizes that behavior in flow definitions and gives you a more insp
 - `mutaflow/otel`: OpenTelemetry sink for the mutation event log
 - `mutaflow/sentry`: Sentry sink for the mutation event log
 - `mutaflow/redis`: idempotency store in Redis, for ioredis and node-redis
+- `mutaflow/outbox`: keeps mutations across reloads and lost connections
+- `mutaflow/tabs`: shares mutation state between browser tabs
+- `mutaflow/http`: mutations over HTTP, for React Router 7, TanStack Start and other `Request`/`Response` servers
 
 ## Ecosystem
 

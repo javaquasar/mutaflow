@@ -1,0 +1,226 @@
+// Cross-tab coordination. Node has BroadcastChannel and the Web Locks API, so
+// two "tabs" here are two event stores (and two flow definitions with the
+// same name, as two pages would load) in one process.
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  createFlow,
+  createMutationEventStore,
+  getMutationState,
+  isMutationSkippedError,
+  runFlow,
+} from "../packages/mutaflow/dist/index.js";
+import { createTabSync } from "../packages/mutaflow/dist/tabs.js";
+
+let channelCount = 0;
+const uniqueChannel = () => `mutaflow-test-${process.pid}-${(channelCount += 1)}`;
+
+async function waitFor(check, what) {
+  const deadline = Date.now() + 2_000;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => (resolve = done));
+  return { promise, resolve };
+}
+
+/** Two tabs sharing a channel; closes their channels after the test. */
+function openTabs(t, count = 2, options = {}) {
+  const channel = uniqueChannel();
+  const tabs = Array.from({ length: count }, (_, index) => {
+    const recorded = [];
+    const events = createMutationEventStore({ sinks: [(event) => recorded.push(event)] });
+    const sync = createTabSync({ events, channel, tabId: `tab-${index}`, ...options });
+    return { events, sync, recorded };
+  });
+  t.after(() => tabs.forEach((tab) => tab.sync.close()));
+  return tabs;
+}
+
+test("a run in one tab is pending, then settled, in the other tab's mutation state", async (t) => {
+  const [a, b] = openTabs(t);
+  const gate = deferred();
+  const flow = createFlow({ name: "payOrder", action: async (input) => { await gate.promise; return { paid: input.orderId }; } });
+
+  const run = runFlow(flow, { orderId: "o1" }, { events: a.events });
+
+  await waitFor(() => getMutationState(b.events.getEvents(), flow).pending, "the run to show in tab b");
+  const [remote] = getMutationState(b.events.getEvents(), flow).pendingRuns;
+  assert.equal(remote.origin, "tab-0");
+  assert.deepEqual(remote.input, { orderId: "o1" });
+
+  gate.resolve();
+  await run;
+  await waitFor(() => getMutationState(b.events.getEvents(), flow).latest?.status === "success", "the result in tab b");
+  assert.deepEqual(getMutationState(b.events.getEvents(), flow).latest.result, { paid: "o1" });
+});
+
+test("events of another tab skip this tab's sinks and are not sent back", async (t) => {
+  const [a, b] = openTabs(t);
+  const flow = createFlow({ name: "save", action: async () => "ok" });
+
+  await runFlow(flow, {}, { events: a.events });
+  await waitFor(() => b.events.getEvents().some((event) => event.type === "flow:success"), "the events in tab b");
+  await new Promise((resolve) => setTimeout(resolve, 30));
+
+  assert.equal(b.recorded.length, 0, "tab b's sinks do not report tab a's run");
+  assert.ok(a.events.getEvents().every((event) => !event.origin), "tab a gets none of its events back");
+  assert.equal(a.events.getEvents().length, a.recorded.length);
+});
+
+test("a tab opened later learns the runs already in flight", async (t) => {
+  const channel = uniqueChannel();
+  const a = { events: createMutationEventStore() };
+  a.sync = createTabSync({ events: a.events, channel, tabId: "first" });
+  t.after(() => a.sync.close());
+  const gate = deferred();
+  const flow = createFlow({ name: "upload", action: async () => gate.promise });
+  const run = runFlow(flow, {}, { events: a.events });
+
+  const late = createMutationEventStore();
+  const lateSync = createTabSync({ events: late, channel, tabId: "late" });
+  t.after(() => lateSync.close());
+
+  await waitFor(() => getMutationState(late.getEvents(), flow).pending, "the run in the late tab");
+  gate.resolve();
+  await run;
+});
+
+test("the runs in flight of a closed tab end as cancelled in the others", async (t) => {
+  const [a, b] = openTabs(t);
+  const flow = createFlow({ name: "save", action: () => new Promise(() => {}) });
+  void runFlow(flow, {}, { events: a.events });
+
+  await waitFor(() => getMutationState(b.events.getEvents(), flow).pending, "the run in tab b");
+  a.sync.close();
+  await waitFor(() => !getMutationState(b.events.getEvents(), flow).pending, "the run to end in tab b");
+
+  const { latest } = getMutationState(b.events.getEvents(), flow);
+  assert.equal(latest.status, "cancelled");
+  assert.equal(latest.error.name, "TabClosedError");
+});
+
+test("errors keep their meaning across tabs: a skipped run is not the latest run", async (t) => {
+  const [a, b] = openTabs(t);
+  const gate = deferred();
+  const flow = createFlow({
+    name: "pay",
+    concurrency: { mode: "drop", key: (input) => input.orderId },
+    action: async () => { await gate.promise; return "paid"; },
+  });
+
+  const first = runFlow(flow, { orderId: "o1" }, { events: a.events });
+  const skipped = await runFlow(flow, { orderId: "o1" }, { events: a.events });
+  assert.ok(isMutationSkippedError(skipped.error));
+
+  await waitFor(() => b.events.getEvents().some((event) => event.type === "flow:cancelled"), "the skipped run in tab b");
+  const cancelled = b.events.getEvents().find((event) => event.type === "flow:cancelled");
+  assert.ok(isMutationSkippedError(cancelled.error), "revived as MutationSkippedError");
+
+  gate.resolve();
+  await first;
+  await waitFor(() => getMutationState(b.events.getEvents(), flow).latest?.status === "success", "the payment in tab b");
+});
+
+/** The same flow as two tabs would load it: two definitions, one name, separate schedulers. */
+function payFlowPerTab(mode, action) {
+  const define = () => createFlow({
+    name: `pay-${mode}-${(channelCount += 1)}`,
+    concurrency: { mode, key: (input) => input.orderId, tabs: true },
+    action,
+  });
+  const tabA = define();
+  const tabB = { ...tabA, config: { ...tabA.config } };
+  return [tabA, tabB];
+}
+
+test("with tabs: true, a payment in flight in one tab drops the click in another", async () => {
+  const gate = deferred();
+  let charges = 0;
+  const [inTabA, inTabB] = payFlowPerTab("drop", async () => { charges += 1; await gate.promise; return "paid"; });
+
+  const first = runFlow(inTabA, { orderId: "o1" }, {});
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const second = await runFlow(inTabB, { orderId: "o1" }, {});
+
+  assert.equal(second.status, "cancelled");
+  assert.ok(isMutationSkippedError(second.error));
+  assert.equal(second.error.reason, "busy");
+
+  // Another order is not blocked.
+  const other = runFlow(inTabB, { orderId: "o2" }, {});
+  gate.resolve();
+  assert.equal((await first).status, "success");
+  assert.equal((await other).status, "success");
+  assert.equal(charges, 2);
+
+  // Once the first payment settled, the key is free again.
+  assert.equal((await runFlow(inTabB, { orderId: "o1" }, {})).status, "success");
+});
+
+test("with tabs: true, queued runs of two tabs take turns", async () => {
+  const order = [];
+  const gates = [deferred(), deferred()];
+  let call = 0;
+  const [inTabA, inTabB] = payFlowPerTab("queue", async (input) => {
+    const index = call++;
+    order.push(`start ${input.tab}`);
+    await gates[index].promise;
+    order.push(`end ${input.tab}`);
+  });
+
+  const a = runFlow(inTabA, { orderId: "o1", tab: "a" }, {});
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const b = runFlow(inTabB, { orderId: "o1", tab: "b" }, {});
+  await new Promise((resolve) => setTimeout(resolve, 30));
+
+  assert.deepEqual(order, ["start a"], "tab b waits for tab a");
+  gates[0].resolve();
+  await a;
+  await waitFor(() => order.length === 3, "tab b to start");
+  gates[1].resolve();
+  await b;
+
+  assert.deepEqual(order, ["start a", "end a", "start b", "end b"]);
+});
+
+test("a run waiting for another tab can be cancelled, and gives the lock back", async () => {
+  const gate = deferred();
+  const [inTabA, inTabB] = payFlowPerTab("queue", async () => gate.promise);
+  const controller = new AbortController();
+
+  const a = runFlow(inTabA, { orderId: "o1" }, {});
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const b = runFlow(inTabB, { orderId: "o1" }, { signal: controller.signal });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  controller.abort();
+
+  assert.equal((await b).status, "cancelled");
+  gate.resolve();
+  await a;
+  assert.equal((await runFlow(inTabB, { orderId: "o1" }, {})).status, "success");
+});
+
+test("tabs takes a lock manager of its own", async () => {
+  const requested = [];
+  const locks = {
+    request(name, options, callback) {
+      requested.push([name, Boolean(options.ifAvailable)]);
+      return Promise.resolve(callback({ name }));
+    },
+  };
+  const flow = createFlow({
+    name: "save",
+    concurrency: { mode: "drop", key: () => "k", tabs: { locks } },
+    action: async () => "ok",
+  });
+
+  assert.equal((await runFlow(flow, {}, {})).status, "success");
+  assert.deepEqual(requested, [["mutaflow:save:k", true]]);
+});

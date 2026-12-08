@@ -1,8 +1,13 @@
 import {
   createMutationEventStore,
   createResourceStore,
+  getFlowName,
+  parseRecording,
+  resolveFlowContract,
+  reviveMutationError,
   runFlow,
   type ConsistencyPreset,
+  type FlowContract,
   type FlowDefinition,
   type FlowRunOptions,
   type FlowRunResult,
@@ -10,6 +15,7 @@ import {
   type MutationEvent,
   type MutationEventStore,
   type MutationEventType,
+  type MutationRecording,
   type ResourceKey,
   type ResourceStore,
 } from "mutaflow";
@@ -546,4 +552,518 @@ export function idempotencyStoreConformance(
       },
     },
   ];
+}
+
+/** One mutation in a coverage check, with a sample input and result to resolve its contract. */
+export type CoverageMutation = {
+  /** Shown in the report. Defaults to the mutation's or flow's name. */
+  name?: string;
+  /** A `defineMutation` mutation, a flow, or a bare contract. */
+  mutation?: { name: string; contract: FlowContract<any, any> };
+  flow?: FlowDefinition<any, any, any, any>;
+  contract?: FlowContract<any, any>;
+  input: unknown;
+  result: unknown;
+};
+
+export type ContractCoverageReport = {
+  /** Every read, with the mutations that refresh it. */
+  reads: Array<{ name: string; entries: InvalidateEntry[]; refreshedBy: string[] }>;
+  /** Every mutation, with what it invalidates and the reads that refreshes. */
+  mutations: Array<{ name: string; invalidations: InvalidateEntry[]; refreshes: string[] }>;
+  /** Reads no mutation refreshes: after any change, they show old data until they expire. */
+  staleReads: string[];
+  /** Invalidations no read depends on: a typo, or a read that is not in the check. */
+  unusedInvalidations: Array<{ mutation: string; entry: InvalidateEntry }>;
+  /** Mutations that invalidate nothing. */
+  silentMutations: string[];
+  /** The read × mutation matrix as a Markdown table, for a PR or a doc. */
+  toMarkdown(): string;
+};
+
+function entryKey(entry: InvalidateEntry) {
+  return `${entry.kind}:${entry.value}`;
+}
+
+function coverageName(mutation: CoverageMutation, index: number): string {
+  return mutation.name
+    ?? mutation.mutation?.name
+    ?? mutation.flow?.config.name
+    ?? `mutation #${index + 1}`;
+}
+
+function coverageContract(mutation: CoverageMutation): FlowContract<unknown, unknown> {
+  if (mutation.mutation) {
+    return mutation.mutation.contract;
+  }
+
+  if (mutation.flow) {
+    return { invalidate: mutation.flow.config.invalidate, consistency: mutation.flow.config.consistency };
+  }
+
+  return mutation.contract ?? {};
+}
+
+/**
+ * Checks the cache contract of an app as a whole: which reads each mutation
+ * refreshes, which reads nothing refreshes (stale after a change), and which
+ * invalidations no read uses (often a typo in a tag).
+ *
+ * Reads are the cache tags (and paths) of the app's cached data; mutations
+ * are resolved with a sample input and result, so use the same ids in both:
+ *
+ * ```ts
+ * const report = checkContractCoverage({
+ *   reads: {
+ *     "todo list": [todoTags.todos.list()],
+ *     "todo page": [todoTags.todos.byId("t1"), todoPaths.todos.byId("t1")],
+ *   },
+ *   mutations: [
+ *     { mutation: createTodo, input: { title: "x" }, result: { id: "t1", title: "x" } },
+ *     { mutation: toggleTodo, input: { id: "t1", done: true }, result: { id: "t1", done: true } },
+ *   ],
+ * });
+ * expectContractCoverage(report);
+ * ```
+ */
+export function checkContractCoverage(options: {
+  reads: Record<string, InvalidateEntry[]>;
+  mutations: CoverageMutation[];
+}): ContractCoverageReport {
+  const reads = Object.entries(options.reads).map(([name, entries]) => ({
+    name,
+    entries,
+    keys: new Set(entries.map(entryKey)),
+    refreshedBy: [] as string[],
+  }));
+  const mutations: ContractCoverageReport["mutations"] = [];
+  const unusedInvalidations: ContractCoverageReport["unusedInvalidations"] = [];
+  const silentMutations: string[] = [];
+
+  options.mutations.forEach((mutation, index) => {
+    const name = coverageName(mutation, index);
+    const { invalidations } = resolveFlowContract(coverageContract(mutation), mutation.input, mutation.result);
+    const refreshes: string[] = [];
+
+    for (const read of reads) {
+      if (invalidations.some((entry) => read.keys.has(entryKey(entry)))) {
+        refreshes.push(read.name);
+        read.refreshedBy.push(name);
+      }
+    }
+
+    for (const entry of invalidations) {
+      if (!reads.some((read) => read.keys.has(entryKey(entry)))) {
+        unusedInvalidations.push({ mutation: name, entry });
+      }
+    }
+
+    if (invalidations.length === 0) {
+      silentMutations.push(name);
+    }
+
+    mutations.push({ name, invalidations, refreshes });
+  });
+
+  const report: ContractCoverageReport = {
+    reads: reads.map(({ name, entries, refreshedBy }) => ({ name, entries, refreshedBy })),
+    mutations,
+    staleReads: reads.filter((read) => read.refreshedBy.length === 0).map((read) => read.name),
+    unusedInvalidations,
+    silentMutations,
+    toMarkdown() {
+      const escape = (text: string) => text.replace(/\|/g, "\\|");
+      const header = `| Read | ${mutations.map((mutation) => escape(mutation.name)).join(" | ")} |`;
+      const divider = `|---|${mutations.map(() => ":-:").join("|")}|`;
+      const rows = reads.map((read) =>
+        `| ${escape(read.name)} | ${mutations.map((mutation) => (mutation.refreshes.includes(read.name) ? "✓" : "")).join(" | ")} |`);
+      return [header, divider, ...rows].join("\n");
+    },
+  };
+
+  return report;
+}
+
+/**
+ * Fails when a read is never refreshed, a mutation invalidates something no
+ * read uses, or a mutation invalidates nothing. Allow the known exceptions.
+ */
+export function expectContractCoverage(
+  report: ContractCoverageReport,
+  allow: { staleReads?: string[]; unusedInvalidations?: boolean; silentMutations?: string[] } = {},
+): void {
+  const problems: string[] = [];
+
+  for (const read of report.staleReads.filter((name) => !allow.staleReads?.includes(name))) {
+    problems.push(`no mutation refreshes the read "${read}"`);
+  }
+
+  if (!allow.unusedInvalidations) {
+    for (const { mutation, entry } of report.unusedInvalidations) {
+      problems.push(`${mutation} invalidates ${entry.kind} "${entry.value}", which no read uses`);
+    }
+  }
+
+  for (const mutation of report.silentMutations.filter((name) => !allow.silentMutations?.includes(name))) {
+    problems.push(`${mutation} invalidates nothing`);
+  }
+
+  if (problems.length > 0) {
+    throw new Error(`Cache contract coverage:\n- ${problems.join("\n- ")}\n\n${report.toMarkdown()}`);
+  }
+}
+
+/** One run of a replay: what the recording says happened, and what happened now. */
+export type ReplayedRun = {
+  flowId: string;
+  flowName: string;
+  recorded: MutationEventType[];
+  replayed: MutationEventType[];
+  /** The result of the run in the replay; undefined if its flow was not given. */
+  result?: FlowRunResult<unknown>;
+  matches: boolean;
+};
+
+export type ReplayResult = {
+  runs: ReplayedRun[];
+  /** Every event of the replay, in order. */
+  events: MutationEvent[];
+  /** The resource store the replay ran against. */
+  store: ResourceStore;
+  /** One line per difference between the recording and the replay. */
+  differences: string[];
+  matches: boolean;
+};
+
+export type ReplayOptions = {
+  /** The flows of the recorded runs, matched by name. */
+  flows: FlowDefinition<any, any, any, any>[];
+  /** The state before the first run, e.g. the data on the page when the bug happened. */
+  store?: ResourceStore;
+  /**
+   * Call these instead of answering with the recorded results, by flow name:
+   * e.g. a fake server, to see how the flows behave against a fix on the server.
+   */
+  actions?: Record<string, (input: any, context: { attempt: number; mutationId: string; signal: AbortSignal }) => unknown>;
+  /** How long to wait for a run to reach the next step of the recording. Default: 1000 ms. */
+  stepTimeoutMs?: number;
+};
+
+type Outcome =
+  | { kind: "result"; value: unknown }
+  | { kind: "error"; error: unknown };
+
+type Waiting = {
+  answer(outcome: Outcome): void;
+};
+
+type Step =
+  | { kind: "start"; flowId: string }
+  | { kind: "answer"; flowId: string; attempt: number; outcome: Outcome }
+  | { kind: "cancel"; flowId: string };
+
+function answerKey(flowId: string, attempt: number) {
+  return `${flowId}#${attempt}`;
+}
+
+function idle() {
+  return new Promise<void>((resolve) => setTimeout(resolve, 0));
+}
+
+/** The steps a replay takes: runs start, actions answer and runs are cancelled where the recording says. */
+function planSteps(recording: MutationRecording): Step[] {
+  const steps: Step[] = [];
+  const started = new Set<string>();
+  const answered = new Set<string>();
+
+  for (const event of recording.events) {
+    const { flowId } = event;
+
+    if (!started.has(flowId)) {
+      started.add(flowId);
+      steps.push({ kind: "start", flowId });
+      continue;
+    }
+
+    if (event.type === "flow:retrying") {
+      steps.push({ kind: "answer", flowId, attempt: event.attempt, outcome: { kind: "error", error: reviveMutationError(event.error) } });
+      continue;
+    }
+
+    if (event.type === "flow:cancelled") {
+      steps.push({ kind: "cancel", flowId });
+      continue;
+    }
+
+    const key = answerKey(flowId, event.attempt);
+
+    if (answered.has(key)) {
+      continue;
+    }
+
+    // The answer of the last attempt: a result, or the error it failed with.
+    // A run that failed after the action succeeded (in reconcile, say) still has its result.
+    if (event.type === "flow:success" || ((event.type === "flow:error" || event.type === "flow:queued") && event.result !== undefined)) {
+      answered.add(key);
+      steps.push({ kind: "answer", flowId, attempt: event.attempt, outcome: { kind: "result", value: event.result } });
+    } else if (event.type === "flow:error" || event.type === "flow:queued") {
+      answered.add(key);
+      steps.push({ kind: "answer", flowId, attempt: event.attempt, outcome: { kind: "error", error: reviveMutationError(event.error) } });
+    }
+  }
+
+  return steps;
+}
+
+/**
+ * Runs the runs of a recording (`createRecording` from `mutaflow`) again,
+ * against the flow code of now: they start, their actions answer and they are
+ * cancelled in the order the recording has, with the recorded results and
+ * errors. The replay then compares the events of each run with the recorded
+ * ones. A race that lost an update in production is a test:
+ *
+ * ```ts
+ * const replay = await replayRecording(parseRecording(json), { flows: [renameFlow], store });
+ * expectReplayToMatch(replay);        // the flows behave as recorded
+ * expect(replay.store.get(key))...    // or: check the state they leave
+ * ```
+ *
+ * Undo windows are shortened to 1 ms, and runs share no locks with other
+ * tabs. Runs of flows not in `flows` are reported as differences.
+ */
+export async function replayRecording(
+  recordingOrJson: MutationRecording | string,
+  options: ReplayOptions,
+): Promise<ReplayResult> {
+  const recording = parseRecording(recordingOrJson);
+  const store = options.store ?? createResourceStore();
+  const events = createMutationEventStore();
+  const stepTimeoutMs = options.stepTimeoutMs ?? 1000;
+  const flowsByName = new Map(options.flows.map((flow) => [getFlowName(flow), flow]));
+  const differences: string[] = [];
+
+  const recordedRuns = new Map<string, { flowName: string; events: typeof recording.events }>();
+  for (const event of recording.events) {
+    const run = recordedRuns.get(event.flowId) ?? { flowName: event.flowName, events: [] };
+    run.events.push(event);
+    recordedRuns.set(event.flowId, run);
+  }
+
+  const waiting = new Map<string, Waiting>();
+  const answers = new Map<string, Outcome>();
+  const answeredEarly = new Set<string>();
+  const controllers = new Map<string, AbortController>();
+  const settled = new Set<string>();
+  const results = new Map<string, Promise<FlowRunResult<unknown> | undefined>>();
+  const replayFlows = new Map<string, FlowDefinition<any, any, any, any>>();
+
+  for (const step of planSteps(recording)) {
+    if (step.kind === "answer") {
+      answers.set(answerKey(step.flowId, step.attempt), step.outcome);
+    }
+  }
+
+  /** The flow with its action replaced by the recorded answers, one copy per flow for the whole replay. */
+  function replayFlowFor(flowName: string) {
+    const flow = flowsByName.get(flowName);
+
+    if (!flow) {
+      return undefined;
+    }
+
+    let copy = replayFlows.get(flowName);
+
+    if (!copy) {
+      const live = options.actions?.[flowName];
+      const { concurrency } = flow.config;
+      copy = {
+        ...flow,
+        config: {
+          ...flow.config,
+          name: flowName,
+          // The replay runs alone: no locks shared with other tabs.
+          ...(concurrency && typeof concurrency === "object" ? { concurrency: { ...concurrency, tabs: false } } : {}),
+          action: async (input: unknown, context: { flowId: string; mutationId: string; attempt: number; signal: AbortSignal }) => {
+            if (live) {
+              return await live(input, context);
+            }
+
+            const key = answerKey(context.flowId, context.attempt);
+
+            return new Promise((resolve, reject) => {
+              const answer = (outcome: Outcome) => {
+                waiting.delete(key);
+                context.signal.removeEventListener("abort", onAbort);
+                if (outcome.kind === "result") {
+                  resolve(outcome.value);
+                } else {
+                  reject(outcome.error);
+                }
+              };
+              const onAbort = () => {
+                const error = new Error("Mutation cancelled");
+                error.name = "AbortError";
+                answer({ kind: "error", error });
+              };
+
+              if (context.signal.aborted) {
+                onAbort();
+                return;
+              }
+
+              context.signal.addEventListener("abort", onAbort, { once: true });
+
+              const recorded = answers.get(key);
+
+              // No recorded answer (the run was cancelled before its action, say):
+              // it waits for a cancel step, or fails when the replay ends.
+              if (recorded && answeredEarly.has(key)) {
+                answer(recorded);
+              } else {
+                waiting.set(key, { answer });
+              }
+            });
+          },
+        },
+      };
+      replayFlows.set(flowName, copy);
+    }
+
+    return copy as FlowDefinition<any, any, any, any>;
+  }
+
+  /** Waits until the condition holds, or nothing has happened for a while (runs wait for each other). */
+  async function waitFor(condition: () => boolean) {
+    const until = Date.now() + stepTimeoutMs;
+    let quiet = 0;
+    let last = "";
+
+    while (!condition() && Date.now() < until && quiet < 25) {
+      await idle();
+      const now = `${events.getEvents().length}:${waiting.size}:${settled.size}`;
+      quiet = now === last ? quiet + 1 : 0;
+      last = now;
+    }
+  }
+
+  function start(flowId: string) {
+    const recorded = recordedRuns.get(flowId)!;
+    const flow = replayFlowFor(recorded.flowName);
+
+    if (!flow) {
+      differences.push(`${recorded.flowName} (${flowId}): no flow with this name was given to replayRecording`);
+      settled.add(flowId);
+      results.set(flowId, Promise.resolve(undefined));
+      return;
+    }
+
+    const first = recorded.events[0]!;
+    const controller = new AbortController();
+    const retrying = recorded.events.filter((event) => event.type === "flow:retrying").length;
+    const hadUndoWindow = recorded.events.some((event) => event.type === "flow:undo-window");
+    controllers.set(flowId, controller);
+
+    const run = runFlow(flow, first.input, {
+      store,
+      events,
+      flowId,
+      ...(first.mutationId ? { mutationId: first.mutationId } : {}),
+      ...(first.meta ? { meta: first.meta } : {}),
+      retries: retrying,
+      signal: controller.signal,
+      undoDelayMs: hadUndoWindow ? 1 : 0,
+    }).then(
+      (result) => result,
+      (error: unknown) => {
+        differences.push(`${recorded.flowName} (${flowId}): runFlow threw ${String(error)}`);
+        return undefined;
+      },
+    ).finally(() => settled.add(flowId));
+
+    results.set(flowId, run);
+  }
+
+  for (const step of planSteps(recording)) {
+    if (step.kind === "start") {
+      start(step.flowId);
+      await idle();
+      continue;
+    }
+
+    if (step.kind === "cancel") {
+      if (!settled.has(step.flowId)) {
+        controllers.get(step.flowId)?.abort();
+      }
+      await waitFor(() => settled.has(step.flowId));
+      continue;
+    }
+
+    const key = answerKey(step.flowId, step.attempt);
+    await waitFor(() => waiting.has(key) || settled.has(step.flowId));
+    const pending = waiting.get(key);
+
+    if (pending) {
+      pending.answer(step.outcome);
+      await idle();
+    } else {
+      answeredEarly.add(key);
+    }
+  }
+
+  // Answer whatever still waits, so every run ends; answering lets queued runs call theirs.
+  for (let round = 0; round < 1000; round += 1) {
+    await waitFor(() => results.size === settled.size);
+    const next = [...waiting][0];
+
+    if (!next) {
+      break;
+    }
+
+    const [key, pending] = next;
+    pending.answer(answers.get(key) ?? {
+      kind: "error",
+      error: new Error(`replay: the recording has no answer for ${key.replace("#", ", attempt ")}`),
+    });
+  }
+
+  const runs: ReplayedRun[] = [];
+
+  for (const [flowId, recorded] of recordedRuns) {
+    const result = await results.get(flowId);
+    const recordedTypes = recorded.events.map((event) => event.type);
+    const replayedTypes = events.getEvents().filter((event) => event.flowId === flowId).map((event) => event.type);
+    const matches = result !== undefined
+      && recordedTypes.length === replayedTypes.length
+      && recordedTypes.every((type, index) => type === replayedTypes[index]);
+
+    if (result !== undefined && !matches) {
+      differences.push(
+        `${recorded.flowName} (${flowId}):\n  recorded: ${recordedTypes.join(" → ")}\n  replayed: ${replayedTypes.join(" → ")}`,
+      );
+    }
+
+    runs.push({
+      flowId,
+      flowName: recorded.flowName,
+      recorded: recordedTypes,
+      replayed: replayedTypes,
+      ...(result !== undefined ? { result } : {}),
+      matches,
+    });
+  }
+
+  return {
+    runs,
+    events: events.getEvents(),
+    store,
+    differences,
+    matches: differences.length === 0,
+  };
+}
+
+/** Throws, listing the differences, unless the replay behaved as recorded. */
+export function expectReplayToMatch(replay: ReplayResult): void {
+  if (!replay.matches) {
+    throw new Error(`The replay differs from the recording:\n${replay.differences.map((line) => `- ${line}`).join("\n")}`);
+  }
 }

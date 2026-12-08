@@ -1,4 +1,5 @@
-import type { FlowConcurrency, FlowConcurrencyMode } from "../types.js";
+import type { FlowConcurrency, FlowConcurrencyMode, LockManagerLike } from "../types.js";
+import { defaultLockManager } from "./locks.js";
 
 export type MutationSkipReason = "busy" | "superseded";
 
@@ -159,7 +160,7 @@ export function schedulerFor(config: object): ConcurrencyScheduler {
 export function resolveConcurrency<TInput>(
   concurrency: FlowConcurrency<TInput> | undefined,
   input: TInput,
-): { mode: FlowConcurrencyMode; key: string } {
+): { mode: FlowConcurrencyMode; key: string; locks?: LockManagerLike } {
   if (!concurrency) {
     return { mode: "parallel", key: DEFAULT_KEY };
   }
@@ -169,5 +170,11 @@ export function resolveConcurrency<TInput>(
   }
 
   const key = concurrency.key ? concurrency.key(input) : DEFAULT_KEY;
-  return { mode: concurrency.mode, key: String(key) };
+  const { tabs } = concurrency;
+  // "parallel" never waits, so it never needs a lock.
+  const locks = tabs && concurrency.mode !== "parallel"
+    ? (typeof tabs === "object" && tabs.locks) || defaultLockManager()
+    : undefined;
+
+  return { mode: concurrency.mode, key: String(key), ...(locks ? { locks } : {}) };
 }

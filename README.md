@@ -116,6 +116,12 @@ export function Posts({ posts }: { posts: Post[] }) {
 - concurrency per mutation key: queue runs, drop double submits, or keep only the latest (autosave)
 - lifecycle hooks and middleware
 - a bounded mutation event log with sinks: `mutaflow/otel` (one span per run) and `mutaflow/sentry` (breadcrumbs and issues), plus an optional span per server action call with the tags and paths it invalidated
+- an offline outbox (`mutaflow/outbox`): changes survive a reload or a lost connection and are sent again with the same mutation id
+- several tabs (`mutaflow/tabs`): runs of one tab show in the others, and `concurrency: { tabs: true }` keeps tabs from paying twice
+- conflicts: `version` and `precondition` answer a stale edit with the record as it is now, and `rebase` saves over it
+- cache coverage: `cacheTags` for reads, and a test that every read is refreshed and every invalidation is used
+- record and replay: export the runs of a page and replay the race in a test
+- `mutaflow/http` for React Router 7, TanStack Start and other `Request`/`Response` servers
 - `mutaflow/next`, `mutaflow/next/server`, and `mutaflow/next-safe-action`
 - `@mutaflow/devtools`
 - `@mutaflow/testkit`

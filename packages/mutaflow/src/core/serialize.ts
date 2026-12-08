@@ -1,3 +1,5 @@
+import { FlowActionError, type MutationConflict } from "./actionFailure.js";
+import { MutationSkippedError, type MutationSkipReason } from "./concurrency.js";
 import type { MutationEvent } from "../types.js";
 
 export type SerializedError = {
@@ -142,4 +144,45 @@ export function serializeMutationEvent(
   }
 
   return serialized;
+}
+
+/**
+ * Turns an error that `serializeMutationEvent` made plain data back into an
+ * error. The classes mutaflow checks (MutationSkippedError, FlowActionError
+ * with its conflict, AbortError) get their class back; others become an Error
+ * with the same name and message.
+ */
+export function reviveMutationError(error: unknown): unknown {
+  if (!error || typeof error !== "object") {
+    return error;
+  }
+
+  const data = error as {
+    name?: string;
+    message?: string;
+    reason?: string;
+    key?: string;
+    code?: string;
+    fieldErrors?: Record<string, string[]>;
+    formErrors?: string[];
+    conflict?: MutationConflict;
+  };
+
+  if (data.name === "MutationSkippedError") {
+    return new MutationSkippedError((data.reason ?? "busy") as MutationSkipReason, data.key ?? "*");
+  }
+
+  if (data.name === "FlowActionError") {
+    return new FlowActionError({
+      message: data.message,
+      code: data.code,
+      fieldErrors: data.fieldErrors,
+      formErrors: data.formErrors,
+      conflict: data.conflict,
+    });
+  }
+
+  const revived = new Error(data.message ?? "Error");
+  revived.name = data.name ?? "Error";
+  return revived;
 }

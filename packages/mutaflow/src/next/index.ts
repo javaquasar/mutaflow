@@ -143,6 +143,32 @@ export function definePaths<T extends InvalidationRegistryShape>(
   return factory(paths);
 }
 
+/**
+ * The cache tags of a read, from the same registry the mutations invalidate,
+ * so the strings on both sides cannot drift apart:
+ *
+ * ```ts
+ * async function listTodos() {
+ *   "use cache";
+ *   cacheTag(...cacheTags(todoInvalidation.tags.todos.list()));
+ *   return db.todo.findMany();
+ * }
+ * // or: unstable_cache(listTodos, ["todos"], { tags: cacheTags(todoInvalidation.tags.todos.list()) })
+ * ```
+ *
+ * Paths are not cache tags: passing one throws, because the read would never
+ * be refreshed by it. Use `revalidatePath` targets in `consistency` instead.
+ */
+export function cacheTags(...entries: InvalidateEntry[]): string[] {
+  return entries.map((entry) => {
+    if (entry.kind !== "tag") {
+      throw new Error(`cacheTags: "${entry.value}" is a path, not a cache tag.`);
+    }
+
+    return entry.value;
+  });
+}
+
 export function createInvalidationRegistry<T extends InvalidationRegistryShape>(
   registry: T,
 ): T {

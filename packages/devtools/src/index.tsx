@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 
 import { useMutationEvents } from "mutaflow/react";
-import { serializeMutationEvent } from "mutaflow";
+import { createRecording, serializeMutationEvent } from "mutaflow";
 import type { MutationEvent, MutationEventStore, MutationEventType } from "mutaflow";
 
 type MutationTimelinePanelProps = {
@@ -39,6 +39,7 @@ const eventTypes: Array<MutationEventType | "all"> = [
   "flow:start",
   "flow:optimistic-applied",
   "flow:undo-window",
+  "flow:queued",
   "flow:retrying",
   "flow:success",
   "flow:error",
@@ -142,14 +143,23 @@ export function serializeEventLog(events: MutationEvent[]) {
   return events.map((event) => serializeMutationEvent(event, { includeInput: true, includeResult: true }));
 }
 
-function downloadEventLog(events: MutationEvent[]) {
-  const blob = new Blob([JSON.stringify(serializeEventLog(events), null, 2)], { type: "application/json" });
+function downloadJson(prefix: string, value: unknown) {
+  const blob = new Blob([JSON.stringify(value, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `mutaflow-events-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
+  link.download = `${prefix}-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
   link.click();
   URL.revokeObjectURL(url);
+}
+
+function downloadEventLog(events: MutationEvent[]) {
+  downloadJson("mutaflow-events", serializeEventLog(events));
+}
+
+/** A recording of this tab's runs, for `replayRecording` from `@mutaflow/testkit`. */
+function downloadRecording(events: MutationEvent[]) {
+  downloadJson("mutaflow-recording", createRecording(events));
 }
 
 function formatMeta(event: MutationEvent) {
@@ -385,6 +395,14 @@ export function MutationDevtoolsPanel({
         <div style={{ display: "flex", gap: 8 }}>
           <button type="button" onClick={() => downloadEventLog(store.getEvents())} style={buttonStyle}>
             Export log
+          </button>
+          <button
+            type="button"
+            onClick={() => downloadRecording(store.getEvents())}
+            style={buttonStyle}
+            title="Runs with inputs and results, to replay in a test with replayRecording"
+          >
+            Export recording
           </button>
           <button type="button" onClick={() => store.clear()} style={buttonStyle}>
             Clear

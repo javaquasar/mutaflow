@@ -1,4 +1,4 @@
-import type { ActionFailure } from "../core/actionFailure.js";
+import type { ActionFailure, MutationConflict, MutationVersion } from "../core/actionFailure.js";
 import { createFlow } from "../core/createFlow.js";
 import { formDataToObject, formParser, type StandardSchemaLike } from "../core/form.js";
 import type { FlowConfig, FlowContract, FlowMeta, FormFlowDefinition } from "../types.js";
@@ -18,6 +18,19 @@ export type MutationDefinition<TInput, TResult> = FlowContract<TInput, TResult> 
    * value, so transforms such as `trim()` must give the same result twice.
    */
   input?: StandardSchemaLike<TInput>;
+  /**
+   * Where the input carries the version of the record the user edited, for
+   * optimistic locking. `createMutationAction` with `precondition` compares it
+   * with the version on the server and answers a stale edit with a conflict
+   * (`getConflict(error)` on the client); `rebase` puts the current version
+   * in, to save the edit anyway ("keep mine").
+   */
+  version?: MutationVersionField<TInput>;
+};
+
+export type MutationVersionField<TInput> = {
+  read(input: TInput): MutationVersion | undefined;
+  write(input: TInput, version: MutationVersion): TInput;
 };
 
 /** Client flow options: everything `createFlow` takes except what the mutation defines. */
@@ -32,6 +45,13 @@ export type Mutation<TInput, TResult> = {
   /** The `invalidate` / `consistency` contract, applied by the server action and reported by the flow. */
   readonly contract: FlowContract<TInput, TResult>;
   readonly input?: StandardSchemaLike<TInput>;
+  readonly version?: MutationVersionField<TInput>;
+  /**
+   * The input with the server's current version from a conflict: run it to
+   * save the edit over the other change ("keep mine"). Throws when the
+   * mutation has no `version`, or the record was deleted (`currentVersion: null`).
+   */
+  rebase(input: TInput, conflict: MutationConflict): TInput;
   /**
    * Reads the input from a form and validates it with the input schema,
    * throwing `FlowFormValidationError` on issues. Without a schema it returns
@@ -71,7 +91,7 @@ export type Mutation<TInput, TResult> = {
  * ```
  */
 export function defineMutation<TInput, TResult>(definition: MutationDefinition<TInput, TResult>): Mutation<TInput, TResult> {
-  const { name, input: schema, invalidate, consistency } = definition;
+  const { name, input: schema, invalidate, consistency, version } = definition;
   const contract: FlowContract<TInput, TResult> = { invalidate, consistency };
   const parseWithSchema = schema ? formParser(schema) : undefined;
 
@@ -86,7 +106,20 @@ export function defineMutation<TInput, TResult>(definition: MutationDefinition<T
     name,
     contract,
     input: schema,
+    ...(version ? { version } : {}),
     parse,
+
+    rebase(input, conflict) {
+      if (!version) {
+        throw new Error(`defineMutation(${name}): rebase needs \`version\` in the mutation definition.`);
+      }
+
+      if (conflict.currentVersion === null) {
+        throw new Error(`defineMutation(${name}): the record was deleted; there is no version to save over.`);
+      }
+
+      return version.write(input, conflict.currentVersion);
+    },
 
     client(serverAction, options) {
       const flow = createFlow({

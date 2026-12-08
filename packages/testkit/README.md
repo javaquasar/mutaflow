@@ -22,6 +22,9 @@ npm install mutaflow @mutaflow/testkit
 - `expectRollback(...)`
 - `expectReconciled(...)`
 - `createNextCacheRecorder(...)` and `expectNextCache(...)`: test what a server action invalidated, without Next.js
+- `idempotencyStoreConformance(...)`: the checks every idempotency store must pass
+- `checkContractCoverage(...)` and `expectContractCoverage(...)`: every read is refreshed by a mutation, and every invalidation reaches a read
+- `replayRecording(...)` and `expectReplayToMatch(...)`: replay runs recorded in a page as a test
 
 ## Example
 
@@ -110,6 +113,62 @@ for (const check of idempotencyStoreConformance(() => createPostgresIdempotencyS
 - `shortTtlMs` (default 300) is the TTL the expiry checks wait out; raise it for a store with a coarse clock.
 - The keys start with `keyPrefix` (random by default), so the checks can run against a shared server.
 - The stores in `mutaflow/next/server` and `mutaflow/redis` pass the same checks in this repository's CI.
+
+## Checking Cache Coverage
+
+`checkContractCoverage` resolves the contract of each mutation with a sample input and result, and matches the tags and paths against the reads of the app:
+
+```ts
+import { checkContractCoverage, expectContractCoverage } from "@mutaflow/testkit";
+
+const report = checkContractCoverage({
+  reads: {
+    "todo list": [registry.tags.todos.list()],
+    "todo page": [registry.tags.todos.byId("t1"), registry.paths.todos.byId("t1")],
+  },
+  mutations: [
+    { mutation: createTodo, input: { title: "x" }, result: { id: "t1" } },
+    { mutation: renameTodo, input: { id: "t1", title: "y" }, result: { id: "t1" } },
+    { flow: toggleTodoFlow, input: { id: "t1" }, result: { id: "t1" } },
+  ],
+});
+
+expectContractCoverage(report); // or: expectContractCoverage(report, { staleReads: ["todo count"] })
+console.log(report.toMarkdown()); // a read × mutation matrix for the docs
+```
+
+It fails on:
+
+- a stale read: no mutation refreshes it, so the page shows old data until it expires;
+- an unused invalidation: a mutation invalidates a tag or path no read uses, often a typo;
+- a silent mutation: it invalidates nothing.
+
+Allow the ones you mean with the options. Use the same sample ids in reads and mutations, so `byId("t1")` matches.
+
+## Replaying a Recording
+
+Export a recording from devtools (**Export recording**) or with `createRecording(events)` from `mutaflow`, and replay it in a test. The runs start, their actions answer and they are cancelled in the recorded order, with the recorded results and errors; the real action is not called:
+
+```ts
+import { createResourceStore } from "mutaflow";
+import { expectReplayToMatch, replayRecording } from "@mutaflow/testkit";
+import recording from "./fixtures/lost-update.json";
+
+test("a late answer does not overwrite a newer title", async () => {
+  const replay = await replayRecording(recording, {
+    flows: [renameTodoFlow],
+    store: createResourceStore({ "todo:t1": { id: "t1", title: "Milk", version: 1 } }),
+  });
+
+  expectReplayToMatch(replay); // each run emits the recorded events
+  assert.equal(replay.store.get("todo:t1").title, "Soy milk");
+});
+```
+
+- `replay.runs` has each run's recorded and replayed events and its result; `replay.differences` says how they differ.
+- Change the flow (say, `concurrency: "queue"`) and replay again to check a fix against the recorded race.
+- `actions: { renameTodo: fakeServer }` calls a function of yours instead of answering with the recorded results.
+- Undo windows are shortened to 1 ms, and the replay takes no Web Locks.
 
 ## Status
 

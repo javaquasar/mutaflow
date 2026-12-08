@@ -1,9 +1,11 @@
 import {
   actionFailure,
+  conflictFailure,
   isActionFailure,
   isFlowActionError,
   type ActionFailure,
   type ActionFailureInit,
+  type MutationVersion,
 } from "../../core/actionFailure.js";
 import { resolveFlowContract } from "../../core/contract.js";
 import { issuesToFormErrors } from "../../core/form.js";
@@ -144,6 +146,69 @@ export type ApplyFlowContractOptions = {
   revalidateProfile?: NextRevalidateTagProfile;
 };
 
+/**
+ * Optimistic locking: compare the version the client edited with the version
+ * the record has now, before the handler runs.
+ */
+export type MutationPrecondition<TInput> = {
+  /**
+   * The version the client expects, from the input. `createMutationAction`
+   * reads it with the mutation's `version.read` when this is left out.
+   */
+  expected?: (input: TInput) => MutationVersion | undefined;
+  /**
+   * The record as it is now: its version and, to show the user what changed,
+   * its value. `undefined` when it no longer exists.
+   */
+  current: (input: TInput) =>
+    | { version: MutationVersion; value?: unknown }
+    | undefined
+    | Promise<{ version: MutationVersion; value?: unknown } | undefined>;
+  /**
+   * Refuse an input without a version with code `"precondition_required"`,
+   * instead of letting it overwrite whatever is there. Default: true.
+   */
+  required?: boolean;
+};
+
+/**
+ * Checks a precondition: a failure to return, or `undefined` to go on. The
+ * check is a fast path for the user; the handler's own write must still be
+ * conditional (`UPDATE ... WHERE version = $expected`), because another
+ * request can change the record between the check and the write.
+ */
+export async function checkPrecondition<TInput>(
+  precondition: MutationPrecondition<TInput>,
+  input: TInput,
+): Promise<ActionFailure<TInput> | undefined> {
+  const expected = precondition.expected?.(input);
+
+  if (expected === undefined) {
+    return precondition.required === false
+      ? undefined
+      : actionFailure<TInput>({
+        code: "precondition_required",
+        message: "This change does not say which version of the record it was made on.",
+      });
+  }
+
+  const current = await precondition.current(input);
+
+  if (!current) {
+    return conflictFailure<TInput>({ expectedVersion: expected, currentVersion: null });
+  }
+
+  if (current.version !== expected) {
+    return conflictFailure<TInput>({
+      expectedVersion: expected,
+      currentVersion: current.version,
+      ...(current.value !== undefined ? { current: current.value } : {}),
+    });
+  }
+
+  return undefined;
+}
+
 export type FlowContractActionOptions<TInput = any> = ApplyFlowContractOptions & {
   /** Called after the invalidations were applied, e.g. for logging. */
   onApplied?: (summary: NextServerExecutionSummary) => void | Promise<void>;
@@ -177,6 +242,13 @@ export type FlowContractActionOptions<TInput = any> = ApplyFlowContractOptions &
    * A call without a mutation id runs as usual.
    */
   idempotency?: IdempotencyOptions<TInput>;
+  /**
+   * Answers an edit of a record that changed since the user loaded it with a
+   * conflict (`conflictFailure`), before the handler runs. It is checked after
+   * `idempotency`: a retry of an edit that was saved gets the saved result,
+   * not a conflict with its own change.
+   */
+  precondition?: MutationPrecondition<TInput>;
 };
 
 const DEFAULT_IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
@@ -309,6 +381,10 @@ export function withFlowContract<TInput, TResult>(
   options: FlowContractActionOptions<TInput> = {},
 ): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>> {
   const name = options.name || action.name || "serverAction";
+  const { precondition } = options;
+  const guarded = precondition
+    ? async (input: TInput) => (await checkPrecondition(precondition, input)) ?? action(input)
+    : action;
 
   async function succeed(span: OtelSpanLike | undefined, input: TInput, result: TResult) {
     const summary = await applyFlowContract(contract, input, result, bindings, options);
@@ -339,7 +415,7 @@ export function withFlowContract<TInput, TResult>(
     let result: TResult | ActionFailure<any>;
 
     try {
-      result = await action(input);
+      result = await guarded(input);
     } catch (error) {
       // Returned, not thrown: Next.js hides the message of thrown errors in production.
       if (isFlowActionError(error)) {
@@ -461,10 +537,17 @@ export function createMutationAction<TInput, TResult>(
   options: FlowContractActionOptions<TInput> = {},
 ): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>> {
   const schema = mutation.input;
+  const { precondition, ...contractOptions } = options;
+  const expected = precondition?.expected ?? mutation.version?.read;
+  // Checked on the validated input, right before the handler.
+  const guardedHandler = precondition
+    ? async (input: TInput) =>
+      (await checkPrecondition({ ...precondition, ...(expected ? { expected } : {}) }, input)) ?? handler(input)
+    : handler;
 
   async function validated(input: TInput): Promise<TResult | ActionFailure<any>> {
     if (!schema) {
-      return handler(input);
+      return guardedHandler(input);
     }
 
     const result = await schema["~standard"].validate(input);
@@ -480,10 +563,10 @@ export function createMutationAction<TInput, TResult>(
       });
     }
 
-    return handler(result.value);
+    return guardedHandler(result.value);
   }
 
-  return withFlowContract(mutation.contract, validated, bindings, { name: mutation.name, ...options });
+  return withFlowContract(mutation.contract, validated, bindings, { name: mutation.name, ...contractOptions });
 }
 
 export function createNextServerHelpers(bindings: NextCacheBindings) {
