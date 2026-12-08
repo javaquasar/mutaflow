@@ -7,9 +7,13 @@
     "sync": "node scripts/sync.mjs",
     "dev": "npm run sync && vitepress dev",
     "build": "npm run sync && vitepress build",
-    "preview": "vitepress preview"
+    "preview": "vitepress preview",
+    "test:demo": "playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "vitepress": "^1.6.4"
   }
 }

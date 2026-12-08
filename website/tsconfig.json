@@ -1,0 +1,22 @@
+{
+  // Type checks the live demo against the package sources:
+  //   npm run typecheck:demo   (from the repository root)
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false,
+    "allowImportingTsExtensions": true,
+    "types": [],
+    "typeRoots": ["./node_modules/@types"],
+    "paths": {
+      "mutaflow": ["../packages/mutaflow/src/index.ts"],
+      "mutaflow/*": ["../packages/mutaflow/src/*.ts"],
+      "@mutaflow/devtools": ["../packages/devtools/src/index.tsx"],
+      "react": ["../node_modules/@types/react"],
+      "react/*": ["../node_modules/@types/react/*"],
+      "react-dom/*": ["../node_modules/@types/react-dom/*"]
+    }
+  },
+  "include": [".vitepress/demo/**/*"]
+}
