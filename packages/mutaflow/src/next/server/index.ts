@@ -276,6 +276,13 @@ export type FlowContractActionOptions<TInput = any> = ApplyFlowContractOptions &
     write: (entry: AuditEntry) => void | Promise<void>;
     input?: (input: TInput) => unknown;
   };
+  /**
+   * Sends the invalidations of each successful call to other users' browsers,
+   * e.g. `hub.publish` of `createInvalidationHub` from `mutaflow/realtime`.
+   * Called once per mutation: not again for a replayed retry. A broadcast that
+   * throws is logged and does not change the answer.
+   */
+  broadcast?: (message: { action: string; invalidations: InvalidateEntry[]; mutationId?: string }) => void | Promise<void>;
 };
 
 export type MutationRateLimit<TInput> = {
@@ -443,7 +450,7 @@ export function withFlowContract<TInput, TResult>(
     ?? (precondition ? await checkPrecondition(precondition, input) : undefined)
     ?? call(input, context);
 
-  async function succeed(span: OtelSpanLike | undefined, input: TInput, result: TResult) {
+  async function succeed(span: OtelSpanLike | undefined, input: TInput, result: TResult, fresh?: { mutationId: string | undefined }) {
     const summary = await applyFlowContract(contract, input, result, bindings, options);
 
     span?.setAttributes(compactAttributes({
@@ -457,6 +464,18 @@ export function withFlowContract<TInput, TResult>(
 
     if (summary.invalidations.length > 0) {
       await options.onApplied?.(summary);
+    }
+
+    if (fresh && options.broadcast && summary.invalidations.length > 0) {
+      try {
+        await options.broadcast({
+          action: name,
+          invalidations: summary.invalidations,
+          ...(fresh.mutationId ? { mutationId: fresh.mutationId } : {}),
+        });
+      } catch (error) {
+        console.error("[mutaflow] broadcast failed", error);
+      }
     }
 
     return result;
@@ -487,7 +506,7 @@ export function withFlowContract<TInput, TResult>(
       return { ok: false as const, value: fail(span, result) };
     }
 
-    return { ok: true as const, value: await succeed(span, input, result as TResult) };
+    return { ok: true as const, value: await succeed(span, input, result as TResult, { mutationId: readMutationId(context) }) };
   }
 
   async function executeOnce(

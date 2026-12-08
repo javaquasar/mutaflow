@@ -538,6 +538,70 @@ export const checkoutAction = createMutationAction(checkoutMutation,
 - Stores: `createMemorySagaStore()` for tests and one server, `createRedisSagaStore(client)` from `mutaflow/redis`, or your own `SagaStore` (`get`, `set` with a TTL).
 - `createMutationAction` and `withFlowContract` handlers get the call's context as their second argument; pass its `mutationId` to the saga. With `idempotency`, a retry that arrives while the saga runs waits for it.
 
+## Realtime: Other Users' Changes
+
+When Ann renames a todo, Bob's open page still shows the old title until he reloads. `mutaflow/realtime` sends the invalidations of each successful mutation to the other browsers over Server-Sent Events, and they refresh what shows the data. Ann's own browser recognizes her mutation by its mutation id and does not refresh twice.
+
+```ts
+// lib/realtime.ts (server)
+import { createInvalidationHub } from "mutaflow/realtime";
+
+export const hub = createInvalidationHub();
+
+// app/actions.ts ("use server")
+export const renameTodoAction = createMutationAction(renameTodo, handler, { revalidateTag, updateTag }, {
+  idempotency: { store },
+  broadcast: hub.publish,
+});
+
+// app/api/invalidations/route.ts
+export const dynamic = "force-dynamic";
+export const GET = (request: Request) => hub.sseResponse(request, {
+  // Optional: only what this user may know about.
+  filter: (message) => message.invalidations.every((entry) => !entry.value.startsWith("admin:")),
+});
+```
+
+```tsx
+// app/live-refresh.tsx ("use client")
+import { subscribeToInvalidations } from "mutaflow/realtime";
+
+export function LiveRefresh() {
+  const router = useRouter();
+
+  useEffect(() => subscribeToInvalidations({
+    url: "/api/invalidations",
+    events, // this browser's event store: its own mutations are skipped
+    onInvalidate: () => router.refresh(),
+    onReset: () => router.refresh(),
+  }), [router]);
+
+  return null;
+}
+```
+
+- `broadcast` is called once per mutation that succeeded and invalidated something: not for failures, and not again for a retry answered from the idempotency store. A broadcast that throws is logged; the answer does not change.
+- Each message carries `action`, `invalidations`, `mutationId` and `at`. `subscribeToInvalidations` skips messages whose mutation id is one of this browser's runs, and calls `onInvalidate(invalidations, message)` for the others, e.g. to refresh only when a tag on screen changed.
+- The stream sends an `id` with every message. A browser that reconnects sends `Last-Event-ID` and gets the messages it missed; when they are no longer kept (`replay`, default 100), it gets a `reset` event: refresh everything.
+- Several server instances: pass a transport that reaches all of them. `createRedisInvalidationTransport(client, subscribe)` from `mutaflow/redis` uses Redis pub/sub; give it a connection of its own for subscribing (see `RedisSubscribe` for ioredis and node-redis).
+
+```ts
+import Redis from "ioredis";
+import { createRedisInvalidationTransport } from "mutaflow/redis";
+
+const redis = new Redis(process.env.REDIS_URL);
+const subscriber = new Redis(process.env.REDIS_URL);
+
+export const hub = createInvalidationHub({
+  transport: createRedisInvalidationTransport(redis, (channel, listener) => {
+    const onMessage = (from: string, text: string) => { if (from === channel) listener(text); };
+    subscriber.on("message", onMessage);
+    void subscriber.subscribe(channel);
+    return () => { subscriber.off("message", onMessage); void subscriber.unsubscribe(channel); };
+  }),
+});
+```
+
 ## Several Tabs
 
 `createTabSync` shares the mutation events of a tab with the other tabs of the site over a `BroadcastChannel`. Their runs show in `useMutationState`, devtools and `getMutationState`: "Paying…" shows in every tab that has the order open, not only the one where the user clicked.
@@ -803,6 +867,7 @@ Mutaflow centralizes that behavior in flow definitions and gives you a more insp
 - `mutaflow/outbox`: keeps mutations across reloads and lost connections
 - `mutaflow/tabs`: shares mutation state between browser tabs
 - `mutaflow/saga`: mutations of several steps, with compensations and progress kept per mutation id
+- `mutaflow/realtime`: sends the invalidations of mutations to other users' browsers over Server-Sent Events
 - `mutaflow/http`: mutations over HTTP, for React Router 7, TanStack Start and other `Request`/`Response` servers
 
 ## Ecosystem

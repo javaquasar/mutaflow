@@ -17,7 +17,7 @@
   "scripts": {
     "build": "npm run build --workspace mutaflow && npm run build --workspace @mutaflow/devtools && npm run build --workspace @mutaflow/testkit",
     "typecheck": "npm run typecheck --workspace mutaflow && npm run build --workspace mutaflow && npm run typecheck --workspace @mutaflow/devtools && npm run typecheck --workspace @mutaflow/testkit && npm run build --workspace @mutaflow/devtools && npm run build --workspace @mutaflow/testkit && npm run typecheck:types",
-    "test": "npm run build && node scripts/run-tests.mjs && node --test tests/core.test.mjs tests/next.test.mjs tests/redis.test.mjs tests/outbox.test.mjs tests/tabs.test.mjs tests/conflicts.test.mjs tests/coverage.test.mjs tests/replay.test.mjs tests/http.test.mjs tests/temp-ids.test.mjs tests/layers.test.mjs tests/merge.test.mjs tests/coalesce-batch.test.mjs tests/saga.test.mjs tests/guards.test.mjs",
+    "test": "npm run build && node scripts/run-tests.mjs && node --test tests/core.test.mjs tests/next.test.mjs tests/redis.test.mjs tests/outbox.test.mjs tests/tabs.test.mjs tests/conflicts.test.mjs tests/coverage.test.mjs tests/replay.test.mjs tests/http.test.mjs tests/temp-ids.test.mjs tests/layers.test.mjs tests/merge.test.mjs tests/coalesce-batch.test.mjs tests/saga.test.mjs tests/guards.test.mjs tests/realtime.test.mjs",
     "test:security": "npm run build && node --test tests/security.test.mjs",
     "test:redis": "npm run build && node --test tests/redis.test.mjs",
     "audit:deps": "npm audit --audit-level=moderate && npm audit signatures",

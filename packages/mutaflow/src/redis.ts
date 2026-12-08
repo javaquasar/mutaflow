@@ -1,4 +1,5 @@
 import type { RateLimiter } from "./next/server/guards.js";
+import type { InvalidationMessage, InvalidationTransport } from "./realtime.js";
 import type { SagaState, SagaStore } from "./saga.js";
 import type { IdempotencyRecord, IdempotencyStore } from "./next/server/idempotency.js";
 
@@ -247,6 +248,68 @@ export function createRedisRateLimiter(client: RedisClientLike, options: { prefi
         remaining: Math.max(0, limit - count),
         retryAfterMs: Math.max(0, replyNumber(reply[1])),
       };
+    },
+  };
+}
+
+/**
+ * Subscribes a Redis connection to a channel; returns a function that
+ * unsubscribes. A connection in subscribe mode sends no other commands, so
+ * use a connection of its own:
+ *
+ * ```ts
+ * // ioredis
+ * const subscriber = new Redis(redisUrl);
+ * const subscribe: RedisSubscribe = (channel, listener) => {
+ *   const onMessage = (from: string, text: string) => { if (from === channel) listener(text); };
+ *   subscriber.on("message", onMessage);
+ *   void subscriber.subscribe(channel);
+ *   return () => { subscriber.off("message", onMessage); void subscriber.unsubscribe(channel); };
+ * };
+ *
+ * // node-redis
+ * const subscriber = client.duplicate();
+ * await subscriber.connect();
+ * const subscribe: RedisSubscribe = (channel, listener) => {
+ *   void subscriber.subscribe(channel, listener);
+ *   return () => void subscriber.unsubscribe(channel, listener);
+ * };
+ * ```
+ */
+export type RedisSubscribe = (channel: string, listener: (text: string) => void) => () => void;
+
+/**
+ * Carries the invalidations of `createInvalidationHub` (`mutaflow/realtime`)
+ * between server instances with Redis pub/sub: `PUBLISH` on one instance,
+ * every subscribed instance streams the message to its browsers.
+ */
+export function createRedisInvalidationTransport(
+  client: RedisClientLike,
+  subscribe: RedisSubscribe,
+  options: { channel?: string; serializer?: RedisSerializer } = {},
+): InvalidationTransport {
+  const command = toCommand(client);
+  const channel = options.channel ?? "mutaflow:invalidations";
+  const serializer = options.serializer ?? JSON;
+
+  return {
+    async publish(message) {
+      await command(["PUBLISH", channel, serializer.stringify(message)]);
+    },
+    subscribe(listener) {
+      return subscribe(channel, (text) => {
+        let message: InvalidationMessage;
+
+        try {
+          message = serializer.parse(text) as InvalidationMessage;
+        } catch {
+          return;
+        }
+
+        if (message && typeof message.id === "string" && Array.isArray(message.invalidations)) {
+          listener(message);
+        }
+      });
     },
   };
 }

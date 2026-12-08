@@ -65,6 +65,10 @@
     "./saga": {
       "types": "./dist/saga.d.ts",
       "import": "./dist/saga.js"
+    },
+    "./realtime": {
+      "types": "./dist/realtime.d.ts",
+      "import": "./dist/realtime.js"
     }
   },
   "files": [

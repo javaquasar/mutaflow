@@ -705,6 +705,11 @@ type FlowContractActionOptions<TInput = any> = ApplyFlowContractOptions & {
         write: (entry: AuditEntry) => void | Promise<void>;
         input?: (input: TInput) => unknown;
     };
+    broadcast?: (message: {
+        action: string;
+        invalidations: InvalidateEntry[];
+        mutationId?: string;
+    }) => void | Promise<void>;
 };
 type IdempotencyOptions<TInput = unknown> = {
     store: IdempotencyStore;
@@ -943,7 +948,12 @@ type RedisSerializer = {
     stringify(value: unknown): string;
     parse(text: string): unknown;
 };
+type RedisSubscribe = (channel: string, listener: (text: string) => void) => () => void;
 function createRedisIdempotencyStore(client: RedisClientLike, options?: RedisIdempotencyStoreOptions): IdempotencyStore;
+function createRedisInvalidationTransport(client: RedisClientLike, subscribe: RedisSubscribe, options?: {
+    channel?: string;
+    serializer?: RedisSerializer;
+}): InvalidationTransport;
 function createRedisRateLimiter(client: RedisClientLike, options?: {
     prefix?: string;
 }): RateLimiter;
@@ -1149,4 +1159,54 @@ function createMemorySagaStore(): SagaStore & {
 };
 function createSagaRunner<TInput, TResult>(saga: SagaDefinition<TInput, TResult>, options?: SagaRunnerOptions): SagaRunner<TInput, TResult>;
 function defineSaga<TInput, TResult>(definition: SagaDefinition<TInput, TResult>): SagaDefinition<TInput, TResult>;
+```
+
+## mutaflow/realtime
+
+```ts
+type EventSourceLike = {
+    addEventListener(type: string, listener: (event: {
+        data: string;
+        lastEventId?: string;
+    }) => void): void;
+    close(): void;
+};
+type InvalidationHub = {
+    publish(message: Omit<InvalidationMessage, "id" | "at"> & {
+        id?: string;
+        at?: number;
+    }): Promise<void>;
+    subscribe(listener: (message: InvalidationMessage) => void): () => void;
+    sseResponse(request: Request, options?: SseOptions): Response;
+    close(): void;
+};
+type InvalidationHubOptions = {
+    transport?: InvalidationTransport;
+    replay?: number;
+};
+type InvalidationMessage = {
+    id: string;
+    action: string;
+    invalidations: InvalidateEntry[];
+    mutationId?: string;
+    at: number;
+};
+type InvalidationSubscriptionOptions = {
+    url: string;
+    onInvalidate: (invalidations: InvalidateEntry[], message: InvalidationMessage) => void;
+    onReset?: () => void;
+    events?: MutationEventStore;
+    createEventSource?: (url: string) => EventSourceLike;
+};
+type InvalidationTransport = {
+    publish(message: InvalidationMessage): void | Promise<void>;
+    subscribe(listener: (message: InvalidationMessage) => void): () => void;
+};
+type SseOptions = {
+    filter?: (message: InvalidationMessage) => boolean;
+    heartbeatMs?: number;
+};
+function createInvalidationHub(options?: InvalidationHubOptions): InvalidationHub;
+function createLocalInvalidationTransport(): InvalidationTransport;
+function subscribeToInvalidations(options: InvalidationSubscriptionOptions): () => void;
 ```
