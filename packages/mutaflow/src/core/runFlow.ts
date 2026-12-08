@@ -1,3 +1,4 @@
+import { getInstalledFaultInjector } from "./faults.js";
 import { resolveFlowAction } from "./action.js";
 import { isFlowActionError, unwrapActionResult } from "./actionFailure.js";
 import {
@@ -659,13 +660,17 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
             contextFor(attempt),
             // A returned `actionFailure(...)` becomes a thrown FlowActionError here,
             // so middleware and the rest of the run see it as a failure.
-            async () => unwrapActionResult(await action(input, {
-              flowId,
-              mutationId,
-              ...traceContext(),
-              attempt,
-              signal: controller.signal,
-            })),
+            async () => {
+              const callAction = () => action(input, {
+                flowId,
+                mutationId,
+                ...traceContext(),
+                attempt,
+                signal: controller.signal,
+              });
+              const faults = options.faults ?? getInstalledFaultInjector();
+              return unwrapActionResult(await (faults ? faults.call(getFlowName(flow), callAction, controller.signal) : callAction()));
+            },
           );
           break;
         } catch (error) {

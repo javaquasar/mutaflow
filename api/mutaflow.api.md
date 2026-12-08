@@ -49,6 +49,33 @@ type ErrorContext<TInput> = {
     input: TInput;
     error: unknown;
 };
+type Fault = {
+    latencyMs?: number;
+    offline?: boolean;
+    serverError?: number;
+    lostResponse?: boolean;
+    conflict?: boolean | {
+        currentVersion: string | number | null;
+        current?: unknown;
+    };
+    probability?: number;
+    times?: number;
+};
+type FaultInjector = {
+    set(flowName: string, fault: Fault): void;
+    remove(flowName: string): void;
+    clear(): void;
+    get(flowName: string): Fault | undefined;
+    list(): Array<{
+        flowName: string;
+        fault: Fault;
+    }>;
+    subscribe(listener: () => void): () => void;
+    call<T>(flowName: string, action: () => Promise<T>, signal?: AbortSignal): Promise<T | ActionFailure<any>>;
+};
+type FaultInjectorOptions = {
+    random?: () => number;
+};
 type FieldConflict = {
     path: string;
     base: unknown;
@@ -184,6 +211,7 @@ type FlowRunOptions<TMeta extends FlowMeta = FlowMeta> = {
     outbox?: FlowRunJournal;
     undoDelayMs?: number;
     ids?: IdRegistry;
+    faults?: FaultInjector;
 };
 type FlowRunResult<TResult, TMeta extends FlowMeta = FlowMeta> = {
     flowId: string;
@@ -244,6 +272,11 @@ type IdRegistry = {
     rewriteKnown<T>(value: T): T;
     subscribe(listener: (tempId: string, realId: string) => void): () => void;
 };
+class InjectedFaultError extends Error {
+    readonly fault: "offline" | "server-error" | "lost-response";
+    readonly status?: number;
+    constructor(fault: InjectedFaultError["fault"], message: string, status?: number);
+}
 type InvalidateEntry = {
     kind: "tag";
     value: string;
@@ -458,6 +491,7 @@ type UseFlowOptions<TMeta extends FlowMeta = FlowMeta> = {
     generateFlowId?: () => string;
     meta?: Partial<TMeta> & FlowMeta;
     outbox?: FlowRunJournal;
+    faults?: FaultInjector;
 };
 type UseFlowResult<TInput, TResult, TMeta extends FlowMeta = FlowMeta> = {
     run: (input: TInput, options?: UseFlowRunOptions<TMeta>) => Promise<FlowRunResult<TResult, TMeta>>;
@@ -485,6 +519,7 @@ type UseOptimisticFlowResult<TInput, TResult, TState, TMeta extends FlowMeta = F
 };
 function actionFailure<TInput = unknown>(init?: ActionFailureInit<TInput>): ActionFailure<TInput>;
 function conflictFailure<TInput = unknown, TCurrent = unknown>(conflict: MutationConflict<TCurrent>, init?: Omit<ActionFailureInit<TInput>, "conflict" | "code">): ActionFailure<TInput>;
+function createFaultInjector(options?: FaultInjectorOptions): FaultInjector;
 function createFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta, TState = any, TReconcileState = TState>(config: FlowConfig<TInput, TResult, TMeta, TState, TReconcileState>): FlowDefinition<TInput, TResult, TMeta, TState>;
 function createIdRegistry(): IdRegistry;
 function createMutationEventStore(options?: MutationEventStoreOptions): MutationEventStore;
@@ -501,7 +536,9 @@ function formParser<TOutput>(schema: StandardSchemaLike<TOutput>, options?: {
 }): (formData: FormData) => Promise<TOutput>;
 function getConflict<TCurrent = unknown>(error: unknown): MutationConflict<TCurrent> | undefined;
 function getFlowName<TInput, TResult, TMeta extends FlowMeta>(flow: FlowDefinition<TInput, TResult, TMeta>): string;
+function getInstalledFaultInjector(): FaultInjector | undefined;
 function getMutationState<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(events: readonly MutationEvent[], flow: FlowDefinition<TInput, TResult, TMeta, any>, filter?: MutationStateFilter<TInput>, now?: number): MutationState<TInput, TResult>;
+function installFaultInjector(injector: FaultInjector): () => void;
 function isActionFailure(value: unknown): value is ActionFailure<any>;
 function isDependencyError(error: unknown): error is DependencyError;
 function isFlowActionAdapter<TInput, TResult>(action: FlowConfig<TInput, TResult>["action"]): action is FlowActionAdapter<TInput, TResult | ActionFailure<any>>;

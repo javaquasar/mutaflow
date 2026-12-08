@@ -1,4 +1,5 @@
 import type { IdRegistry } from "./core/tempIds.js";
+import type { FaultInjector } from "./core/faults.js";
 import type { ActionFailure } from "./core/actionFailure.js";
 
 export type FlowStage =
@@ -485,6 +486,8 @@ export type FlowRunOptions<TMeta extends FlowMeta = FlowMeta> = {
   undoDelayMs?: number;
   /** The registry of temporary ids. Default: the shared one `createTempId` uses. */
   ids?: IdRegistry;
+  /** Injects faults into the action for development (`createFaultInjector`). Default: the one `installFaultInjector` installed. */
+  faults?: FaultInjector;
 };
 
 export type FlowRunStatus = "success" | "error" | "cancelled";
@@ -539,6 +542,8 @@ export type UseFlowOptions<TMeta extends FlowMeta = FlowMeta> = {
   meta?: Partial<TMeta> & FlowMeta;
   /** Keeps runs until the server answers; see `createMutationOutbox` in `mutaflow/outbox`. */
   outbox?: FlowRunJournal;
+  /** Injects faults for development; see `createFaultInjector`. */
+  faults?: FaultInjector;
 };
 
 /** Options for `useOptimisticFlow`: the optimistic state lives in React, so there is no `store`. */

@@ -728,6 +728,22 @@ const result = await fuzzRaces({
 expectNoRaces(result);
 ```
 
+## Fault Injection
+
+`createFaultInjector()` makes the actions of a flow slow, offline, failing with a 5xx, losing their answer after the server saved the change, or answering with a conflict, to see how the screen behaves before users do. Install it in development; `@mutaflow/devtools` has a panel to set faults per flow and a time travel panel to step through the runs afterwards:
+
+```ts
+import { createFaultInjector, installFaultInjector } from "mutaflow";
+
+export const faults = createFaultInjector();
+if (process.env.NODE_ENV === "development") installFaultInjector(faults);
+
+faults.set("renameTodo", { latencyMs: 2000, lostResponse: true });
+faults.set("*", { offline: true, probability: 0.2 });
+```
+
+Offline, 5xx and lost answers fail with `InjectedFaultError` (retried, and queued by an outbox); a conflict fault is a `"conflict"` answer. See the devtools README for every option.
+
 ## Other Frameworks: HTTP
 
 `mutaflow/http` runs a mutation behind any route that answers a Web `Request` with a `Response`: React Router 7 actions and resource routes, TanStack Start server routes, Remix, Hono, or a Next.js route handler. The server half validates the input, checks the precondition, runs the handler once per mutation id and applies the contract, as `createMutationAction` does:

@@ -25,6 +25,15 @@ export { defineResource } from "./core/resource.js";
 export { createMutationEventStore } from "./core/events.js";
 export { reviveMutationError, serializeMutationEvent } from "./core/serialize.js";
 export { createRecording, parseRecording } from "./core/recording.js";
+export {
+  createFaultInjector,
+  getInstalledFaultInjector,
+  installFaultInjector,
+  InjectedFaultError,
+  type Fault,
+  type FaultInjector,
+  type FaultInjectorOptions,
+} from "./core/faults.js";
 export type { CreateRecordingOptions, MutationRecording } from "./core/recording.js";
 export { FlowFormValidationError, formDataToObject, formParser, isFlowFormValidationError, issuesToFormErrors } from "./core/form.js";
 export type { FormFieldErrors, StandardSchemaIssue, StandardSchemaLike, StandardSchemaResult } from "./core/form.js";

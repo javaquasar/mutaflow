@@ -96,6 +96,7 @@ export function useFlowController<TInput, TResult, TMeta extends FlowMeta = Flow
         flowId,
         retries: runOptions.retries ?? options.retries,
         ...(options.outbox ? { outbox: options.outbox } : {}),
+        ...(options.faults ? { faults: options.faults } : {}),
         signal: controller.signal,
         meta: runOptions.meta ?? options.meta,
       });
