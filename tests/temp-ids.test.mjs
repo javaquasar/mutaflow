@@ -267,6 +267,8 @@ test("useResolvedId re-renders a link when the real id arrives", async () => {
   const dom = new JSDOM("<!doctype html><html><body></body></html>");
   globalThis.window = dom.window;
   globalThis.document = dom.window.document;
+  // Node 20 has no global navigator; react-dom reads it.
+  if (!globalThis.navigator) Object.defineProperty(globalThis, "navigator", { value: dom.window.navigator, configurable: true });
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   const React = (await import("react")).default;
   const { act } = await import("react");
