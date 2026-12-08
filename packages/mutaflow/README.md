@@ -912,4 +912,4 @@ Mutaflow centralizes that behavior in flow definitions and gives you a more insp
 
 ## Status
 
-`v0.5` is the early-adopter release line. `defineMutation` is experimental: its API may still change in a minor release. See the [changelog](https://github.com/javaquasar/mutaflow/blob/main/CHANGELOG.md) for what changed in each release.
+`v0.6` is the early-adopter release line. `defineMutation` is experimental: its API may still change in a minor release. See the [changelog](https://github.com/javaquasar/mutaflow/blob/main/CHANGELOG.md) for what changed in each release.

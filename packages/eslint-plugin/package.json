@@ -1,6 +1,6 @@
 {
   "name": "@mutaflow/eslint-plugin",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "ESLint rules for Mutaflow: contracts on server actions, idempotent writes, registry tags and stable flow names",
   "license": "MIT",
   "repository": {
