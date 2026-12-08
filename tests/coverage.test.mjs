@@ -131,3 +131,17 @@ test("the failure message lists every problem and the matrix", () => {
     return true;
   });
 });
+
+test("the Markdown table escapes pipes and backslashes in names", () => {
+  const report = checkContractCoverage({
+    reads: { ["a|b " + "\\"]: [{ kind: "tag", value: "x" }] },
+    mutations: [{ name: String.raw`save\|it`, contract: { invalidate: [{ kind: "tag", value: "x" }] }, input: {}, result: {} }],
+  });
+
+  // A backslash before a pipe is escaped too, so the pipe stays escaped.
+  assert.equal(report.toMarkdown(), [
+    String.raw`| Read | save\\\|it |`,
+    "|---|:-:|",
+    String.raw`| a\|b \\ | ✓ |`,
+  ].join("\n"));
+});

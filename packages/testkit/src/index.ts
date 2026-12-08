@@ -672,7 +672,8 @@ export function checkContractCoverage(options: {
     unusedInvalidations,
     silentMutations,
     toMarkdown() {
-      const escape = (text: string) => text.replace(/\|/g, "\\|");
+      // Backslashes first, so a name ending in "\" cannot undo the escape of a "|".
+      const escape = (text: string) => text.replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
       const header = `| Read | ${mutations.map((mutation) => escape(mutation.name)).join(" | ")} |`;
       const divider = `|---|${mutations.map(() => ":-:").join("|")}|`;
       const rows = reads.map((read) =>
