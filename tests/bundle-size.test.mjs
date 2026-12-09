@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-import { measure, SCENARIOS } from "../scripts/bundle-size.mjs";
+import { bundleWithRollup, currentReadmeTable, measure, readmeTable, SCENARIOS } from "../scripts/bundle-size.mjs";
 
 const budgets = JSON.parse(readFileSync(new URL("../scripts/bundle-budget.json", import.meta.url), "utf8"));
 const packages = ["mutaflow", "devtools", "testkit", "eslint-plugin"];
@@ -44,4 +44,25 @@ test("a small import is a fraction of the whole package", async () => {
 
   assert.ok(core.gzip < everything.gzip * 0.7, `core ${core.gzip} B vs everything ${everything.gzip} B`);
   assert.ok(core.gzip <= budgets[SCENARIOS[0].name]);
+});
+
+test("Rollup (Vite's production bundler) leaves out the same modules", async () => {
+  for (const scenario of SCENARIOS.filter((item) => item.excludes.length > 0)) {
+    const text = await bundleWithRollup(scenario);
+    for (const marker of scenario.excludes) {
+      assert.ok(!text.includes(marker), `${scenario.name} contains "${marker}" with Rollup`);
+    }
+  }
+
+  // And the markers are there when the modules are imported, so this could fail.
+  const everything = await bundleWithRollup({ code: `export * from "mutaflow"; export * from "mutaflow/next"; export * from "mutaflow/outbox";` });
+  for (const marker of new Set(SCENARIOS.flatMap((scenario) => scenario.excludes))) {
+    assert.ok(everything.includes(marker), `"${marker}" is not in the Rollup bundle of everything`);
+  }
+});
+
+test("the size table in the README is the measured one (npm run size -- --readme)", async () => {
+  const sizes = new Map();
+  for (const scenario of SCENARIOS.filter((item) => item.readme)) sizes.set(scenario.name, (await measure(scenario)).gzip);
+  assert.equal(currentReadmeTable(), readmeTable(sizes), "run npm run size -- --readme");
 });

@@ -890,17 +890,20 @@ function Todos() {
 
 The packages are ESM with `sideEffects: false`, and each feature is its own module, so an app pays only for what it imports. Measured minified and gzipped, with React as a peer:
 
+<!-- size-table:start (npm run size -- --readme) -->
 | Import | gzip |
 |---|---|
-| `createFlow`, `runFlow` | 5.5 kB |
-| `useFlow`, `createResourceStore`, `useResource` | 6.7 kB |
-| `useOptimisticFlow` | 6.3 kB |
+| `createFlow`, `runFlow` | 5.7 kB |
+| `useFlow`, `createResourceStore`, `useResource` | 6.9 kB |
+| `useOptimisticFlow` | 6.5 kB |
 | `defineMutation`, `createServerActionAdapter` (`mutaflow/next`) | 1.6 kB |
-| `createMutationOutbox`, IndexedDB storage | 7.2 kB |
+| `createMutationOutbox`, IndexedDB storage | 7.4 kB |
 | `createQueryCacheStore` (`mutaflow/query`) | 1.4 kB |
-| everything in `mutaflow` | 9.9 kB |
+| `MutaflowDevtools` overlay (`@mutaflow/devtools`) | 6.5 kB |
+| everything in `mutaflow` | 10.2 kB |
+<!-- size-table:end -->
 
-CI bundles each of these and fails when one grows past its budget (`scripts/bundle-budget.json`) or pulls in a module it does not import, such as record and replay or three-way merge. Run `npm run size` to see the numbers.
+The table is generated (`npm run size -- --readme`), and CI fails when it is out of date. CI also fails when an import grows past its budget (`scripts/bundle-budget.json`), or pulls in a module it does not import, such as record and replay or three-way merge, with esbuild or with Rollup. Run `npm run size` to see the numbers.
 
 ## Why Mutaflow
 
