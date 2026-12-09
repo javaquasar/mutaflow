@@ -130,3 +130,31 @@ test("the devtools tabs show the runs", async ({ page }) => {
   await page.getByRole("tab", { name: "Time travel" }).click();
   await expect(page.getByTestId("time-travel-step")).toContainText("of");
 });
+
+test("the guide walks through the steps, sets the network a step needs and shows its code", async ({ page }) => {
+  const step = page.getByTestId("guide-step");
+  await expect(step).toContainText("1. Instant, and in order");
+  await page.getByRole("button", { name: "Show the code" }).click();
+  await expect(page.locator(".mf-code")).toContainText('concurrency: { mode: "queue"');
+
+  await page.getByRole("tab", { name: "Step 3: Go offline" }).click();
+  await expect(step).toContainText("Go offline");
+  await page.getByRole("button", { name: "Go offline" }).click();
+  await expect(page.getByRole("button", { name: "Offline", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".mf-code")).toContainText("createMutationOutbox");
+
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect(step).toContainText("4. Lose an answer");
+});
+
+test("reset starts the demo over", async ({ page }) => {
+  await page.getByRole("button", { name: "Offline", exact: true }).click();
+  await page.getByLabel("Done: Buy oat milk").check();
+  await expect(outbox(page)).toHaveText("1 change waiting in the outbox.");
+
+  await page.getByRole("button", { name: "Reset demo" }).first().click();
+  await expect(page.getByLabel("Done: Buy oat milk")).not.toBeChecked();
+  await expect(outbox(page)).toHaveText("All changes are saved.");
+  await expect(serverLog(page)).toHaveText("No requests yet.");
+  await expect(page.getByRole("button", { name: "Normal", exact: true })).toHaveAttribute("aria-pressed", "true");
+});

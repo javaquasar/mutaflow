@@ -4,6 +4,7 @@ import { useFlow, useMutationState, useOutbox, useResource } from "mutaflow/reac
 import { FaultInjectionPanel, MutaflowDevtools, MutationTimelinePanel, MutationTimeTravelPanel } from "@mutaflow/devtools";
 
 import { createDemo, todosKey, type ClientTodo, type Demo, type Todo } from "./flows";
+import { Guide } from "./Guide";
 
 type PendingConflict = { input: { id: string; done: boolean }; conflict: MutationConflict<Todo> };
 
@@ -17,7 +18,9 @@ const PRESETS: Array<{ label: string; fault: Fault | null; hint: string }> = [
 ];
 
 export function App() {
-  const demo = useMemo(createDemo, []);
+  // A new generation starts the demo over: list, server, outbox and events.
+  const [generation, setGeneration] = useState(0);
+  const demo = useMemo(createDemo, [generation]);
 
   useEffect(() => {
     // The outbox sends waiting changes every few seconds and when the browser goes online.
@@ -30,10 +33,10 @@ export function App() {
     };
   }, [demo]);
 
-  return <DemoApp demo={demo} />;
+  return <DemoApp key={generation} demo={demo} onReset={() => setGeneration((value) => value + 1)} />;
 }
 
-function DemoApp({ demo }: { demo: Demo }) {
+function DemoApp({ demo, onReset }: { demo: Demo; onReset: () => void }) {
   const { store, events, faults, outbox, flows, server } = demo;
   const options = { store, events, outbox, retries: 1 };
   const createTodo = useFlow(flows.createTodo, options);
@@ -90,10 +93,15 @@ function DemoApp({ demo }: { demo: Demo }) {
 
   return (
     <div className="mf-demo">
+      <Guide base={(import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? "/"} onPreset={preset} />
+
       <section className="mf-card">
         <div className="mf-row mf-between">
           <strong>Network</strong>
-          <span className="mf-muted">Faults go through <code>createFaultInjector</code>, as in development.</span>
+          <span className="mf-row">
+            <span className="mf-muted">Faults go through <code>createFaultInjector</code>, as in development.</span>
+            <button type="button" className="mf-link" onClick={onReset} title="Start over: the three todos, an empty server log and no events">Reset demo</button>
+          </span>
         </div>
         <div className="mf-presets" role="group" aria-label="Network">
           {PRESETS.map((item) => {
@@ -178,6 +186,10 @@ function DemoApp({ demo }: { demo: Demo }) {
       </div>
 
       <section className="mf-card mf-devtools">
+        <p className="mf-muted">
+          What the devtools record for each run. Errors and cancelled runs here are the faults you set and the deletes you undid;
+          the list above stayed correct through them. <button type="button" className="mf-link" onClick={onReset}>Reset demo</button> to start over.
+        </p>
         <div className="mf-tabs" role="tablist">
           {(["timeline", "faults", "time-travel"] as const).map((name) => (
             <button key={name} type="button" role="tab" aria-selected={tab === name} onClick={() => setTab(name)}>
@@ -191,7 +203,10 @@ function DemoApp({ demo }: { demo: Demo }) {
       </section>
 
       {/* The same panels as a floating overlay, as an app would add it in development. */}
-      <MutaflowDevtools store={events} faults={faults} outbox={outbox} storageKey="mutaflow-demo-devtools" />
+      {/* Hidden on narrow screens, where it would cover the panels above. */}
+      <div className="mf-overlay">
+        <MutaflowDevtools store={events} faults={faults} outbox={outbox} storageKey="mutaflow-demo-devtools" />
+      </div>
     </div>
   );
 }
