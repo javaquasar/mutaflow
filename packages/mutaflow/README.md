@@ -566,7 +566,7 @@ export const runCheckout = createSagaRunner(checkout, { store: createPostgresSag
 
 - `claim` is one `INSERT ... ON CONFLICT DO UPDATE ... WHERE expired` on the primary key, so of two requests with the same mutation id only one runs the mutation. The rate limit is one atomic upsert per call.
 - Any client with `query(text, values)` works: `pg`, PGlite, Neon, Vercel Postgres. For postgres.js pass `(text, values) => sql.unsafe(text, values)`. The package does not depend on a client.
-- Table names default to `mutaflow_idempotency`, `mutaflow_sagas` and `mutaflow_rate_limits`; pass `tables` to change them, with a schema if you like (`"app.idempotency"`). Expired rows are ignored; `prunePostgresStores(pool)` deletes them, e.g. from a cron job.
+- Table names default to `mutaflow_idempotency`, `mutaflow_sagas`, `mutaflow_rate_limits` and `mutaflow_invalidations` (realtime, below); pass `tables` to change them, with a schema if you like (`"app.idempotency"`). Expired rows are ignored; `prunePostgresStores(pool)` deletes them, e.g. from a cron job.
 - The stores pass `idempotencyStoreConformance` from `@mutaflow/testkit`, and CI checks them against Postgres 13 and 17.
 
 ## Realtime: Other Users' Changes
@@ -632,6 +632,26 @@ export const hub = createInvalidationHub({
   }),
 });
 ```
+
+Or without Redis, with Postgres LISTEN/NOTIFY: `createPostgresInvalidationTransport(pool, listenerClient)` from `mutaflow/postgres`, where `listenerClient` is one `pg.Client` kept open.
+
+### On Serverless Hosts
+
+A serverless function cannot keep a stream open, and its instances share no memory. There the browser polls, or listens to a hosted service:
+
+```ts
+// Every instance writes invalidations to a table; browsers ask for what is new.
+export const hub = createInvalidationHub({ log: createPostgresInvalidationLog(pool) });
+export const GET = (request: Request) => hub.pollResponse(request); // app/api/invalidations/route.ts
+
+// In the browser:
+subscribeToInvalidations({ source: pollingSource("/api/invalidations", { intervalMs: 5000 }), events, onInvalidate: () => router.refresh() });
+```
+
+- `pollingSource` asks every `intervalMs`, pauses while the page is hidden, and keeps going after failed polls. Its first answer only sets the cursor. `prunePostgresStores` deletes invalidations older than an hour; a browser away longer gets `onReset`. `createMemoryInvalidationLog()` does the same in one process.
+- Hosted pub/sub: publish with `broadcast: (message) => pusher.trigger("invalidations", "invalidate", message)` (or Ably's `channel.publish`), and listen with `source: pusherSource(pusher.subscribe("invalidations"))` or `ablySource(ably.channels.get("invalidations"))`.
+- WebSockets: `hub.webSocket(socket)` on runtimes that accept them (Bun, Deno, Cloudflare, `ws`), with `source: webSocketSource(url)` in the browser. It reconnects and then calls `onReset`.
+- A message that arrives twice, by two routes or a replay, is applied once.
 
 ## Several Tabs
 

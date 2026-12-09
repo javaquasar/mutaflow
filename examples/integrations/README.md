@@ -6,5 +6,6 @@ Source files that show Mutaflow with the libraries and runtimes an app may alrea
 |---|---|---|
 | [src/tanstack-query.tsx](src/tanstack-query.tsx) | Flows over the TanStack Query cache: `createQueryCacheStore`, `queryTarget`, `invalidateQueriesOnSuccess` | `tests/query-adapters.test.mjs` |
 | [src/devtools.tsx](src/devtools.tsx) | The floating devtools with faults and the outbox: `MutaflowDevtools` | `tests/devtools-overlay.test.mjs` |
+| [src/realtime-serverless.ts](src/realtime-serverless.ts) | Realtime on serverless: polling a Postgres log, Pusher, LISTEN/NOTIFY | `tests/realtime-serverless.test.mjs` |
 | [src/postgres.ts](src/postgres.ts) | Idempotency, rate limits and sagas in Postgres: `mutaflow/postgres` | `tests/postgres.test.mjs` |
 | [src/swr.tsx](src/swr.tsx) | Flows over the SWR cache: `createSwrStore`, `useSwrStore`, `revalidateOnSuccess` | `tests/query-adapters.test.mjs` |

@@ -1,6 +1,6 @@
 /**
- * Postgres: idempotency results, saga progress and rate limits in tables of
- * the database the app already has, shared by every server instance, with
+ * Postgres: idempotency results, saga progress, rate limits and realtime
+ * invalidations in tables of the database the app already has, shared by every server instance, with
  * no Redis to run. The package does not depend on a Postgres client: pass
  * `pg` (a `Pool` or `Client`), PGlite, or any client with
  * `query(text, values)`; for `postgres` (postgres.js), pass
@@ -11,6 +11,7 @@
  */
 import type { IdempotencyRecord, IdempotencyStore } from "./next/server/idempotency.js";
 import type { RateLimiter } from "./next/server/guards.js";
+import type { InvalidationLog, InvalidationLogPage, InvalidationMessage, InvalidationTransport } from "./realtime.js";
 import type { SagaState, SagaStore } from "./saga.js";
 
 export type { IdempotencyRecord, IdempotencyStore } from "./next/server/idempotency.js";
@@ -34,6 +35,8 @@ export type PostgresTables = {
   sagas?: string;
   /** Default: `mutaflow_rate_limits`. */
   rateLimits?: string;
+  /** Default: `mutaflow_invalidations`. */
+  invalidations?: string;
 };
 
 type Query = (text: string, values?: unknown[]) => Promise<Row[]>;
@@ -65,13 +68,14 @@ function names(tables: PostgresTables = {}) {
     idempotency: table(tables.idempotency ?? "mutaflow_idempotency"),
     sagas: table(tables.sagas ?? "mutaflow_sagas"),
     rateLimits: table(tables.rateLimits ?? "mutaflow_rate_limits"),
+    invalidations: table(tables.invalidations ?? "mutaflow_invalidations"),
   };
 }
 
 /** The name of an index on a table: unqualified, as Postgres creates it in the table's schema. */
-function indexName(quotedTable: string): string {
+function indexName(quotedTable: string, column = "expires_at"): string {
   const last = quotedTable.split(".").at(-1)!;
-  return `${last.slice(0, -1)}_expires_at"`;
+  return `${last.slice(0, -1)}_${column}"`;
 }
 
 const later = (param: string) => `clock_timestamp() + (${param}::double precision * interval '1 millisecond')`;
@@ -91,6 +95,8 @@ export function postgresSchema(tables: PostgresTables = {}): string[] {
     `CREATE TABLE IF NOT EXISTS ${t.sagas} (key text PRIMARY KEY, state text NOT NULL, expires_at timestamptz NOT NULL)`,
     `CREATE INDEX IF NOT EXISTS ${indexName(t.sagas)} ON ${t.sagas} (expires_at)`,
     `CREATE TABLE IF NOT EXISTS ${t.rateLimits} (key text PRIMARY KEY, count integer NOT NULL, reset_at timestamptz NOT NULL)`,
+    `CREATE TABLE IF NOT EXISTS ${t.invalidations} (seq bigserial PRIMARY KEY, message text NOT NULL, created_at timestamptz NOT NULL DEFAULT clock_timestamp())`,
+    `CREATE INDEX IF NOT EXISTS ${indexName(t.invalidations, "created_at")} ON ${t.invalidations} (created_at)`,
   ];
 }
 
@@ -103,11 +109,21 @@ export async function ensurePostgresSchema(client: PostgresClientLike, tables: P
   }
 }
 
+export type PrunePostgresOptions = {
+  /** How long invalidations are kept for clients that poll. Default: one hour. */
+  invalidationsMaxAgeMs?: number;
+};
+
 /**
- * Deletes expired rows. Expired rows are ignored anyway; run this now and
- * then (a cron job) to keep the tables small. Returns how many it deleted.
+ * Deletes expired rows, and invalidations older than an hour. Expired rows
+ * are ignored anyway; run this now and then (a cron job) to keep the tables
+ * small. Returns how many it deleted.
  */
-export async function prunePostgresStores(client: PostgresClientLike, tables: PostgresTables = {}): Promise<number> {
+export async function prunePostgresStores(
+  client: PostgresClientLike,
+  tables: PostgresTables = {},
+  options: PrunePostgresOptions = {},
+): Promise<number> {
   const query = toQuery(client);
   const t = names(tables);
   let deleted = 0;
@@ -115,6 +131,11 @@ export async function prunePostgresStores(client: PostgresClientLike, tables: Po
   for (const [name, column] of [[t.idempotency, "expires_at"], [t.sagas, "expires_at"], [t.rateLimits, "reset_at"]] as const) {
     deleted += (await query(`DELETE FROM ${name} WHERE ${column} <= clock_timestamp() RETURNING 1 AS deleted`)).length;
   }
+
+  deleted += (await query(
+    `DELETE FROM ${t.invalidations} WHERE created_at <= ${later("$1")} RETURNING 1 AS deleted`,
+    [-(options.invalidationsMaxAgeMs ?? 60 * 60 * 1000)],
+  )).length;
 
   return deleted;
 }
@@ -272,6 +293,141 @@ export function createPostgresRateLimiter(client: PostgresClientLike, options: {
         allowed: count <= limit,
         remaining: Math.max(0, limit - count),
         retryAfterMs: Math.max(0, Number(row.retry_after_ms)),
+      };
+    },
+  };
+}
+
+export type PostgresInvalidationLogOptions = {
+  tables?: PostgresTables;
+};
+
+/**
+ * Realtime invalidations in a Postgres table, for clients that poll: pass it
+ * as `log` to `createInvalidationHub`, and serve `hub.pollResponse(request)`.
+ * Works on serverless hosts, where no instance keeps a stream open. Cursors
+ * are the row numbers; `prunePostgresStores` deletes rows older than an hour.
+ *
+ * ```ts
+ * const hub = createInvalidationHub({ log: createPostgresInvalidationLog(pool) });
+ * export const GET = (request: Request) => hub.pollResponse(request);
+ * ```
+ */
+export function createPostgresInvalidationLog(client: PostgresClientLike, options: PostgresInvalidationLogOptions = {}): InvalidationLog {
+  const query = toQuery(client);
+  const t = names(options.tables).invalidations;
+
+  return {
+    async append(message) {
+      await query(`INSERT INTO ${t} (message) VALUES ($1)`, [JSON.stringify(message)]);
+    },
+
+    async read(after, limit): Promise<InvalidationLogPage> {
+      const [bounds] = await query(`SELECT min(seq)::text AS first, max(seq)::text AS last FROM ${t}`);
+      const last = (bounds?.last as string | null) ?? "0";
+
+      if (after === undefined || !/^\d+$/.test(after)) {
+        return { messages: [], cursor: last, reset: after !== undefined };
+      }
+
+      const rows = await query(`SELECT seq::text AS seq, message FROM ${t} WHERE seq > $1::bigint ORDER BY seq LIMIT $2`, [after, limit]);
+      const first = bounds?.first as string | null;
+      // Rows right after the cursor were deleted: the client missed them.
+      // (A sequence may skip numbers after a rolled-back insert: then this resets for nothing, which only costs a refresh.)
+      const reset = typeof first === "string" && BigInt(first) > BigInt(after) + 1n;
+      const messages = rows.flatMap((row) => {
+        try {
+          return [JSON.parse(row.message as string) as InvalidationMessage];
+        } catch {
+          return [];
+        }
+      });
+
+      return { messages, cursor: (rows.at(-1)?.seq as string | undefined) ?? (BigInt(after) > BigInt(last) ? last : after), reset };
+    },
+  };
+}
+
+/** A connection to LISTEN on: a `pg` `Client` (not a `Pool`), or PGlite. */
+export type PostgresListenerLike =
+  | { listen(channel: string, callback: (payload: string) => void): Promise<() => Promise<void> | void> }
+  | {
+    query(text: string): Promise<unknown>;
+    on(event: "notification", listener: (notification: { channel: string; payload?: string }) => void): unknown;
+    removeListener(event: "notification", listener: (notification: { channel: string; payload?: string }) => void): unknown;
+  };
+
+export type PostgresInvalidationTransportOptions = {
+  /** The NOTIFY channel. Default: `mutaflow_invalidations`. */
+  channel?: string;
+};
+
+const CHANNEL = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * Carries invalidations between server instances with Postgres
+ * LISTEN/NOTIFY, for `createInvalidationHub({ transport })`: no Redis needed.
+ * `client` sends (any client, a pool too); `listener` is one connection kept
+ * open to LISTEN on, so this suits long-running servers. A message must stay
+ * under Postgres' 8000-byte NOTIFY limit.
+ *
+ * ```ts
+ * const listener = new pg.Client(process.env.DATABASE_URL);
+ * await listener.connect();
+ * const hub = createInvalidationHub({ transport: createPostgresInvalidationTransport(pool, listener) });
+ * ```
+ */
+export function createPostgresInvalidationTransport(
+  client: PostgresClientLike,
+  listener: PostgresListenerLike,
+  options: PostgresInvalidationTransportOptions = {},
+): InvalidationTransport {
+  const query = toQuery(client);
+  const channel = options.channel ?? "mutaflow_invalidations";
+  if (!CHANNEL.test(channel)) {
+    throw new TypeError(`createPostgresInvalidationTransport: "${channel}" is not a valid channel name.`);
+  }
+
+  const parse = (payload: string | undefined) => {
+    try {
+      return payload ? (JSON.parse(payload) as InvalidationMessage) : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  return {
+    async publish(message) {
+      await query("SELECT pg_notify($1, $2)", [channel, JSON.stringify(message)]);
+    },
+
+    subscribe(deliver) {
+      let stopped = false;
+      let stop: () => unknown = () => {};
+      const onPayload = (payload: string | undefined) => {
+        const message = parse(payload);
+        if (message && !stopped) deliver(message);
+      };
+
+      const ready = "listen" in listener
+        ? listener.listen(channel, onPayload).then((unlisten) => { stop = unlisten; })
+        : (async () => {
+          const onNotification = (notification: { channel: string; payload?: string }) => {
+            if (notification.channel === channel) onPayload(notification.payload);
+          };
+          listener.on("notification", onNotification);
+          await listener.query(`LISTEN "${channel}"`);
+          stop = async () => {
+            listener.removeListener("notification", onNotification);
+            await listener.query(`UNLISTEN "${channel}"`);
+          };
+        })();
+
+      ready.catch((error: unknown) => console.error("[mutaflow] LISTEN failed", error));
+
+      return () => {
+        stopped = true;
+        void ready.then(() => stop()).catch(() => {});
       };
     },
   };

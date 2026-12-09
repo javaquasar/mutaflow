@@ -43,7 +43,7 @@ for (const database of databases) {
     let db;
     let close;
     // Tables of this run, so runs against a shared server do not meet.
-    const tables = { idempotency: `it_idem_${run}`, sagas: `it_sagas_${run}`, rateLimits: `it_limits_${run}` };
+    const tables = { idempotency: `it_idem_${run}`, sagas: `it_sagas_${run}`, rateLimits: `it_limits_${run}`, invalidations: `it_inval_${run}` };
 
     before(async () => {
       ({ client: db, close } = await database.connect());
@@ -161,7 +161,7 @@ test("table names are checked, may have a schema, and postgres.js-style clients 
     await db.query("CREATE SCHEMA app");
     // postgres.js: `(text, values) => sql.unsafe(text, values)` resolves to the rows.
     const sql = async (text, values) => (await db.query(text, values)).rows;
-    const tables = { idempotency: "app.idem", sagas: "app.sagas", rateLimits: "app.limits" };
+    const tables = { idempotency: "app.idem", sagas: "app.sagas", rateLimits: "app.limits", invalidations: "app.inval" };
     await ensurePostgresSchema(sql, tables);
     const store = createPostgresIdempotencyStore(sql, { tables });
 
@@ -172,3 +172,31 @@ test("table names are checked, may have a schema, and postgres.js-style clients 
     await db.close();
   }
 });
+
+if (POSTGRES_URL) {
+  test("on a real server, LISTEN/NOTIFY reaches the other instance's listener connection", async () => {
+    const { default: pg } = await import("pg");
+    const { createInvalidationHub } = await import("../packages/mutaflow/dist/realtime.js");
+    const { createPostgresInvalidationTransport } = await import("../packages/mutaflow/dist/postgres.js");
+    const pool = new pg.Pool({ connectionString: POSTGRES_URL, max: 2 });
+    const listeners = [new pg.Client({ connectionString: POSTGRES_URL }), new pg.Client({ connectionString: POSTGRES_URL })];
+    await Promise.all(listeners.map((client) => client.connect()));
+    const channel = `it_channel_${run}`;
+    try {
+      const [hubA, hubB] = listeners.map((listener) => createInvalidationHub({ transport: createPostgresInvalidationTransport(pool, listener, { channel }) }));
+      const seen = [];
+      hubB.subscribe((message) => seen.push(message.action));
+      await sleep(100);
+
+      await hubA.publish({ action: "renameTodo", invalidations: [{ kind: "tag", value: "todos" }] });
+      for (let i = 0; i < 100 && seen.length === 0; i += 1) await sleep(10);
+      assert.deepEqual(seen, ["renameTodo"]);
+      hubA.close();
+      hubB.close();
+      await sleep(50);
+    } finally {
+      await Promise.all(listeners.map((client) => client.end()));
+      await pool.end();
+    }
+  });
+}

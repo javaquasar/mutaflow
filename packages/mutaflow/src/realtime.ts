@@ -31,6 +31,39 @@ export type InvalidationHubOptions = {
   transport?: InvalidationTransport;
   /** How many recent messages are kept to replay after a reconnect. Default: 100. */
   replay?: number;
+  /**
+   * Where published messages are also written, for clients that poll
+   * (`hub.pollResponse`, `pollingSource`): on serverless platforms, where a
+   * stream cannot stay open and instances do not share memory.
+   */
+  log?: InvalidationLog;
+};
+
+/** A page of the log: the messages after a cursor, and the cursor to ask from next. */
+export type InvalidationLogPage = {
+  messages: InvalidationMessage[];
+  /** Pass it as `after` next time. */
+  cursor: string;
+  /** True when messages after `after` are gone (pruned): refresh everything. */
+  reset: boolean;
+};
+
+/**
+ * Published messages in order, for polling: `createMemoryInvalidationLog`
+ * in one process, `createPostgresInvalidationLog` (mutaflow/postgres) across
+ * serverless instances.
+ */
+export type InvalidationLog = {
+  append(message: InvalidationMessage): void | Promise<void>;
+  /** The messages after `after`; without it, none, and the cursor of the newest. */
+  read(after: string | undefined, limit: number): InvalidationLogPage | Promise<InvalidationLogPage>;
+};
+
+export type PollOptions = {
+  /** Whether this client may see a message; others are left out (the cursor still moves past them). */
+  filter?: (message: InvalidationMessage) => boolean;
+  /** The most messages per answer. Default: 100. */
+  limit?: number;
 };
 
 export type SseOptions = {
@@ -55,8 +88,26 @@ export type InvalidationHub = {
    * missed, or a `reset` event when they are no longer kept.
    */
   sseResponse(request: Request, options?: SseOptions): Response;
+  /**
+   * Streams the messages over a WebSocket the runtime has accepted (Bun,
+   * Deno, Cloudflare, `ws`): one JSON text frame per message,
+   * `{ "type": "invalidate", "message": ... }`. Returns a function that stops.
+   */
+  webSocket(socket: WebSocketLike, options?: { filter?: (message: InvalidationMessage) => boolean }): () => void;
+  /**
+   * A JSON response with the messages after `?after=<cursor>`, from `log`:
+   * `{ messages, cursor, reset }`. For `pollingSource` in the browser:
+   * `export const GET = (request: Request) => hub.pollResponse(request)`.
+   */
+  pollResponse(request: Request, options?: PollOptions): Promise<Response>;
   /** Stops listening to the transport. */
   close(): void;
+};
+
+/** The part of a server-side WebSocket the hub uses. */
+export type WebSocketLike = {
+  send(data: string): void;
+  addEventListener(type: "close", listener: () => void): void;
 };
 
 function randomId() {
@@ -78,6 +129,40 @@ export function createLocalInvalidationTransport(): InvalidationTransport {
       return () => {
         listeners.delete(listener);
       };
+    },
+  };
+}
+
+/**
+ * Keeps the last `keep` messages (default 1000) in this process, for polling
+ * on one server. Cursors are message ids.
+ */
+export function createMemoryInvalidationLog(keep = 1000): InvalidationLog {
+  const messages: InvalidationMessage[] = [];
+  let dropped = false;
+
+  return {
+    append(message) {
+      messages.push(message);
+      if (messages.length > keep) {
+        messages.splice(0, messages.length - keep);
+        dropped = true;
+      }
+    },
+    read(after, limit) {
+      const newest = messages.at(-1)?.id ?? "";
+      if (!after) {
+        return { messages: [], cursor: newest, reset: false };
+      }
+
+      const index = messages.findIndex((message) => message.id === after);
+      if (index === -1) {
+        // An unknown cursor: either nothing was published yet here, or it was dropped.
+        return { messages: [], cursor: newest, reset: dropped || messages.length > 0 };
+      }
+
+      const page = messages.slice(index + 1, index + 1 + limit);
+      return { messages: page, cursor: page.at(-1)?.id ?? after, reset: false };
     },
   };
 }
@@ -120,7 +205,9 @@ export function createInvalidationHub(options: InvalidationHubOptions = {}): Inv
         return;
       }
 
-      await transport.publish({ ...message, id: message.id ?? randomId(), at: message.at ?? Date.now() });
+      const full = { ...message, id: message.id ?? randomId(), at: message.at ?? Date.now() };
+      await options.log?.append(full);
+      await transport.publish(full);
     },
 
     subscribe(listener) {
@@ -198,6 +285,36 @@ export function createInvalidationHub(options: InvalidationHubOptions = {}): Inv
       });
     },
 
+    webSocket(socket, socketOptions = {}) {
+      const unsubscribe = hub.subscribe((message) => {
+        if (socketOptions.filter && !socketOptions.filter(message)) return;
+        try {
+          socket.send(JSON.stringify({ type: "invalidate", message }));
+        } catch {
+          unsubscribe();
+        }
+      });
+      socket.addEventListener("close", unsubscribe);
+      return unsubscribe;
+    },
+
+    async pollResponse(request, pollOptions = {}) {
+      if (!options.log) {
+        throw new Error("createInvalidationHub: pollResponse needs a `log`.");
+      }
+
+      const after = new URL(request.url).searchParams.get("after") || undefined;
+      const page = await options.log.read(after, Math.min(pollOptions.limit ?? 100, 1000));
+      const body: InvalidationLogPage = {
+        ...page,
+        messages: pollOptions.filter ? page.messages.filter(pollOptions.filter) : page.messages,
+      };
+
+      return new Response(JSON.stringify(body), {
+        headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+      });
+    },
+
     close() {
       stop();
       listeners.clear();
@@ -213,9 +330,213 @@ export type EventSourceLike = {
   close(): void;
 };
 
+/**
+ * Where a browser gets messages from: Server-Sent Events (`eventSourceSource`),
+ * a WebSocket (`webSocketSource`), polling (`pollingSource`), or a hosted
+ * service (`pusherSource`, `ablySource`). `listen` delivers each message, and
+ * `onReset` when some were missed for good; it returns a function that stops.
+ */
+export type InvalidationSource = {
+  listen(onMessage: (message: InvalidationMessage) => void, onReset: () => void): () => void;
+};
+
+/** Parses a message that came as text; undefined when it is not one. */
+function parseMessage(data: unknown): InvalidationMessage | undefined {
+  let value = data;
+  if (typeof data === "string") {
+    try {
+      value = JSON.parse(data);
+    } catch {
+      return undefined;
+    }
+  }
+
+  const message = value as InvalidationMessage | null;
+  return message && typeof message === "object" && Array.isArray(message.invalidations) ? message : undefined;
+}
+
+/** Server-Sent Events from `hub.sseResponse`. Default: `new EventSource(url, { withCredentials: true })`. */
+export function eventSourceSource(url: string, createEventSource?: (url: string) => EventSourceLike): InvalidationSource {
+  return {
+    listen(onMessage, onReset) {
+      const source = (createEventSource ?? ((target) => new EventSource(target, { withCredentials: true }) as unknown as EventSourceLike))(url);
+      source.addEventListener("invalidate", (event) => {
+        const message = parseMessage(event.data);
+        if (message) onMessage(message);
+      });
+      source.addEventListener("reset", () => onReset());
+      return () => source.close();
+    },
+  };
+}
+
+/** The part of a browser `WebSocket` the client uses. */
+export type ClientWebSocketLike = {
+  addEventListener(type: "message", listener: (event: { data: unknown }) => void): void;
+  addEventListener(type: "close", listener: () => void): void;
+  close(): void;
+};
+
+export type WebSocketSourceOptions = {
+  /** Default: `new WebSocket(url)`. */
+  createWebSocket?: (url: string) => ClientWebSocketLike;
+  /** Wait before reconnecting after the socket closed. Default: 3000 ms. */
+  reconnectMs?: number;
+};
+
+/**
+ * A WebSocket served with `hub.webSocket(socket)`. It reconnects when the
+ * socket closes, and then reports a reset: messages sent meanwhile are lost.
+ */
+export function webSocketSource(url: string, options: WebSocketSourceOptions = {}): InvalidationSource {
+  return {
+    listen(onMessage, onReset) {
+      let stopped = false;
+      let socket: ClientWebSocketLike | undefined;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+
+      const connect = (reconnecting: boolean) => {
+        socket = (options.createWebSocket ?? ((target) => new WebSocket(target) as unknown as ClientWebSocketLike))(url);
+        if (reconnecting) onReset();
+        socket.addEventListener("message", (event) => {
+          // `{ type: "invalidate", message }` from hub.webSocket.
+          const frame = typeof event.data === "string" ? safeJson(event.data) : undefined;
+          const message = frame?.type === "invalidate" ? parseMessage(frame.message) : undefined;
+          if (message) onMessage(message);
+        });
+        socket.addEventListener("close", () => {
+          if (!stopped) timer = setTimeout(() => connect(true), options.reconnectMs ?? 3000);
+        });
+      };
+
+      connect(false);
+      return () => {
+        stopped = true;
+        clearTimeout(timer);
+        socket?.close();
+      };
+    },
+  };
+}
+
+function safeJson(text: string): { type?: unknown; message?: unknown } | undefined {
+  try {
+    return JSON.parse(text) as { type?: unknown; message?: unknown };
+  } catch {
+    return undefined;
+  }
+}
+
+export type PollingSourceOptions = {
+  /** How often to ask. Default: 5000 ms. Polls pause while the page is hidden. */
+  intervalMs?: number;
+  /** Default: the global `fetch`, with cookies. */
+  fetch?: (url: string, init?: RequestInit) => Promise<Response>;
+};
+
+/**
+ * Asks `hub.pollResponse` for new messages every `intervalMs`: works on any
+ * host, serverless included, with a log such as `createPostgresInvalidationLog`.
+ * The first answer only sets the cursor; failed polls are tried again later.
+ */
+export function pollingSource(url: string, options: PollingSourceOptions = {}): InvalidationSource {
+  return {
+    listen(onMessage, onReset) {
+      const doFetch = options.fetch ?? ((target: string, init?: RequestInit) => fetch(target, init));
+      let cursor: string | undefined;
+      let stopped = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const hidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
+
+      const poll = async () => {
+        if (stopped) return;
+        if (!hidden()) {
+          try {
+            const target = cursor === undefined ? url : `${url}${url.includes("?") ? "&" : "?"}after=${encodeURIComponent(cursor)}`;
+            const response = await doFetch(target, {
+              credentials: "include",
+              headers: { accept: "application/json" },
+            });
+            if (response.ok) {
+              const page = (await response.json()) as InvalidationLogPage;
+              if (!stopped) {
+                if (page.reset && cursor !== undefined) onReset();
+                if (cursor !== undefined) page.messages.forEach((message) => onMessage(message));
+                cursor = page.cursor;
+              }
+            }
+          } catch {
+            // Offline or the server is down: try again at the next tick.
+          }
+        }
+
+        if (!stopped) timer = setTimeout(() => void poll(), options.intervalMs ?? 5000);
+      };
+
+      void poll();
+      return () => {
+        stopped = true;
+        clearTimeout(timer);
+      };
+    },
+  };
+}
+
+/** The part of a Pusher (or Soketi) channel the client uses: `pusher.subscribe(name)`. */
+export type PusherChannelLike = {
+  bind(event: string, callback: (data: unknown) => void): unknown;
+  unbind(event: string, callback: (data: unknown) => void): unknown;
+};
+
+/**
+ * A Pusher channel. The server publishes with
+ * `broadcast: (message) => pusher.trigger("invalidations", "invalidate", message)`.
+ */
+export function pusherSource(channel: PusherChannelLike): InvalidationSource {
+  return {
+    listen(onMessage) {
+      const callback = (data: unknown) => {
+        const message = parseMessage(data);
+        if (message) onMessage(message);
+      };
+      channel.bind("invalidate", callback);
+      return () => {
+        channel.unbind("invalidate", callback);
+      };
+    },
+  };
+}
+
+/** The part of an Ably channel the client uses: `ably.channels.get(name)`. */
+export type AblyChannelLike = {
+  subscribe(event: string, listener: (message: { data?: unknown }) => void): unknown;
+  unsubscribe(event: string, listener: (message: { data?: unknown }) => void): unknown;
+};
+
+/**
+ * An Ably channel. The server publishes with
+ * `broadcast: (message) => ably.channels.get("invalidations").publish("invalidate", message)`.
+ */
+export function ablySource(channel: AblyChannelLike): InvalidationSource {
+  return {
+    listen(onMessage) {
+      const listener = (event: { data?: unknown }) => {
+        const message = parseMessage(event.data);
+        if (message) onMessage(message);
+      };
+      void channel.subscribe("invalidate", listener);
+      return () => {
+        void channel.unsubscribe("invalidate", listener);
+      };
+    },
+  };
+}
+
 export type InvalidationSubscriptionOptions = {
-  /** The URL of the stream (`hub.sseResponse`). */
-  url: string;
+  /** The URL of the stream (`hub.sseResponse`). Or pass `source`. */
+  url?: string;
+  /** Where messages come from instead of Server-Sent Events at `url`: `webSocketSource`, `pollingSource`, `pusherSource`, `ablySource`. */
+  source?: InvalidationSource;
   /** Called with the invalidations of other users' mutations: refresh what shows them. */
   onInvalidate: (invalidations: InvalidateEntry[], message: InvalidationMessage) => void;
   /** Called when messages were missed for good (a long disconnect): refresh everything. */
@@ -227,18 +548,25 @@ export type InvalidationSubscriptionOptions = {
 };
 
 /**
- * The browser side: listens to the stream and calls `onInvalidate` for the
+ * The browser side: listens for messages and calls `onInvalidate` for the
  * mutations of other users, e.g. with `router.refresh()`:
  *
  * ```ts
  * useEffect(() => subscribeToInvalidations({ url: "/api/invalidations", events, onInvalidate: () => router.refresh() }), [router]);
+ * // On serverless hosts: poll, or use a hosted service.
+ * useEffect(() => subscribeToInvalidations({ source: pollingSource("/api/invalidations"), events, onInvalidate: () => router.refresh() }), [router]);
  * ```
  *
- * Returns a function that closes the stream.
+ * Returns a function that stops listening.
  */
 export function subscribeToInvalidations(options: InvalidationSubscriptionOptions): () => void {
-  const source = (options.createEventSource ?? ((url) => new EventSource(url, { withCredentials: true }) as unknown as EventSourceLike))(options.url);
+  const source = options.source ?? (options.url !== undefined ? eventSourceSource(options.url, options.createEventSource) : undefined);
+  if (!source) {
+    throw new TypeError("subscribeToInvalidations: pass `url` or `source`.");
+  }
+
   const ownMutationIds = new Set<string>();
+  const seen = new Set<string>();
 
   // This browser's mutations: their invalidations are applied already.
   const isOwn = (mutationId: string | undefined) => {
@@ -257,23 +585,21 @@ export function subscribeToInvalidations(options: InvalidationSubscriptionOption
     return own;
   };
 
-  source.addEventListener("invalidate", (event) => {
-    let message: InvalidationMessage;
+  return source.listen(
+    (message) => {
+      // A message delivered twice (a replay, two transports) is applied once.
+      if (message.id) {
+        if (seen.has(message.id)) return;
+        seen.add(message.id);
+        if (seen.size > 1000) seen.delete(seen.values().next().value as string);
+      }
 
-    try {
-      message = JSON.parse(event.data) as InvalidationMessage;
-    } catch {
-      return;
-    }
+      if (isOwn(message.mutationId)) {
+        return;
+      }
 
-    if (!Array.isArray(message.invalidations) || isOwn(message.mutationId)) {
-      return;
-    }
-
-    options.onInvalidate(message.invalidations, message);
-  });
-
-  source.addEventListener("reset", () => options.onReset?.());
-
-  return () => source.close();
+      options.onInvalidate(message.invalidations, message);
+    },
+    () => options.onReset?.(),
+  );
 }
