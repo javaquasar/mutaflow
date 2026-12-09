@@ -285,3 +285,24 @@ test("a handler may return conflictFailure itself, from its conditional write", 
 
   assert.equal(result.conflict.currentVersion, 9);
 });
+
+test("createMutationHandler passes the handler the mutation id and trace context of the request", async () => {
+  const seen = [];
+  const plainRename = defineMutation({ name: "plainRename", input: renameSchema });
+  const handler = createMutationHandler(plainRename, async (input, context) => {
+    seen.push(context);
+    return { id: input.id, title: input.title, version: 1 };
+  });
+  const post = (headers) => handler(new Request("http://app.test/rename", {
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    body: JSON.stringify({ input: { id: "a", title: "Milk" } }),
+  }));
+
+  assert.equal((await post({ [MUTATION_ID_HEADER]: "m-1", traceparent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01" })).status, 200);
+  assert.equal((await post({})).status, 200);
+
+  assert.equal(seen[0].mutationId, "m-1");
+  assert.equal(seen[0].traceparent, "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01");
+  assert.equal(seen[1].mutationId, undefined);
+});

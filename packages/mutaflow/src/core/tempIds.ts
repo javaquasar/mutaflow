@@ -50,23 +50,49 @@ export type IdRegistry = {
   resolve(id: string): string;
   /** The state of a temporary id; undefined for ids no run creates. */
   status(id: string): TempIdStatus | undefined;
-  /** Called by a run that creates `tempId` when it starts. */
+  /**
+   * Called by a run that creates `tempId` when it starts.
+   *
+   * @deprecated since 0.8: use create, resolve, status and subscribe; runs and the outbox call this one. It leaves the public IdRegistry type in 1.0.
+   */
   begin(tempId: string): void;
-  /** Called with the real id when the server created it. */
+  /**
+   * Called with the real id when the server created it.
+   *
+   * @deprecated since 0.8: use create, resolve, status and subscribe; runs and the outbox call this one. It leaves the public IdRegistry type in 1.0.
+   */
   settle(tempId: string, realId: string): void;
-  /** Called when the run that creates `tempId` failed or was cancelled. */
+  /**
+   * Called when the run that creates `tempId` failed or was cancelled.
+   *
+   * @deprecated since 0.8: use create, resolve, status and subscribe; runs and the outbox call this one. It leaves the public IdRegistry type in 1.0.
+   */
   fail(tempId: string, error: unknown): void;
-  /** Called when the run that creates `tempId` was queued in an outbox. */
+  /**
+   * Called when the run that creates `tempId` was queued in an outbox.
+   *
+   * @deprecated since 0.8: use create, resolve, status and subscribe; runs and the outbox call this one. It leaves the public IdRegistry type in 1.0.
+   */
   queue(tempId: string): void;
-  /** Whether `value` holds a temporary id this registry knows, other than `except`. */
+  /**
+   * Whether `value` holds a temporary id this registry knows, other than `except`.
+   *
+   * @deprecated since 0.8: use create, resolve, status and subscribe; runs and the outbox call this one. It leaves the public IdRegistry type in 1.0.
+   */
   references(value: unknown, except?: string): boolean;
   /**
    * `value` with every temporary id replaced by its real id, waiting for the
    * runs that create them. Rejects with `DependencyError` when one fails or
    * is queued. `except` is left as it is: the id the run itself creates.
+   *
+   * @deprecated since 0.8: use create, resolve, status and subscribe; runs and the outbox call this one. It leaves the public IdRegistry type in 1.0.
    */
   rewrite<T>(value: T, signal?: AbortSignal, except?: string): Promise<T>;
-  /** `value` with the temporary ids that have a real id replaced, without waiting. */
+  /**
+   * `value` with the temporary ids that have a real id replaced, without waiting.
+   *
+   * @deprecated since 0.8: use create, resolve, status and subscribe; runs and the outbox call this one. It leaves the public IdRegistry type in 1.0.
+   */
   rewriteKnown<T>(value: T): T;
   /** Called when a temporary id gets its real id. */
   subscribe(listener: (tempId: string, realId: string) => void): () => void;
@@ -294,7 +320,11 @@ export function createIdRegistry(): IdRegistry {
   };
 }
 
-/** The registry `runFlow` and the outbox use unless given another (`ids` option). */
+/**
+ * The registry `runFlow` and the outbox use unless given another (`ids` option).
+ *
+ * @deprecated since 0.8: use createTempId, resolveTempId and useResolvedId, which use it. Removed from the public API in 1.0.
+ */
 export const defaultIdRegistry: IdRegistry = createIdRegistry();
 
 /**

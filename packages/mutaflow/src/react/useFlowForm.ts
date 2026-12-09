@@ -9,7 +9,6 @@ import type {
   FormFlowDefinition,
   UseFlowFormOptions,
   UseFlowFormResult,
-  UseFormFlowOptions,
 } from "../types.js";
 import { useFlowController } from "./useFlow.js";
 import { createTransitionExecutor } from "./useOptimisticFlow.js";
@@ -121,15 +120,15 @@ function textValues(formData: FormData): Record<string, string> {
  */
 export function useFlowForm<TInput, TResult, TState = undefined, TMeta extends FlowMeta = FlowMeta>(
   flow: FormFlowDefinition<TInput, TResult, TMeta, FlowStateFor<TState>>,
-  options?: UseFormFlowOptions<TInput, TState, TMeta>,
+  options?: UseFlowFormOptions<TInput, TState, TMeta>,
 ): UseFlowFormResult<TInput, TResult, TState, TMeta>;
 export function useFlowForm<TInput, TResult, TState = undefined, TMeta extends FlowMeta = FlowMeta>(
   flow: FlowDefinition<TInput, TResult, TMeta, FlowStateFor<TState>>,
-  options: UseFlowFormOptions<TInput, TState, TMeta>,
+  options: UseFlowFormOptions<TInput, TState, TMeta> & Required<Pick<UseFlowFormOptions<TInput, TState, TMeta>, "parse">>,
 ): UseFlowFormResult<TInput, TResult, TState, TMeta>;
 export function useFlowForm<TInput, TResult, TState = undefined, TMeta extends FlowMeta = FlowMeta>(
   flow: FlowDefinition<TInput, TResult, TMeta, FlowStateFor<TState>> & Partial<Pick<FormFlowDefinition<TInput, TResult>, "parse">>,
-  options: UseFormFlowOptions<TInput, TState, TMeta> = {},
+  options: UseFlowFormOptions<TInput, TState, TMeta> = {},
 ): UseFlowFormResult<TInput, TResult, TState, TMeta> {
   const parse = options.parse ?? flow.parse;
 

@@ -380,8 +380,9 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
       });
     }
 
-    await callHook(() => flow.config.onError?.({ input, error }));
-    await callHook(() => flow.config.afterError?.({ ...contextFor(attempt), error, cancelled }));
+    const errorContext = { ...contextFor(attempt), error, cancelled };
+    await callHook(() => flow.config.onError?.(errorContext));
+    await callHook(() => flow.config.afterError?.(errorContext));
 
     if (!cancelled) {
       emit({
@@ -843,8 +844,6 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
         });
       }
 
-      await flow.config.onSuccess?.({ input, result: data });
-
       const successContext: FlowSuccessHookContext<TInput, TResult, TMeta> = {
         ...contextFor(attempts),
         result: data,
@@ -853,6 +852,7 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
         redirectTo,
       };
 
+      await flow.config.onSuccess?.(successContext);
       await flow.config.afterSuccess?.(successContext);
     } catch (error) {
       return await settleWithError(error, {

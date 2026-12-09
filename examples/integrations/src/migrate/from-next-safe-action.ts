@@ -3,8 +3,7 @@
 // idempotent retries, guards and actionFailure (step 2).
 import { defineMutation } from "mutaflow/next";
 import { createMemoryIdempotencyStore, createMutationAction } from "mutaflow/next/server";
-import { createNextSafeActionFlow, type NextSafeActionError } from "mutaflow/next-safe-action";
-import type { NextSafeActionLike } from "mutaflow";
+import { createNextSafeActionFlow, type NextSafeActionError, type NextSafeActionLike } from "mutaflow/next-safe-action";
 
 type RenameInput = { id: string; title: string };
 type Todo = { id: string; title: string };

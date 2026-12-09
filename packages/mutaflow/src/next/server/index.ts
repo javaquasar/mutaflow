@@ -763,6 +763,9 @@ export function createBatchAction(
   };
 }
 
+/**
+ * @deprecated since 0.8: use createMutationAction, withFlowContract, applyFlowContract and applyNextServerConsistency, passing the bindings, or a one-line wrapper of your own. Removed in 1.0.
+ */
 export function createNextServerHelpers(bindings: NextCacheBindings) {
   return {
     withContract<TInput, TResult>(

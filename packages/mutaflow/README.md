@@ -18,6 +18,8 @@ Mutaflow helps with the layer after an action already exists:
 npm install mutaflow
 ```
 
+On the server it needs Node.js 24 or later. In the browser and in React Native it needs nothing beyond what React 19 needs.
+
 ## Quick Start
 
 Declare the cache effects of a mutation once, in a module shared by the server and the client:
@@ -90,7 +92,7 @@ export function Posts({ posts }: { posts: Post[] }) {
 }
 ```
 
-## One Definition per Mutation (experimental)
+## One Definition per Mutation
 
 `defineMutation` declares what the server action and the client flow share: the name, the input schema (any Standard Schema: zod, valibot, arktype) and the cache contract. Each side builds its part from it, so the two cannot drift apart.
 
@@ -939,7 +941,7 @@ The two libraries solve different halves of a mutation, and they work together.
 
 | | `next-safe-action` | Mutaflow |
 |---|---|---|
-| Input validation on the server | yes, any Standard Schema (`inputSchema`) | yes, with `createMutationAction` (experimental) or by hand |
+| Input validation on the server | yes, any Standard Schema (`inputSchema`) | yes, with `createMutationAction` or by hand |
 | Server middleware and typed context (auth, metadata) | yes (`use`, `metadata`) | no: check auth in the action |
 | Output validation, bind args | yes | no |
 | Error handling | `serverError`, `validationErrors`, `returnValidationErrors`, `handleServerError` | `actionFailure` / `FlowActionError`: field errors and messages survive production builds |
@@ -952,8 +954,8 @@ The two libraries solve different halves of a mutation, and they work together.
 | Concurrent runs of one mutation | no | `concurrency`: queue, drop or keep the latest run, per key |
 | Mutation state outside the component that started it | no | `useMutationState(flow, { key })` |
 | Cache invalidation | you call `revalidateTag` / `revalidatePath` in the action | declared once in a contract and applied by the server action; the client flow reports what was invalidated |
-| One definition for server and client | no | `defineMutation` (experimental): name, schema and contract shared by both sides |
-| Lifecycle hooks | `onExecute`, `onSuccess`, `onError`, `onSettled` | `beforeRun`, `onSuccess`, `afterSuccess`, `onError`, `onSettled`, plus client middleware and an event log |
+| One definition for server and client | no | `defineMutation`: name, schema and contract shared by both sides |
+| Lifecycle hooks | `onExecute`, `onSuccess`, `onError`, `onSettled` | `beforeRun`, `onSuccess`, `onError`, `onSettled`, plus client middleware and an event log |
 | Devtools, OpenTelemetry, Sentry | no | `@mutaflow/devtools`, `mutaflow/otel`, `mutaflow/sentry` |
 | One trace from the click to the server handler | no | the flow sends `traceparent`; `continueTrace` on the server action |
 | Test helpers | no | `@mutaflow/testkit` |
@@ -1048,4 +1050,4 @@ Mutaflow centralizes that behavior in flow definitions and gives you a more insp
 
 ## Status
 
-`v0.6` is the early-adopter release line. `defineMutation` is experimental: its API may still change in a minor release. See the [changelog](https://github.com/javaquasar/mutaflow/blob/main/CHANGELOG.md) for what changed in each release.
+`v0.7` is the current release line; 0.8 is the last minor release before 1.0, which freezes the stable APIs ([roadmap](https://github.com/javaquasar/mutaflow/blob/main/docs/ROADMAP.md)). The entry points listed in [docs/STABILITY.md](https://github.com/javaquasar/mutaflow/blob/main/docs/STABILITY.md) are experimental. See the [changelog](https://github.com/javaquasar/mutaflow/blob/main/CHANGELOG.md) for what changed in each release.

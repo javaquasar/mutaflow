@@ -29,6 +29,13 @@ export type MutationResponseBody<TResult> =
   | { ok: true; result: TResult }
   | { ok: false; failure: ActionFailure<any> };
 
+/**
+ * What `createMutationHandler` passes its handler besides the input: the
+ * mutation id (`x-mutaflow-mutation-id`) and the W3C `traceparent`, when the
+ * request has them.
+ */
+export type MutationHandlerContext = Partial<Pick<ServerActionContext, "mutationId" | "traceparent">>;
+
 export type MutationHandlerOptions<TInput> = FlowContractActionOptions<TInput> & {
   /**
    * Called with the invalidations of a mutation that succeeded, e.g. to purge
@@ -115,6 +122,9 @@ async function readInput(request: Request): Promise<{ input: unknown } | { failu
  * });
  * ```
  *
+ * The handler gets the input and, as with `createMutationAction`, the call's
+ * context: the mutation id and trace context from the request headers.
+ *
  * Answers: 200 `{ ok: true, result }`; a failure (`actionFailure`, invalid
  * input, a conflict) as 4xx `{ ok: false, failure }`, which the client
  * returns to the flow as an answer; 405 for other methods; 500 without
@@ -122,11 +132,11 @@ async function readInput(request: Request): Promise<{ input: unknown } | { failu
  */
 export function createMutationHandler<TInput, TResult>(
   mutation: Mutation<TInput, TResult>,
-  handler: (input: TInput) => Promise<TResult | ActionFailure<any>>,
+  handler: (input: TInput, context: MutationHandlerContext) => Promise<TResult | ActionFailure<any>>,
   options: MutationHandlerOptions<TInput> = {},
 ): (argument: MutationHandlerArgument) => Promise<Response> {
   const { cache = {}, onError, ...actionOptions } = options;
-  const action = createMutationAction(mutation, handler, cache, actionOptions);
+  const action = createMutationAction(mutation, (input, context) => handler(input, context ?? {}), cache, actionOptions);
 
   return async function mutationHandler(argument) {
     const request = argument instanceof Request ? argument : argument.request;

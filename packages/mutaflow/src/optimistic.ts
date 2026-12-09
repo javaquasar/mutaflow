@@ -41,9 +41,8 @@ function toArray<TItem>(current: TItem[] | undefined): TItem[] {
   return Array.isArray(current) ? [...current] : [];
 }
 
-// `TResult` on the helpers is unused and kept only for source compatibility.
 export const optimistic = {
-  insert<TInput, TItem, TResult = unknown>(
+  insert<TInput, TItem>(
     config: InsertConfig<TInput, TItem>,
   ): OptimisticPatch<TInput, TItem[]> {
     return {
@@ -59,7 +58,7 @@ export const optimistic = {
     };
   },
 
-  update<TInput, TItem, TResult = unknown>(
+  update<TInput, TItem>(
     config: UpdateConfig<TInput, TItem>,
   ): OptimisticPatch<TInput, TItem[]> {
     return {
@@ -71,7 +70,7 @@ export const optimistic = {
     };
   },
 
-  remove<TInput, TItem, TResult = unknown>(
+  remove<TInput, TItem>(
     config: RemoveConfig<TInput, TItem>,
   ): OptimisticPatch<TInput, TItem[]> {
     return {
@@ -81,7 +80,7 @@ export const optimistic = {
     };
   },
 
-  replace<TInput, TItem, TResult = unknown>(
+  replace<TInput, TItem>(
     config: ReplaceConfig<TInput, TItem>,
   ): OptimisticPatch<TInput, TItem[]> {
     return {

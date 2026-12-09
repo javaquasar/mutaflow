@@ -3,7 +3,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import "./helpers/web-locks.mjs";
 import { IDBFactory } from "fake-indexeddb";
 
 import { createFlow, createMutationEventStore, runFlow } from "../packages/mutaflow/dist/index.js";

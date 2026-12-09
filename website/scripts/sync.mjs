@@ -18,7 +18,7 @@ const REPO_URL = "https://github.com/javaquasar/mutaflow";
  */
 export const FEATURE_PAGES = [
   { group: "Basics", slug: "quick-start", title: "Quick Start", sections: ["Install", "Quick Start"] },
-  { group: "Basics", slug: "mutations", title: "One Definition per Mutation", sections: ["One Definition per Mutation (experimental)"] },
+  { group: "Basics", slug: "mutations", title: "One Definition per Mutation", sections: ["One Definition per Mutation"] },
   { group: "Basics", slug: "concurrency", title: "Concurrent Runs", sections: ["Concurrent Runs"] },
   { group: "Basics", slug: "undo", title: "Undo Window", sections: ["Undo Window"] },
   { group: "Basics", slug: "mutation-state", title: "Mutation State Anywhere", sections: ["Mutation State Anywhere"] },

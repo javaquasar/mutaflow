@@ -23,8 +23,6 @@ import { createMutationOutbox, createMemoryOutboxStorage } from "../packages/mut
 const dom = new JSDOM("<!doctype html><html><body></body></html>");
 globalThis.window = dom.window;
 globalThis.document = dom.window.document;
-// Node 20 has no global navigator; react-dom reads it.
-if (!globalThis.navigator) Object.defineProperty(globalThis, "navigator", { value: dom.window.navigator, configurable: true });
 globalThis.HTMLElement = dom.window.HTMLElement;
 globalThis.Node = dom.window.Node;
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;

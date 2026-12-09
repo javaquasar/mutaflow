@@ -4,6 +4,8 @@ Thanks for your interest in contributing to Mutaflow.
 
 ## Local Setup
 
+Node.js 24.5 or later (`.nvmrc`; with nvm, `nvm use`). The tests use the Web Locks API (`navigator.locks`) that Node has since 24.5, and CI runs on Node 24.
+
 ```powershell
 npm install
 npm run typecheck

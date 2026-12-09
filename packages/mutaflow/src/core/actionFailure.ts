@@ -194,7 +194,11 @@ export function isFlowActionError(error: unknown): error is FlowActionError<any>
   return error instanceof FlowActionError;
 }
 
-/** Throws `FlowActionError` for a failure and returns any other value unchanged. */
+/**
+ * Throws `FlowActionError` for a failure and returns any other value unchanged.
+ *
+ * @deprecated since 0.8: use isActionFailure(value) and throw new FlowActionError(value). Removed from the public API in 1.0.
+ */
 export function unwrapActionResult<T>(value: T): ActionResult<T> {
   if (isActionFailure(value)) {
     throw new FlowActionError(value);

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { createFlow, optimistic } from "../packages/mutaflow/dist/index.js";
+import { createFlow, optimistic, runFlow } from "../packages/mutaflow/dist/index.js";
 
 test("createFlow keeps action config and marks the definition", async () => {
   const action = async (input) => ({ id: `post:${input.title}` });
@@ -79,4 +79,38 @@ test("optimistic.update, remove, and replace transform array resources", () => {
     { id: "1", title: "Updated", completed: true },
     { id: "2", title: "Second", completed: false },
   ]);
+});
+
+test("onSuccess and onError get the run's full context, like afterSuccess and afterError", async () => {
+  const seen = [];
+  const ok = createFlow({
+    name: "hooksOk",
+    action: async (input) => ({ id: input.id }),
+    meta: { source: "test" },
+    onSuccess: (ctx) => seen.push(["onSuccess", ctx]),
+    afterSuccess: (ctx) => seen.push(["afterSuccess", ctx]),
+  });
+  await runFlow(ok, { id: "a" });
+
+  const failing = createFlow({
+    name: "hooksFail",
+    action: async () => { throw new Error("nope"); },
+    onError: (ctx) => seen.push(["onError", ctx]),
+    afterError: (ctx) => seen.push(["afterError", ctx]),
+  });
+  const failed = await runFlow(failing, { id: "b" });
+  assert.equal(failed.status, "error");
+
+  const [onSuccess, afterSuccess, onError, afterError] = seen;
+  assert.equal(onSuccess[0], "onSuccess");
+  assert.deepEqual(onSuccess[1].result, { id: "a" });
+  assert.equal(typeof onSuccess[1].flowId, "string");
+  assert.equal(onSuccess[1].attempt, 1);
+  assert.ok(Array.isArray(onSuccess[1].invalidations));
+  assert.equal(afterSuccess[1], onSuccess[1]);
+  assert.equal(onError[0], "onError");
+  assert.equal(onError[1].error.message, "nope");
+  assert.equal(onError[1].cancelled, false);
+  assert.deepEqual(onError[1].input, { id: "b" });
+  assert.equal(afterError[1], onError[1]);
 });

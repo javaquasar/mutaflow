@@ -1,62 +1,40 @@
 # Roadmap
 
-Where Mutaflow goes after 0.3: features that solve real mutation problems in Next.js App Router apps and that neither `next-safe-action`, TanStack Query nor React itself handle out of the box. Ordered by priority.
+Where Mutaflow goes next. Everything this page planned up to 0.7 has shipped (see [Done](#done)); what is left is 1.0, and what comes after it.
 
-## 1. Concurrency per mutation key (done, unreleased)
+## Toward 1.0
 
-**Problem.** Every run reaches the server. Next.js sends the Server Actions of a page one at a time, so they do not race, but they pile up: a double click creates two todos, four quick clicks on a checkbox are four calls in a row, and an autosave field sends one call per keystroke, each waiting for the one before.
+1.0 freezes the stable APIs and wire protocol version 1 under the rules in [STABILITY.md](STABILITY.md): after it, a stable API breaks only in a major release. So whatever should change before that has to change in 0.8.
 
-**Feature.** A `concurrency` option on the flow, optionally per key:
+### 0.8: the last breaking minor before 1.0
 
-```ts
-createFlow({
-  action: toggleTodoAction,
-  concurrency: { mode: "latest", key: (input) => input.id },
-});
-```
+- **Stabilize `defineMutation`.** It has been experimental since 0.3 and has had no breaking change since 0.4 (three minor releases). It and `Mutation` become stable, together with `createMutationAction` and `createMutationHandler`, which take it.
+- **Review the public API** ([API-REVIEW-1.0.md](API-REVIEW-1.0.md), all eight proposals accepted and done): internals exported by accident, two names for one thing, options that only mutaflow's own modules pass. Each accepted change is a deprecation in 0.8 (`@deprecated since 0.8: use ...`, checked by `npm run api:check`), so apps get one release to move, and a removal in 1.0.
+- **Node.js 24 or later** (`engines.node`): the active LTS line. Node 20 reached its end of life in April 2026, and Node 22 gets only maintenance fixes. After 1.0, raising the minimum Node version takes a major release.
+- **Migration guide** ([Migrating to 1.0](migration/to-1.0.md)) listing every deprecation and what replaces it.
 
-| Mode | Behavior | For |
-|---|---|---|
-| `"parallel"` (default) | every run starts at once, as today | independent mutations |
-| `"latest"` | while one run is in flight, only the newest waiting run is kept | quick toggles, autosave, search-as-you-type filters |
-| `"drop"` | a run is ignored while one with the same key is in flight | double submits, "Pay" buttons |
-| `"queue"` | runs with the same key reach the action one after another, in order | actions that are not Server Actions and must not overlap |
+### 1.0.0-rc
 
-A Server Action cannot be stopped once it was sent, so no mode aborts a call in flight: a run is only held back or skipped before its call starts. Skipped runs end as `cancelled` with a `MutationSkippedError`, and their optimistic state is rolled back.
+- Published under the `next` dist-tag, with the deprecated APIs removed.
+- Tried in real apps (the examples, and apps of early users) for a few weeks; 1.0.0 follows when nothing in the stable API needs to change.
 
-**Others.** TanStack Query has `scope` (serial only, no keys from input, no drop or latest). `next-safe-action` and React have nothing.
+### 1.0
 
-## 2. Idempotent retries (done, unreleased)
+- The stable APIs and `PROTOCOL_VERSION` 1 are frozen.
+- The experimental entry points stay experimental where they have not been used in real apps yet: `mutaflow/realtime`, `saga`, `query`, `swr`, `postgres`, `react-native` and `@mutaflow/eslint-plugin`. Nothing waits for them; each becomes stable in a minor release after 1.0 once it has.
 
-**Problem.** A retry after a network timeout can repeat a mutation that already happened on the server: two orders, two payments.
+## After 1.0
 
-**Feature.** The flow sends a stable mutation id with every attempt. `createMutationAction(mutation, handler, bindings, { idempotency: { store } })` remembers the result per id and returns it for a repeated id without running the handler again. The store is pluggable (memory for development, Redis or the database in production), and `scope` keeps the ids of one user apart from another's.
+- **React Native on a device.** `mutaflow/react-native` is checked against the real packages' types and test mocks, not run on a device or in Expo Go. An Expo example app, run on a phone and in CI with an emulator, would let it become stable.
+- **Experimental entry points to stable**, one by one, as they get used.
 
-**Others.** None of them has it built in.
+## Done
 
-## 3. Undo window (done, unreleased)
+| Release | What shipped |
+|---|---|
+| 0.4 | Concurrency per mutation key (`parallel`, `queue`, `drop`, `latest`), idempotent retries with a mutation id, undo window, `useMutationState`, one trace from the browser to the server |
+| 0.5 | Redis idempotency store, public API reports checked in CI |
+| 0.6 | Offline outbox, tab sync, conflicts and three-way merge, optimistic layers, temporary ids, coalescing and batching, server guards, sagas, realtime invalidation over SSE, fault injection, record and replay, cache coverage, the ESLint plugin, the documentation site and its live demo |
+| 0.7 | Queued changes stay on screen, TanStack Query and SWR stores, Postgres stores, realtime on serverless hosts, React Native, the devtools overlay, recipes and migration guides, stability tiers, deprecations and protocol version 1, bundle budgets |
 
-**Problem.** "Deleted. Undo" needs the mutation to wait before it reaches the server, while the UI already shows the result.
-
-**Feature.** `undo: { delayMs: 5000 }` applies the optimistic state at once and holds the server call; `cancel(flowId)` within the window undoes it without a request. `useMutationState` reports which runs are still `undoable`, for the toast.
-
-**Others.** None of them has it built in.
-
-## 4. Mutation state anywhere (done, unreleased)
-
-**Problem.** A spinner on a list row or a "Saving…" badge in the header needs to know whether some mutation is in flight, far from the component that started it.
-
-**Feature.** `useMutationState(flow, { events, key })` reads the pending runs and the latest outcome of a flow, or of one key, from the event store. `key` reuses the flow's concurrency key; `match` filters by input. `getMutationState` gives the same summary outside React.
-
-**Others.** TanStack Query has `useMutationState`. `next-safe-action` does not.
-
-## 5. One trace from the browser to the server (done, unreleased)
-
-**Problem.** The client span and the server span of a mutation are separate traces unless the browser is instrumented.
-
-**Feature.** The flow forwards the trace context with the call, and `createMutationAction` continues it (`continueTrace: { trace, context }`), so one mutation is one trace. Without `continueTrace` the server span links to the client span.
-
-## Later
-
-- Stable `defineMutation` and 1.0: freeze the public API and the `actionFailure` protocol.
-- A documentation site with recipes, and a live demo.
+The [changelog](../CHANGELOG.md) has the details of each release.
