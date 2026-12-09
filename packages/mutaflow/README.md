@@ -669,7 +669,7 @@ export const outbox = createMutationOutbox({ storage: createAsyncStorageOutboxSt
 useEffect(() => outbox.start({ triggers: [netInfoTrigger(NetInfo), appStateTrigger(AppState)] }), []);
 ```
 
-- `createAsyncStorageOutboxStorage(AsyncStorage)` or `createMmkvOutboxStorage(new MMKV())` keep the entries, one key per entry, when the app is closed. Inputs must be JSON. `prefix` separates outboxes.
+- `createAsyncStorageOutboxStorage(AsyncStorage)` or `createMmkvOutboxStorage(new MMKV())` keep the entries, one key per entry, when the app is closed. Inputs must be JSON. `prefix` separates outboxes. AsyncStorage keeps an index of the entries under `<prefix>#index`, so reading the outbox does not list every key of the app.
 - `netInfoTrigger(NetInfo)` flushes when the device goes from offline to online; `appStateTrigger(AppState)` when the app comes back to the foreground, since timers do not run in the background. Either sends entries without waiting for their backoff.
 - Queued changes stay on screen after a restart, as in the browser.
 - Checked against the real AsyncStorage 3, NetInfo 12 and MMKV 4 (their types and test mocks) in [examples/react-native](https://github.com/javaquasar/mutaflow/tree/main/examples/react-native); AsyncStorage 1 and 2 (`multiGet`) work too. Not run on a device in CI.

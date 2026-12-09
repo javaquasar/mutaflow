@@ -152,7 +152,8 @@ test("offline, the app restarts, the network comes back: the change is sent once
   const run = await runFlow(saveNote, { title: "Buy milk" }, { store, outbox });
   assert.equal(run.queued, true);
   assert.deepEqual(store.get("notes"), [{ title: "Buy milk" }]);
-  assert.equal([...asyncStorage.data.keys()].length, 1);
+  const entryKeys = () => [...asyncStorage.data.keys()].filter((key) => !key.endsWith("#index"));
+  assert.equal(entryKeys().length, 1);
 
   // The app is killed and opened again, still offline.
   store = createResourceStore({ notes: [] });
@@ -172,7 +173,8 @@ test("offline, the app restarts, the network comes back: the change is sent once
   stop();
 
   assert.deepEqual(server.saved, ["Buy milk"]);
-  assert.equal(asyncStorage.data.size, 0);
+  assert.deepEqual(entryKeys(), []);
+  assert.equal(asyncStorage.data.get("mutaflow:outbox:#index"), "[]");
   assert.deepEqual(store.get("notes"), [{ title: "Buy milk" }]);
   assert.equal(netInfo.listeners.size, 0, "stop() removes the triggers");
 });
@@ -196,4 +198,50 @@ test("without crypto (Hermes without a polyfill), mutation ids still work and a 
     console.warn = warn;
     Object.defineProperty(globalThis, "crypto", descriptor);
   }
+});
+
+describe("the AsyncStorage outbox keeps an index of its entries", () => {
+  test("reading it does not list every key of the app", async () => {
+    const backend = createAsyncStorage({ multiGet: false, getMany: true });
+    let listings = 0;
+    const getAllKeys = backend.getAllKeys;
+    backend.getAllKeys = async () => { listings += 1; return getAllKeys(); };
+    for (let i = 0; i < 50; i += 1) backend.data.set(`app:${i}`, "x");
+
+    const storage = createAsyncStorageOutboxStorage(backend);
+    await storage.put(entry("m-1"));
+    await storage.put(entry("m-2"));
+    await storage.list();
+    await storage.list();
+    assert.equal(listings, 1, "once, to build the index the first time");
+
+    // Another launch reads the index it left.
+    listings = 0;
+    const again = createAsyncStorageOutboxStorage(backend);
+    assert.deepEqual((await again.list()).map((item) => item.mutationId).sort(), ["m-1", "m-2"]);
+    assert.equal(listings, 0);
+  });
+
+  test("puts at the same time all end up in the index", async () => {
+    const backend = createAsyncStorage();
+    const storage = createAsyncStorageOutboxStorage(backend);
+    await Promise.all(Array.from({ length: 10 }, (_, i) => storage.put(entry(`m-${i}`))));
+    await Promise.all([storage.delete("m-3"), storage.delete("m-7"), storage.put(entry("m-10"))]);
+
+    const fresh = createAsyncStorageOutboxStorage(backend);
+    assert.equal((await fresh.list()).length, 9);
+  });
+
+  test("a crash between the index and the entry leaves nothing broken, and a damaged index is rebuilt", async () => {
+    const backend = createAsyncStorage();
+    const storage = createAsyncStorageOutboxStorage(backend);
+    await storage.put(entry("m-1"));
+    // The app died after writing the index for m-2 but before its entry.
+    backend.data.set("mutaflow:outbox:#index", JSON.stringify(["m-1", "m-2"]));
+    assert.deepEqual((await createAsyncStorageOutboxStorage(backend).list()).map((item) => item.mutationId), ["m-1"]);
+
+    backend.data.set("mutaflow:outbox:#index", "{oops");
+    assert.deepEqual((await createAsyncStorageOutboxStorage(backend).list()).map((item) => item.mutationId), ["m-1"]);
+    assert.deepEqual(JSON.parse(backend.data.get("mutaflow:outbox:#index")), ["m-1"]);
+  });
 });

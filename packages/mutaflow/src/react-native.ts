@@ -64,18 +64,69 @@ function parseEntry(text: string | null | undefined): OutboxEntry[] {
 /**
  * Outbox entries in AsyncStorage, one key per entry, so they survive the app
  * being closed. Inputs must be JSON: plain objects, arrays, strings, numbers.
+ *
+ * The ids of the entries are kept under one more key (`<prefix>#index`), so
+ * reading the outbox does not list every key of the app. The index is
+ * written before an entry and cleared after it, so a crash in between leaves
+ * at most an id without an entry, which is skipped.
  */
 export function createAsyncStorageOutboxStorage(storage: AsyncStorageLike, options: KeyValueOutboxOptions = {}): OutboxStorage {
   const prefix = options.prefix ?? "mutaflow:outbox:";
+  const indexKey = `${prefix}#index`;
+  let index: Promise<string[]> | undefined;
+  // Index changes one after another: two puts must not both write a stale copy.
+  let writes: Promise<unknown> = Promise.resolve();
+
+  const loadIndex = async (): Promise<string[]> => {
+    const text = await storage.getItem(indexKey);
+    if (text !== null) {
+      try {
+        const ids = JSON.parse(text) as unknown;
+        if (Array.isArray(ids)) return ids.filter((id): id is string => typeof id === "string");
+      } catch {
+        // Damaged: rebuilt below.
+      }
+    }
+
+    // No index yet (entries written before there was one) or a damaged one: list the keys once.
+    const ids = (await storage.getAllKeys())
+      .filter((key) => key.startsWith(prefix) && key !== indexKey)
+      .map((key) => key.slice(prefix.length));
+    await storage.setItem(indexKey, JSON.stringify(ids));
+    return ids;
+  };
+  const ids = () => (index ??= loadIndex().catch((error: unknown) => {
+    index = undefined;
+    throw error;
+  }));
+
+  const changeIndex = (change: (ids: string[]) => string[] | undefined) => {
+    const next = writes.then(async () => {
+      const current = await ids();
+      const changed = change(current);
+      if (!changed) return;
+      index = Promise.resolve(changed);
+      await storage.setItem(indexKey, JSON.stringify(changed));
+    });
+    writes = next.catch(() => {});
+    return next;
+  };
 
   return {
     async list() {
-      const keys = (await storage.getAllKeys()).filter((key) => key.startsWith(prefix));
-      if (keys.length === 0) return [];
-      return (await readMany(storage, keys)).flatMap(parseEntry);
+      await writes;
+      const known = await ids();
+      if (known.length === 0) return [];
+      return (await readMany(storage, known.map((id) => prefix + id))).flatMap(parseEntry);
     },
-    put: (entry) => storage.setItem(prefix + entry.mutationId, JSON.stringify(entry)),
-    delete: (mutationId) => storage.removeItem(prefix + mutationId),
+    async put(entry) {
+      await changeIndex((current) => (current.includes(entry.mutationId) ? undefined : [...current, entry.mutationId]));
+      await storage.setItem(prefix + entry.mutationId, JSON.stringify(entry));
+    },
+    async delete(mutationId) {
+      await storage.removeItem(prefix + mutationId);
+      await changeIndex((current) => (current.includes(mutationId) ? current.filter((id) => id !== mutationId) : undefined));
+    },
   };
 }
 
