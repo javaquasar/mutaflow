@@ -54,6 +54,12 @@ export const SCENARIOS = [
     excludes: [],
   },
   {
+    name: "devtools: MutaflowDevtools overlay",
+    code: `import { MutaflowDevtools } from "@mutaflow/devtools"; export { MutaflowDevtools };`,
+    // The devtools only read an outbox they are given; they do not bring one.
+    excludes: ["outbox flush failed"],
+  },
+  {
     name: "everything in mutaflow",
     code: `export * from "mutaflow";`,
     excludes: [],

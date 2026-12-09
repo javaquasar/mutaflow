@@ -6,5 +6,6 @@
   "outbox: createMutationOutbox + IndexedDB": 8100,
   "query: createQueryCacheStore": 1700,
   "devtools: MutationDevtoolsPanel": 5400,
-  "everything in mutaflow": 11200
+  "devtools: MutaflowDevtools overlay": 6900,
+  "everything in mutaflow": 11300
 }

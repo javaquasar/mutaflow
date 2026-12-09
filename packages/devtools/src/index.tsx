@@ -1,4 +1,4 @@
-import React, { useState, useSyncExternalStore } from "react";
+import React, { useEffect, useState, useSyncExternalStore } from "react";
 
 import { useMutationEvents } from "mutaflow/react";
 import { createRecording, parseRecording, serializeMutationEvent } from "mutaflow";
@@ -11,6 +11,7 @@ import type {
   MutationRecording,
   SerializedMutationEvent,
 } from "mutaflow";
+import type { MutationOutbox, OutboxEntry } from "mutaflow/outbox";
 
 type MutationTimelinePanelProps = {
   store: MutationEventStore;
@@ -682,3 +683,255 @@ export function MutationTimeTravelPanel({ store, recording }: MutationTimeTravel
 }
 
 const emptyEvents: MutationEvent[] = [];
+
+type OutboxPanelProps = {
+  /** The outbox of the page (`createMutationOutbox`). */
+  outbox: MutationOutbox;
+};
+
+const noEntries: readonly OutboxEntry[] = [];
+
+/** When an entry is sent next, in words: `now`, `in 12 s`. */
+function nextAttemptIn(entry: OutboxEntry, now: number): string {
+  const ms = Math.max(entry.nextAttemptAt, entry.notBefore ?? 0) - now;
+  return ms <= 0 ? "now" : `in ${Math.ceil(ms / 1000)} s`;
+}
+
+/**
+ * The mutations waiting in the outbox: what each one sends, how often it was
+ * tried and why it failed. "Send now" flushes them; "Discard" forgets one.
+ */
+export function OutboxPanel({ outbox }: OutboxPanelProps) {
+  const entries = useSyncExternalStore(outbox.subscribe, outbox.getSnapshot, () => noEntries);
+  const [busy, setBusy] = useState(false);
+  const now = Date.now();
+
+  useEffect(() => {
+    void outbox.refresh();
+  }, [outbox]);
+
+  const flush = async () => {
+    setBusy(true);
+    try {
+      await outbox.flush({ force: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section style={panelStyle} aria-label="Outbox">
+      <h3 style={sectionTitleStyle}>Outbox</h3>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 12 }}>
+        <span data-testid="outbox-count">{entries.length === 0 ? "Nothing waiting" : `${entries.length} waiting`}</span>
+        <button type="button" style={buttonStyle} onClick={() => void flush()} disabled={busy || entries.length === 0}>
+          {busy ? "Sending…" : "Send now"}
+        </button>
+      </div>
+      <ul style={listStyle}>
+        {entries.map((entry) => (
+          <li key={entry.mutationId} style={{ ...itemStyle, cursor: "default" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+              <strong>{entry.flowName}</strong>
+              <button type="button" style={buttonStyle} onClick={() => void outbox.discard(entry.mutationId)} aria-label={`Discard ${entry.mutationId}`}>
+                Discard
+              </button>
+            </div>
+            <div>
+              {entry.attempts} {entry.attempts === 1 ? "attempt" : "attempts"} · next {nextAttemptIn(entry, now)}
+              {entry.lastError ? ` · ${entry.lastError}` : ""}
+            </div>
+            <pre style={{ margin: 0, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{JSON.stringify(entry.input, null, 2)}</pre>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** What the corner button shows: runs still going and runs that failed. */
+export function devtoolsBadge(events: readonly { type: string; flowId: string }[]): { running: number; failed: number } {
+  const ended = new Map<string, boolean>();
+  let failed = 0;
+
+  for (const event of events) {
+    if (event.type === "flow:error") failed += 1;
+    ended.set(event.flowId, endingTypes.has(event.type) || (ended.get(event.flowId) ?? false));
+  }
+
+  return { running: [...ended.values()].filter((done) => !done).length, failed };
+}
+
+export type MutaflowDevtoolsTab = "timeline" | "faults" | "time-travel" | "outbox";
+
+export type MutaflowDevtoolsProps = {
+  /** The event store the flows write to. */
+  store: MutationEventStore;
+  /** Adds the Faults tab, for this injector. */
+  faults?: FaultInjector;
+  /** Adds the Outbox tab, for this outbox. */
+  outbox?: MutationOutbox;
+  /** The corner of the button. Default `bottom-right`. */
+  position?: "bottom-right" | "bottom-left" | "top-right" | "top-left";
+  /** Open on the first load. Later loads keep what the user chose. Default false. */
+  initialIsOpen?: boolean;
+  /** Where the open state and tab are kept between reloads; `null` keeps them nowhere. Default `"mutaflow-devtools"`. */
+  storageKey?: string | null;
+};
+
+type DevtoolsUiState = { open: boolean; tab: MutaflowDevtoolsTab };
+
+function readUiState(key: string | null, fallback: DevtoolsUiState): DevtoolsUiState {
+  if (!key || typeof localStorage === "undefined") return fallback;
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) ?? "null") as Partial<DevtoolsUiState> | null;
+    return saved ? { ...fallback, ...saved } : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeUiState(key: string | null, state: DevtoolsUiState) {
+  if (!key || typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(key, JSON.stringify(state));
+  } catch {
+    // Private mode or full storage: the state just is not kept.
+  }
+}
+
+const corners: Record<NonNullable<MutaflowDevtoolsProps["position"]>, React.CSSProperties> = {
+  "bottom-right": { bottom: 16, right: 16 },
+  "bottom-left": { bottom: 16, left: 16 },
+  "top-right": { top: 16, right: 16 },
+  "top-left": { top: 16, left: 16 },
+};
+
+/**
+ * Devtools floating over the page: a button in a corner that shows how many
+ * runs are going and how many failed, and opens a panel with the timeline,
+ * fault injection, time travel and the outbox. Render it once, near the root,
+ * in development only:
+ *
+ * ```tsx
+ * {process.env.NODE_ENV === "development" && <MutaflowDevtools store={events} faults={faults} outbox={outbox} />}
+ * ```
+ */
+export function MutaflowDevtools({
+  store,
+  faults,
+  outbox,
+  position = "bottom-right",
+  initialIsOpen = false,
+  storageKey = "mutaflow-devtools",
+}: MutaflowDevtoolsProps) {
+  const [ui, setUi] = useState<DevtoolsUiState>(() => readUiState(storageKey, { open: initialIsOpen, tab: "timeline" }));
+  const events = useSyncExternalStore(store.subscribe, store.getEvents, store.getEvents);
+  const { running, failed } = devtoolsBadge(events);
+  const tabs: Array<[MutaflowDevtoolsTab, string]> = [
+    ["timeline", "Timeline"],
+    ...(faults ? [["faults", "Faults"] as [MutaflowDevtoolsTab, string]] : []),
+    ["time-travel", "Time travel"],
+    ...(outbox ? [["outbox", "Outbox"] as [MutaflowDevtoolsTab, string]] : []),
+  ];
+  const tab = tabs.some(([id]) => id === ui.tab) ? ui.tab : "timeline";
+
+  const update = (next: Partial<DevtoolsUiState>) => {
+    setUi((current) => {
+      const state = { ...current, ...next };
+      writeUiState(storageKey, state);
+      return state;
+    });
+  };
+
+  useEffect(() => {
+    if (!ui.open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") update({ open: false });
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [ui.open]);
+
+  const corner = corners[position];
+  const label = `Mutaflow devtools: ${running} running, ${failed} failed`;
+
+  return (
+    <div data-mutaflow-devtools="" style={{ fontFamily: "ui-sans-serif, system-ui, sans-serif", fontSize: 14 }}>
+      {ui.open ? (
+        <div
+          role="dialog"
+          aria-label="Mutaflow devtools"
+          style={{
+            position: "fixed",
+            ...corner,
+            [position.startsWith("bottom") ? "bottom" : "top"]: 72,
+            zIndex: 2147483646,
+            width: "min(560px, calc(100vw - 32px))",
+            maxHeight: "min(70vh, 720px)",
+            overflow: "auto",
+            background: "#f8fafc",
+            border: "1px solid #cbd5e1",
+            borderRadius: 14,
+            boxShadow: "0 12px 40px rgba(15, 23, 42, 0.25)",
+            color: "#0f172a",
+            padding: 12,
+            display: "grid",
+            gap: 12,
+          }}
+        >
+          <div role="tablist" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {tabs.map(([id, title]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={tab === id}
+                onClick={() => update({ tab: id })}
+                style={{ ...buttonStyle, background: tab === id ? "#0f172a" : "#ffffff", color: tab === id ? "#ffffff" : "#0f172a" }}
+              >
+                {title}
+              </button>
+            ))}
+            <button type="button" aria-label="Close devtools" onClick={() => update({ open: false })} style={{ ...buttonStyle, marginLeft: "auto" }}>
+              ×
+            </button>
+          </div>
+          <div role="tabpanel">
+            {tab === "timeline" ? <MutationDevtoolsPanel store={store} /> : null}
+            {tab === "faults" && faults ? <FaultInjectionPanel injector={faults} flowNames={flowNamesOf(events)} /> : null}
+            {tab === "time-travel" ? <MutationTimeTravelPanel store={store} /> : null}
+            {tab === "outbox" && outbox ? <OutboxPanel outbox={outbox} /> : null}
+          </div>
+        </div>
+      ) : null}
+      <button
+        type="button"
+        aria-label={label}
+        aria-expanded={ui.open}
+        title={label}
+        onClick={() => update({ open: !ui.open })}
+        style={{
+          position: "fixed",
+          ...corner,
+          zIndex: 2147483647,
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 6,
+          padding: "10px 14px",
+          borderRadius: 999,
+          border: "none",
+          background: failed > 0 ? "#b91c1c" : "#0f172a",
+          color: "#ffffff",
+          boxShadow: "0 6px 20px rgba(15, 23, 42, 0.3)",
+          cursor: "pointer",
+          font: "inherit",
+        }}
+      >
+        <span aria-hidden="true">mutaflow</span>
+        {running > 0 ? <span data-testid="devtools-running" aria-hidden="true">{running} ⟳</span> : null}
+        {failed > 0 ? <span data-testid="devtools-failed" aria-hidden="true">{failed} ✕</span> : null}
+      </button>
+    </div>
+  );
+}

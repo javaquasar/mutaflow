@@ -31,7 +31,7 @@ test("imports leave out the modules they do not use", async () => {
 
 test("the markers are real: the modules they stand for contain them", async () => {
   const markers = new Set(SCENARIOS.flatMap((scenario) => scenario.excludes));
-  const { text: everything } = await measure({ code: `export * from "mutaflow"; export * from "mutaflow/next";` });
+  const { text: everything } = await measure({ code: `export * from "mutaflow"; export * from "mutaflow/next"; export * from "mutaflow/outbox";` });
 
   for (const marker of markers) {
     assert.ok(everything.includes(marker), `"${marker}" is not in any module: the check could not fail`);
