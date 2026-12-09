@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 - **`mutaflow/swr`**: `createSwrStore()` with `store.provider` for `SWRConfig` and `useSwrStore(store)`, the same layers over the SWR cache; `revalidateOnSuccess(events, mutate)`. `swr` 2 is an optional peer dependency.
 - **`mutaflow/postgres`**: `createPostgresIdempotencyStore`, `createPostgresSagaStore` and `createPostgresRateLimiter` keep idempotency results, saga progress and rate limits in Postgres tables, with any client that has `query(text, values)` (`pg`, PGlite, Neon) or a postgres.js function. `postgresSchema`, `ensurePostgresSchema` and `prunePostgresStores` create and clean the tables. `npm run test:postgres` runs the tests on PGlite, and CI against Postgres 13 and 17.
 - **Bundle budgets**: `npm run size` bundles what apps import (`createFlow` and `runFlow`, `useFlow`, the outbox, devtools, and more), checks each against its gzip budget in `scripts/bundle-budget.json`, and fails when an import pulls in a module it does not use. CI runs it. The README lists the sizes.
+- **Stability policy** ([docs/STABILITY.md](docs/STABILITY.md)): which APIs are stable and which experimental (`api/stability.json` and `@experimental` tags, printed in `api/*.api.md`), how deprecations work (`@deprecated since x.y: use ...`, checked by `npm run api:check`), and the wire formats frozen as `PROTOCOL_VERSION` 1, pinned by `tests/wire-formats.test.mjs`.
 - `examples/integrations`: type-checked examples of the integrations (`npm run typecheck:examples`).
 
 ### Upgrading from 0.6

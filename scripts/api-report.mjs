@@ -7,6 +7,11 @@
 // with the type TypeScript gives it, read from the built .d.ts files. A change
 // to the public API then shows up in the pull request as a diff of api/, and a
 // change nobody meant to make fails CI. Run `npm run build` first.
+//
+// Stability (docs/STABILITY.md): entry points listed in api/stability.json and
+// exports tagged `@experimental` are marked experimental in the report. An
+// export tagged `@deprecated` must say since which version and what to use
+// instead ("since 0.7: use X").
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +22,31 @@ const update = process.argv.includes("--update");
 const packages = ["mutaflow", "devtools", "testkit", "eslint-plugin"];
 
 const printer = ts.createPrinter({ removeComments: true, newLine: ts.NewLineKind.LineFeed });
+const stability = JSON.parse(readFileSync(join(root, "api", "stability.json"), "utf8"));
+const experimentalEntries = new Set(stability.experimental);
+const seenEntries = new Set();
+const problems = [];
+
+/** The `@experimental` and `@deprecated` tags of an export, as a comment line for the report. */
+function tags(checker, exported) {
+  const symbol = exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported;
+  const found = [];
+
+  for (const tag of symbol.getJsDocTags(checker)) {
+    const text = ts.displayPartsToString(tag.text ?? []).trim();
+
+    if (tag.name === "experimental") {
+      found.push("@experimental");
+    } else if (tag.name === "deprecated") {
+      if (!/since \d+\.\d+/.test(text)) {
+        problems.push(`${exported.name}: @deprecated must say since which version and what to use instead ("since 0.7: use X"), got "${text}"`);
+      }
+      found.push(`@deprecated ${text}`);
+    }
+  }
+
+  return found.length > 0 ? `/** ${[...new Set(found)].join(" ")} */\n` : "";
+}
 
 /** The declarations of an export as the .d.ts files have them, without comments and `export declare`. */
 function describe(checker, exported) {
@@ -73,9 +103,11 @@ function report(pkg) {
     const exports = moduleSymbol ? checker.getExportsOfModule(moduleSymbol) : [];
     const name = subpath === "." ? manifest.name : `${manifest.name}/${subpath.slice(2)}`;
 
-    lines.push("", `## ${name}`, "", "```ts");
+    seenEntries.add(name);
+    const tier = experimentalEntries.has(name) || experimentalEntries.has(manifest.name) ? " (experimental)" : "";
+    lines.push("", `## ${name}${tier}`, "", "```ts");
     for (const exported of [...exports].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
-      lines.push(describe(checker, exported));
+      lines.push(tags(checker, exported) + describe(checker, exported));
     }
     lines.push("```");
   }
@@ -120,6 +152,17 @@ for (const pkg of packages) {
   const after = new Set(next.split("\n"));
   for (const line of before) if (!after.has(line)) console.error(`- ${line}`);
   for (const line of after) if (!before.has(line)) console.error(`+ ${line}`);
+}
+
+for (const entry of experimentalEntries) {
+  if (!seenEntries.has(entry) && !packages.some((pkg) => JSON.parse(readFileSync(join(root, "packages", pkg, "package.json"), "utf8")).name === entry)) {
+    problems.push(`api/stability.json lists ${entry}, which is not an entry point of any package`);
+  }
+}
+
+if (problems.length > 0) {
+  console.error(problems.map((problem) => `::error::${problem}`).join("\n"));
+  process.exit(1);
 }
 
 if (changed > 0 && !update) {

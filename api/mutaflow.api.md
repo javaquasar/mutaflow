@@ -403,6 +403,7 @@ type OptimisticConfig<TInput, TResult, TState = any> = {
     onSuccess?(current: TState, result: TResult, input: TInput): TState;
 };
 type OptimisticPatch<TInput, TState> = Pick<OptimisticConfig<TInput, unknown, TState>, "target" | "apply" | "rollback">;
+const PROTOCOL_VERSION = 1;
 type ReconcileConfig<TResult, TState = any> = {
     target?: ResourceKey<TState>;
     onSuccess?(current: TState, result: TResult): TState;
@@ -692,6 +693,7 @@ function createActionBatcher(batchAction: BatchAction, options?: ActionBatcherOp
 function createInvalidationRegistry<T extends InvalidationRegistryShape>(registry: T): T;
 function createNextSafeActionAdapter<TInput, TResult>(action: NextSafeActionLike<TInput, TResult>, options?: NextSafeActionAdapterOptions): FlowActionAdapter<TInput, TResult>;
 function createServerActionAdapter<TInput, TResult>(action: (input: TInput, context?: ServerActionContext) => Promise<TResult>, options?: ServerActionAdapterOptions): FlowActionAdapter<TInput, TResult>;
+/** @experimental */
 function defineMutation<TInput, TResult>(definition: MutationDefinition<TInput, TResult>): Mutation<TInput, TResult>;
 function definePaths<T extends InvalidationRegistryShape>(factory: (builder: typeof paths) => T): T;
 function defineTags<T extends InvalidationRegistryShape>(factory: (builder: typeof tags) => T): T;
@@ -1139,7 +1141,7 @@ function createHttpAction<TInput, TResult>(url: string | URL, options?: HttpActi
 function createMutationHandler<TInput, TResult>(mutation: Mutation<TInput, TResult>, handler: (input: TInput) => Promise<TResult | ActionFailure<any>>, options?: MutationHandlerOptions<TInput>): (argument: MutationHandlerArgument) => Promise<Response>;
 ```
 
-## mutaflow/saga
+## mutaflow/saga (experimental)
 
 ```ts
 type SagaDefinition<TInput, TResult> = {
@@ -1201,7 +1203,7 @@ function createSagaRunner<TInput, TResult>(saga: SagaDefinition<TInput, TResult>
 function defineSaga<TInput, TResult>(definition: SagaDefinition<TInput, TResult>): SagaDefinition<TInput, TResult>;
 ```
 
-## mutaflow/realtime
+## mutaflow/realtime (experimental)
 
 ```ts
 type EventSourceLike = {
@@ -1251,7 +1253,7 @@ function createLocalInvalidationTransport(): InvalidationTransport;
 function subscribeToInvalidations(options: InvalidationSubscriptionOptions): () => void;
 ```
 
-## mutaflow/postgres
+## mutaflow/postgres (experimental)
 
 ```ts
 type IdempotencyRecord = {
@@ -1300,7 +1302,7 @@ function postgresSchema(tables?: PostgresTables): string[];
 function prunePostgresStores(client: PostgresClientLike, tables?: PostgresTables): Promise<number>;
 ```
 
-## mutaflow/query
+## mutaflow/query (experimental)
 
 ```ts
 type InvalidateQueriesOptions = {
@@ -1332,7 +1334,7 @@ function queryTarget<TValue = unknown>(queryKey: QueryKeyLike): ResourceKey<TVal
 function tagQueryKey(entry: InvalidateEntry): QueryKeyLike | undefined;
 ```
 
-## mutaflow/swr
+## mutaflow/swr (experimental)
 
 ```ts
 type RevalidateOnSuccessOptions = {

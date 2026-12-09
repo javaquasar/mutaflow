@@ -1,0 +1,11 @@
+{
+  "$comment": "Entry points that are experimental: their API may change in a minor release, before and after 1.0. Every other entry point is stable. Single exports are marked with @experimental in their TSDoc. npm run api:check prints both in api/*.api.md and fails on an entry listed here that does not exist. See docs/STABILITY.md.",
+  "experimental": [
+    "mutaflow/realtime",
+    "mutaflow/saga",
+    "mutaflow/query",
+    "mutaflow/swr",
+    "mutaflow/postgres",
+    "@mutaflow/eslint-plugin"
+  ]
+}
