@@ -30,6 +30,7 @@ export const FEATURE_PAGES = [
   { group: "Reliability", slug: "conflicts", title: "Conflicts and Merging", sections: ["Conflicts"] },
   { group: "Reliability", slug: "sagas", title: "Sagas", sections: ["Multi-step Mutations (Sagas)"] },
   { group: "Reliability", slug: "server-guards", title: "Server Guards", sections: ["Server Guards"] },
+  { group: "Reliability", slug: "postgres", title: "Postgres Instead of Redis", sections: ["Postgres Instead of Redis"] },
   { group: "Scale", slug: "coalescing-batching", title: "Coalescing and Batching", sections: ["Fewer Requests"] },
   { group: "Scale", slug: "realtime", title: "Realtime Invalidations", sections: ["Realtime: Other Users' Changes"] },
   { group: "Testing and Debugging", slug: "cache-coverage", title: "Cache Coverage", sections: ["Cache Coverage"] },

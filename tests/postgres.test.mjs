@@ -1,0 +1,174 @@
+// The Postgres stores. Without POSTGRES_URL they run against PGlite (Postgres
+// compiled to WebAssembly, in this process); with it (CI starts a Postgres
+// service), against a real server through `pg`, too.
+//
+//   POSTGRES_URL=postgres://postgres:postgres@localhost:5432/postgres node --test tests/postgres.test.mjs
+import test, { after, before, describe } from "node:test";
+import assert from "node:assert/strict";
+
+import { PGlite } from "@electric-sql/pglite";
+
+import { idempotencyStoreConformance } from "../packages/testkit/dist/index.js";
+import { actionFailure } from "../packages/mutaflow/dist/index.js";
+import { defineMutation } from "../packages/mutaflow/dist/next.js";
+import { createMutationAction } from "../packages/mutaflow/dist/next/server.js";
+import {
+  createPostgresIdempotencyStore,
+  createPostgresRateLimiter,
+  createPostgresSagaStore,
+  ensurePostgresSchema,
+  postgresSchema,
+  prunePostgresStores,
+} from "../packages/mutaflow/dist/postgres.js";
+import { createSagaRunner, defineSaga } from "../packages/mutaflow/dist/saga.js";
+
+const POSTGRES_URL = process.env.POSTGRES_URL;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const run = `${process.pid}_${Date.now()}`;
+
+const databases = [{ name: "PGlite", connect: async () => { const db = new PGlite(); return { client: db, close: () => db.close() }; } }];
+if (POSTGRES_URL) {
+  databases.push({
+    name: "Postgres (pg)",
+    connect: async () => {
+      const { default: pg } = await import("pg");
+      const pool = new pg.Pool({ connectionString: POSTGRES_URL, max: 4 });
+      return { client: pool, close: () => pool.end() };
+    },
+  });
+}
+
+for (const database of databases) {
+  describe(`Postgres stores on ${database.name}`, () => {
+    let db;
+    let close;
+    // Tables of this run, so runs against a shared server do not meet.
+    const tables = { idempotency: `it_idem_${run}`, sagas: `it_sagas_${run}`, rateLimits: `it_limits_${run}` };
+
+    before(async () => {
+      ({ client: db, close } = await database.connect());
+      await ensurePostgresSchema(db, tables);
+      await ensurePostgresSchema(db, tables); // safe to run twice
+    });
+
+    after(async () => {
+      for (const name of Object.values(tables)) await db.query(`DROP TABLE IF EXISTS "${name}"`);
+      await close();
+    });
+
+    describe("conformance", () => {
+      for (const check of idempotencyStoreConformance(() => createPostgresIdempotencyStore(db, { tables }), { shortTtlMs: 300 })) {
+        test(check.name, check.run);
+      }
+    });
+
+    test("of many concurrent claims of one key on two instances, exactly one wins", async () => {
+      const instanceA = createPostgresIdempotencyStore(db, { tables });
+      const instanceB = createPostgresIdempotencyStore(db, { tables });
+      const key = `race:${run}`;
+
+      const results = await Promise.all(Array.from({ length: 12 }, (_, index) =>
+        (index % 2 ? instanceA : instanceB).claim(key, `fp-${index}`, 60_000)));
+
+      assert.equal(results.filter((result) => result === undefined).length, 1);
+      assert.equal(new Set(results.filter(Boolean).map((record) => record.fingerprint)).size, 1);
+    });
+
+    test("a retry of a saved mutation is answered from the table, on another instance", async () => {
+      let saved = 0;
+      const renameTodo = defineMutation({ name: "renameTodo" });
+      const handler = async (input) => ({ id: input.id, title: input.title, version: (saved += 1) });
+      const bindings = { revalidateTag: () => {} };
+      const onA = createMutationAction(renameTodo, handler, bindings, { idempotency: { store: createPostgresIdempotencyStore(db, { tables }) } });
+      const onB = createMutationAction(renameTodo, handler, bindings, { idempotency: { store: createPostgresIdempotencyStore(db, { tables }) } });
+      const mutationId = `rename-${run}`;
+
+      const first = await onA({ id: "t1", title: "Oat milk" }, { mutationId });
+      const retry = await onB({ id: "t1", title: "Oat milk" }, { mutationId });
+
+      assert.deepEqual(retry, first);
+      assert.equal(saved, 1);
+    });
+
+    test("a saga stopped on one instance goes on from its last step on another", async () => {
+      const log = [];
+      const saga = defineSaga({
+        name: "checkout",
+        steps: [
+          { name: "reserve", run: async () => { log.push("reserve"); return "r1"; }, compensate: async () => { log.push("release"); } },
+          { name: "charge", run: async () => { log.push("charge"); return "ch_1"; } },
+          { name: "confirm", run: async ({ results }) => { log.push("confirm"); return { charge: results.charge }; } },
+        ],
+      });
+      const storeA = createPostgresSagaStore(db, { tables });
+      let saves = 0;
+      const dying = { get: storeA.get, set: async (key, state, ttl) => { await storeA.set(key, state, ttl); if ((saves += 1) === 2) throw new Error("SIGKILL"); } };
+      const mutationId = `saga-${run}`;
+
+      await assert.rejects(createSagaRunner(saga, { store: dying })({}, { mutationId }), /SIGKILL/);
+      const result = await createSagaRunner(saga, { store: createPostgresSagaStore(db, { tables }) })({}, { mutationId });
+
+      assert.deepEqual(result, { charge: "ch_1" });
+      assert.deepEqual(log, ["reserve", "charge", "confirm"]);
+    });
+
+    test("a failed saga is answered with the same failure on a retry", async () => {
+      const saga = defineSaga({ name: "transfer", steps: [{ name: "credit", run: async () => actionFailure({ code: "account_closed" }) }] });
+      const mutationId = `transfer-${run}`;
+      const first = await createSagaRunner(saga, { store: createPostgresSagaStore(db, { tables }) })({}, { mutationId });
+      const retry = await createSagaRunner(saga, { store: createPostgresSagaStore(db, { tables }) })({}, { mutationId });
+
+      assert.equal(first.code, "account_closed");
+      assert.deepEqual(retry, first);
+    });
+
+    test("the rate limit is shared and its window resets", async () => {
+      const limiterA = createPostgresRateLimiter(db, { tables });
+      const limiterB = createPostgresRateLimiter(db, { tables });
+      const key = `user-${run}`;
+
+      const first = await limiterA.hit(key, 2, 400);
+      const second = await limiterB.hit(key, 2, 400);
+      const third = await limiterA.hit(key, 2, 400);
+
+      assert.deepEqual([first.allowed, second.allowed, third.allowed], [true, true, false]);
+      assert.deepEqual([first.remaining, second.remaining, third.remaining], [1, 0, 0]);
+      assert.ok(third.retryAfterMs > 0 && third.retryAfterMs <= 400, `retryAfterMs ${third.retryAfterMs}`);
+
+      await sleep(450);
+      assert.equal((await limiterB.hit(key, 2, 400)).allowed, true, "a new window");
+    });
+
+    test("prune deletes expired rows only", async () => {
+      const store = createPostgresIdempotencyStore(db, { tables });
+      await store.claim(`short-${run}`, "fp", 50);
+      await store.claim(`long-${run}`, "fp", 60_000);
+      await sleep(100);
+
+      assert.ok((await prunePostgresStores(db, tables)) >= 1);
+      assert.equal((await db.query(`SELECT 1 FROM "${tables.idempotency}" WHERE key = $1`, [`short-${run}`])).rows.length, 0);
+      assert.ok(await store.get(`long-${run}`));
+    });
+  });
+}
+
+test("table names are checked, may have a schema, and postgres.js-style clients work", async () => {
+  assert.throws(() => postgresSchema({ idempotency: "x; DROP TABLE users" }), /not a valid table name/);
+  assert.match(postgresSchema({ idempotency: "app.idem" })[1], /CREATE INDEX IF NOT EXISTS "idem_expires_at" ON "app"\."idem"/);
+
+  const db = new PGlite();
+  try {
+    await db.query("CREATE SCHEMA app");
+    // postgres.js: `(text, values) => sql.unsafe(text, values)` resolves to the rows.
+    const sql = async (text, values) => (await db.query(text, values)).rows;
+    const tables = { idempotency: "app.idem", sagas: "app.sagas", rateLimits: "app.limits" };
+    await ensurePostgresSchema(sql, tables);
+    const store = createPostgresIdempotencyStore(sql, { tables });
+
+    assert.equal(await store.claim("k", "fp", 60_000), undefined);
+    await store.complete("k", { state: "done", fingerprint: "fp", result: { id: 1 } }, 60_000);
+    assert.deepEqual(await store.get("k"), { state: "done", fingerprint: "fp", result: { id: 1 } });
+  } finally {
+    await db.close();
+  }
+});

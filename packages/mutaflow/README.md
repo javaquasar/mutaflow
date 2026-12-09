@@ -541,6 +541,34 @@ export const checkoutAction = createMutationAction(checkoutMutation,
 - Stores: `createMemorySagaStore()` for tests and one server, `createRedisSagaStore(client)` from `mutaflow/redis`, or your own `SagaStore` (`get`, `set` with a TTL).
 - `createMutationAction` and `withFlowContract` handlers get the call's context as their second argument; pass its `mutationId` to the saga. With `idempotency`, a retry that arrives while the saga runs waits for it.
 
+## Postgres Instead of Redis
+
+Idempotent retries, sagas and rate limits need a store every server instance shares. `mutaflow/postgres` keeps them in tables of the database the app already has, so there is no Redis to run:
+
+```ts
+import { Pool } from "pg";
+import {
+  createPostgresIdempotencyStore,
+  createPostgresRateLimiter,
+  createPostgresSagaStore,
+  ensurePostgresSchema,
+} from "mutaflow/postgres";
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+await ensurePostgresSchema(pool); // or put postgresSchema() in a migration
+
+export const renameTodoAction = createMutationAction(renameTodo, handler, { revalidateTag }, {
+  idempotency: { store: createPostgresIdempotencyStore(pool), scope: (input) => input.userId },
+  rateLimit: { limiter: createPostgresRateLimiter(pool), limit: 30, windowMs: 60_000, key: (input) => input.userId },
+});
+export const runCheckout = createSagaRunner(checkout, { store: createPostgresSagaStore(pool) });
+```
+
+- `claim` is one `INSERT ... ON CONFLICT DO UPDATE ... WHERE expired` on the primary key, so of two requests with the same mutation id only one runs the mutation. The rate limit is one atomic upsert per call.
+- Any client with `query(text, values)` works: `pg`, PGlite, Neon, Vercel Postgres. For postgres.js pass `(text, values) => sql.unsafe(text, values)`. The package does not depend on a client.
+- Table names default to `mutaflow_idempotency`, `mutaflow_sagas` and `mutaflow_rate_limits`; pass `tables` to change them, with a schema if you like (`"app.idempotency"`). Expired rows are ignored; `prunePostgresStores(pool)` deletes them, e.g. from a cron job.
+- The stores pass `idempotencyStoreConformance` from `@mutaflow/testkit`, and CI checks them against Postgres 13 and 17.
+
 ## Realtime: Other Users' Changes
 
 When Ann renames a todo, Bob's open page still shows the old title until he reloads. `mutaflow/realtime` sends the invalidations of each successful mutation to the other browsers over Server-Sent Events, and they refresh what shows the data. Ann's own browser recognizes her mutation by its mutation id and does not refresh twice.

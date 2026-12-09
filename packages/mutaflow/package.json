@@ -70,6 +70,10 @@
       "types": "./dist/realtime.d.ts",
       "import": "./dist/realtime.js"
     },
+    "./postgres": {
+      "types": "./dist/postgres.d.ts",
+      "import": "./dist/postgres.js"
+    },
     "./query": {
       "types": "./dist/query.d.ts",
       "import": "./dist/query.js"

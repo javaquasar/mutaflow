@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file.
 - `store.addLayer` with the id of a layer that exists replaces it in place, keeping the order of the runs.
 - **`mutaflow/query`**: `createQueryCacheStore(queryClient)` is a resource store over the TanStack Query cache, so optimistic updates are layers over cached queries that survive refetches; `queryTarget(queryKey)` and `queryKeyOf(target)` map query keys and resource keys; `invalidateQueriesOnSuccess(events, queryClient)` invalidates the queries of each successful run's invalidations.
 - **`mutaflow/swr`**: `createSwrStore()` with `store.provider` for `SWRConfig` and `useSwrStore(store)`, the same layers over the SWR cache; `revalidateOnSuccess(events, mutate)`. `swr` 2 is an optional peer dependency.
+- **`mutaflow/postgres`**: `createPostgresIdempotencyStore`, `createPostgresSagaStore` and `createPostgresRateLimiter` keep idempotency results, saga progress and rate limits in Postgres tables, with any client that has `query(text, values)` (`pg`, PGlite, Neon) or a postgres.js function. `postgresSchema`, `ensurePostgresSchema` and `prunePostgresStores` create and clean the tables. `npm run test:postgres` runs the tests on PGlite, and CI against Postgres 13 and 17.
 - `examples/integrations`: type-checked examples of the integrations (`npm run typecheck:examples`).
 
 ### Upgrading from 0.6

@@ -1251,6 +1251,55 @@ function createLocalInvalidationTransport(): InvalidationTransport;
 function subscribeToInvalidations(options: InvalidationSubscriptionOptions): () => void;
 ```
 
+## mutaflow/postgres
+
+```ts
+type IdempotencyRecord = {
+    state: "pending";
+    fingerprint: string;
+} | {
+    state: "done";
+    fingerprint: string;
+    result: unknown;
+};
+type IdempotencyStore = {
+    claim(key: string, fingerprint: string, ttlMs: number): Promise<IdempotencyRecord | undefined>;
+    get(key: string): Promise<IdempotencyRecord | undefined>;
+    complete(key: string, record: Extract<IdempotencyRecord, {
+        state: "done";
+    }>, ttlMs: number): Promise<void>;
+    release(key: string): Promise<void>;
+};
+type PostgresClientLike = {
+    query(text: string, values?: unknown[]): Promise<{
+        rows: Row[];
+    }>;
+} | ((text: string, values?: unknown[]) => Promise<Row[] | {
+    rows: Row[];
+}>);
+type PostgresSerializer = {
+    stringify(value: unknown): string;
+    parse(text: string): unknown;
+};
+type PostgresStoreOptions = {
+    tables?: PostgresTables;
+    serializer?: PostgresSerializer;
+};
+type PostgresTables = {
+    idempotency?: string;
+    sagas?: string;
+    rateLimits?: string;
+};
+function createPostgresIdempotencyStore(client: PostgresClientLike, options?: PostgresStoreOptions): IdempotencyStore;
+function createPostgresRateLimiter(client: PostgresClientLike, options?: {
+    tables?: PostgresTables;
+}): RateLimiter;
+function createPostgresSagaStore(client: PostgresClientLike, options?: PostgresStoreOptions): SagaStore;
+function ensurePostgresSchema(client: PostgresClientLike, tables?: PostgresTables): Promise<void>;
+function postgresSchema(tables?: PostgresTables): string[];
+function prunePostgresStores(client: PostgresClientLike, tables?: PostgresTables): Promise<number>;
+```
+
 ## mutaflow/query
 
 ```ts
