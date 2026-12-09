@@ -811,10 +811,10 @@ const corners: Record<NonNullable<MutaflowDevtoolsProps["position"]>, React.CSSP
  * Devtools floating over the page: a button in a corner that shows how many
  * runs are going and how many failed, and opens a panel with the timeline,
  * fault injection, time travel and the outbox. Render it once, near the root,
- * in development only:
+ * in development only (`isDevelopment` as your bundler provides it):
  *
  * ```tsx
- * {process.env.NODE_ENV === "development" && <MutaflowDevtools store={events} faults={faults} outbox={outbox} />}
+ * {isDevelopment && <MutaflowDevtools store={events} faults={faults} outbox={outbox} />}
  * ```
  */
 export function MutaflowDevtools({

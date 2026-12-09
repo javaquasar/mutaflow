@@ -372,7 +372,7 @@ const CHANNEL = /^[A-Za-z_][A-Za-z0-9_]*$/;
  * under Postgres' 8000-byte NOTIFY limit.
  *
  * ```ts
- * const listener = new pg.Client(process.env.DATABASE_URL);
+ * const listener = new pg.Client({ connectionString });
  * await listener.connect();
  * const hub = createInvalidationHub({ transport: createPostgresInvalidationTransport(pool, listener) });
  * ```
