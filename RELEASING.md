@@ -10,16 +10,16 @@ A Mutaflow release is considered ready only when:
 - the CI workflow is green
 - the Security workflow is green: security tests, the dependency vulnerability scan and CodeQL
 
-## v0.7.0 Scope
+## v0.8.0 Scope
 
-`v0.7.0` takes mutations beyond the browser tab and the long-running server (see [CHANGELOG.md](CHANGELOG.md)):
-- queued changes stay on screen; `mutaflow/query` and `mutaflow/swr` stores; `mutaflow/postgres` stores and the Postgres invalidation log and LISTEN/NOTIFY transport
-- realtime without a long-running server: polling, WebSockets, Pusher and Ably sources
-- `mutaflow/react-native`, checked against AsyncStorage 3, NetInfo 12 and MMKV 4
-- the `MutaflowDevtools` overlay and `OutboxPanel` in `@mutaflow/devtools`
-- stability tiers, deprecations and `PROTOCOL_VERSION` 1; bundle budgets
+`v0.8.0` is the last minor release before 1.0 (see [CHANGELOG.md](CHANGELOG.md) and [docs/ROADMAP.md](docs/ROADMAP.md)):
+- `defineMutation` is stable
+- the changes from the API review ([docs/API-REVIEW-1.0.md](docs/API-REVIEW-1.0.md)), with what 1.0 removes deprecated and listed in [Migrating to 1.0](docs/migration/to-1.0.md)
+- Node.js 24 or later (`engines.node`)
 
-`mutaflow`, `@mutaflow/devtools` and `@mutaflow/testkit` move to 0.7.0 together, because the peer range `^0.6.0` does not accept `mutaflow` 0.7. `@mutaflow/eslint-plugin` has not changed and stays at 0.6.0: the workflow skips it, as that version is on npm.
+All four packages move to 0.8.0: `devtools` and `testkit` because the peer range `^0.7.0` does not accept `mutaflow` 0.8, and `@mutaflow/eslint-plugin` so that its published version declares Node 24 too.
+
+This is the first release with `actions/setup-node` v7, which no longer sets a placeholder `NODE_AUTH_TOKEN`. Publishing uses Trusted Publishing and does not need it; if the publish step fails on authentication, that is the place to look.
 
 ## Before Publish
 
@@ -48,7 +48,7 @@ Releases are published by GitHub Actions ([.github/workflows/release.yml](.githu
 2. Create the release from `main`, with a tag matching the `mutaflow` version:
 
    ```powershell
-   gh release create v0.7.0 --target main --title "v0.7.0" --notes-file <notes.md>
+   gh release create v0.8.0 --target main --title "v0.8.0" --notes-file <notes.md>
    ```
 
 3. The `Release` workflow first runs the `Security` workflow ([.github/workflows/security.yml](.github/workflows/security.yml)): the security tests ([tests/security.test.mjs](tests/security.test.mjs)), `npm audit` (moderate and above fails) with `npm audit signatures`, and CodeQL with the `security-extended` queries (a finding of medium severity or above fails, see [scripts/check-sarif.mjs](scripts/check-sarif.mjs)). Only when all of them pass does it check that the tag matches the version, run typecheck, build, tests and the security tests again, and publish `mutaflow`, `@mutaflow/devtools`, `@mutaflow/testkit` and `@mutaflow/eslint-plugin` in that order. A package whose version is already on npm is skipped, so bump only what changed.
