@@ -12,7 +12,7 @@ A Mutaflow release is considered ready only when:
 
 ## v0.8.0 Scope
 
-`v1.0.0-rc.0` is the first release candidate of 1.0 (see [CHANGELOG.md](CHANGELOG.md) and [docs/ROADMAP.md](docs/ROADMAP.md)): it removes every API that 0.8 deprecated ([Migrating to 1.0](docs/migration/to-1.0.md)) and changes nothing else.
+`v1.0.0-rc.0` is the first release candidate of 1.0 (see [CHANGELOG.md](CHANGELOG.md) and [docs/ROADMAP.md](docs/ROADMAP.md)): it removes the APIs that 0.8 deprecated and changes nothing else.
 
 All four packages move to 1.0.0-rc.0, and `devtools` and `testkit` require `mutaflow` `^1.0.0-rc.0` (which 1.0.0 and later 1.x versions satisfy too). The version has a hyphen, so the workflow publishes it under the `next` dist-tag and `latest` stays at 0.8.0. Create the GitHub release with `--prerelease`, so it is not shown as the latest release either.
 

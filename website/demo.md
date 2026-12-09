@@ -10,7 +10,9 @@ import MutaflowDemo from "./.vitepress/components/MutaflowDemo.vue";
 
 # Live Demo
 
-A todo list built with Mutaflow, running in this page. The server is a pretend one in the page too: it answers after a network delay, keeps its answers by mutation id, as `idempotency` does, and refuses an edit made on an old version. Faults are set with [`createFaultInjector`](/features/fault-injection), the way you would in development.
+The things that break mutations in production, made to happen on purpose: a slow network, going offline, an answer that never arrives, a colleague's edit, a change of mind. The todo list below runs on Mutaflow and stays correct through each one, and the devtools under it show what every run did.
+
+The server is a pretend one, in the page too. It answers after a network delay, keeps its answers by mutation id as `idempotency` does, and refuses an edit made on an old version. Faults are set with [`createFaultInjector`](/features/fault-injection), the way you would set them in development.
 
 <MutaflowDemo />
 

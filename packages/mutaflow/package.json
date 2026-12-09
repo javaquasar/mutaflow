@@ -1,7 +1,21 @@
 {
   "name": "mutaflow",
   "version": "1.0.0-rc.0",
-  "description": "Mutation orchestration for Next.js Server Actions",
+  "description": "Mutations that survive real users: optimistic UI, retries, conflicts, offline queues and cache invalidation for React and Next.js",
+  "keywords": [
+    "react",
+    "nextjs",
+    "server-actions",
+    "mutations",
+    "optimistic-ui",
+    "optimistic-updates",
+    "offline",
+    "idempotency",
+    "retries",
+    "conflicts",
+    "cache-invalidation",
+    "react-native"
+  ],
   "license": "MIT",
   "repository": {
     "type": "git",

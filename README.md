@@ -3,30 +3,31 @@
 [![CI](https://github.com/javaquasar/mutaflow/actions/workflows/ci.yml/badge.svg)](https://github.com/javaquasar/mutaflow/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-Mutation orchestration for Next.js Server Actions.
+**Mutations that survive real users.** Optimistic UI, retries, conflicts, offline queues and cache invalidation for React and Next.js, declared once per mutation and tested like code.
 
 **Documentation:** https://javaquasar.github.io/mutaflow/ · **Live demo:** https://javaquasar.github.io/mutaflow/demo
 
-Mutaflow is for the part that starts after an action is callable:
-- optimistic UI
-- rollback and reconcile
-- invalidation and consistency
-- server action orchestration
-- mutation devtools and test helpers
+Calling a Server Action takes one line. The rest of the work starts when users click twice, lose the connection halfway through a save, edit in two tabs, or change a record a colleague just changed. Mutaflow handles that part. You describe a mutation once: its input, its optimistic update, how concurrent runs behave, what may be retried and which caches it refreshes. The server action and the client both use that definition, devtools show it, and your tests can check it.
 
 ## Why Mutaflow
 
-Server Actions are powerful, but production mutation flows still end up spread across optimistic state, invalidation, retries, redirects, error handling, and custom glue code.
+- **One definition, both sides.** `defineMutation` holds a mutation's name, input schema and cache contract. The server action validates and invalidates with it, and the client flow reports exactly what the server refreshed. Nothing is kept as a string in two places, and the ESLint plugin and the `mutaflow-contracts` CLI catch drift in CI.
+- **Correct when users are not careful.** Double clicks and autosave are handled by concurrency per key (`queue`, `drop`, `latest`). A lost response is retried with the same mutation id, so the server applies the change once. A stale edit comes back as a conflict that can be merged. While offline, changes wait in an outbox and survive a reload. Several tabs share one queue. An undo window holds a delete before it is sent.
+- **Optimistic UI that never lies.** Each run's optimistic update is a layer over the confirmed data. Fresh data from the server keeps the runs still in flight on top, and a failed run removes only its own layer. Temporary ids turn into real ids in links and in later requests. This works over Server Component data (`useOptimistic`), a store of its own, or the TanStack Query and SWR caches.
+- **Cache refresh you can check.** Tags and paths come from a typed registry, reads use the same registry (`cacheTags`), and a coverage test fails when a read is never refreshed or an invalidation is never read. Other users' screens refresh too (`mutaflow/realtime`).
+- **Every run, visible and replayable.** Each run writes an event log. It feeds the devtools overlay, OpenTelemetry and Sentry, with one trace from the click to the server handler. You can record a race in the browser and replay it as a test, let `fuzzRaces` try hundreds of orderings, and inject faults in development.
+- **Fits the stack you have.** It works with plain Server Actions, next-safe-action, React Router 7 and TanStack Start (`mutaflow/http`), and React Native. Adopt it one mutation at a time. It is tree-shaken: `createFlow` and `runFlow` are 5.7 kB gzip, and the whole runtime is 10.1 kB.
+- **Built to be relied on.** 1.0 freezes the stable API under semantic versioning and a written deprecation policy ([STABILITY.md](docs/STABILITY.md)). The wire protocol is versioned. Every package is published from CI with npm provenance, after security tests and CodeQL.
 
-Mutaflow gives that lifecycle one place to live.
+### When to use it
 
-## Visuals
+Mutaflow pays off when an app has many mutations and users who should not lose work. That includes dashboards, admin panels, collaborative editors, apps on flaky networks, and buttons that must not charge twice. For a form that posts and reloads the page, a plain Server Action is enough. For caching reads, keep TanStack Query or SWR: Mutaflow handles the mutations and writes its optimistic updates into their caches.
 
-### Devtools Overview
+## Devtools
+
+Every run of every flow, in a timeline you can filter and inspect:
 
 ![Mutaflow Devtools Overview](docs/assets/devtools-overview.svg)
-
-### Devtools Inspector
 
 ![Mutaflow Devtools Inspector](docs/assets/devtools-inspector.svg)
 
@@ -144,6 +145,10 @@ Mutaflow organizes what happens around the call: optimistic updates, retries and
 
 They work together: `mutaflow/next-safe-action` wraps a safe action into a flow. See the [feature table and an example](packages/mutaflow/README.md#mutaflow-vs-next-safe-action).
 
+### Mutaflow vs TanStack Query and SWR
+
+TanStack Query and SWR cache reads, and run a mutation as a request with callbacks around it. Mutaflow is about the mutation itself: an id the server deduplicates, a queue that survives going offline, conflicts, and a cache contract that the server applies. It works alongside them: `mutaflow/query` and `mutaflow/swr` keep Mutaflow's optimistic layers in their caches. See [migrating from `useMutation`](docs/migration/tanstack-query.md).
+
 ### Mutaflow vs Handwritten Server Action Glue
 
 Handwritten glue is flexible, but it usually scatters mutation behavior across:
@@ -153,7 +158,7 @@ Handwritten glue is flexible, but it usually scatters mutation behavior across:
 - cache invalidation calls
 - logging and error handling
 
-Mutaflow trades some raw freedom for a more inspectable and reusable mutation system.
+`useOptimistic` plus `revalidateTag` is fine for one form. Across a whole app, the same questions come back in every component: what happens on a double click, on a lost response, offline, or in a second tab. Mutaflow answers them once, in the flow, and makes every answer visible in devtools and testable.
 
 ## Examples
 
