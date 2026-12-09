@@ -86,7 +86,7 @@ export type Mutation<TInput, TResult> = {
 };
 
 /**
- * Experimental. Defines a mutation once for both sides of a Next.js app:
+ * Defines a mutation once for both sides of a Next.js app:
  *
  * ```ts
  * // lib/todos.mutation.ts (shared)
@@ -105,6 +105,8 @@ export type Mutation<TInput, TResult> = {
  * // component
  * const form = useFlowForm(createTodoFlow, { state: todos });
  * ```
+ *
+ * @experimental Its API may still change in a minor release.
  */
 export function defineMutation<TInput, TResult>(definition: MutationDefinition<TInput, TResult>): Mutation<TInput, TResult> {
   const { name, input: schema, invalidate, consistency, version } = definition;

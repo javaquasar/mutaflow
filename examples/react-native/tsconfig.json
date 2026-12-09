@@ -1,0 +1,19 @@
+{
+  // Type checks the example against the real types of AsyncStorage 3,
+  // NetInfo 12 and MMKV 4, and mutaflow's sources.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false,
+    "skipLibCheck": true,
+    "jsx": "react-jsx",
+    "types": [],
+    "paths": {
+      "mutaflow": ["../../packages/mutaflow/src/index.ts"],
+      "mutaflow/*": ["../../packages/mutaflow/src/*.ts"],
+      "react": ["./node_modules/@types/react"]
+    }
+  },
+  "include": ["src/**/*"]
+}

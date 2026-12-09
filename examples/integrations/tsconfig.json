@@ -1,0 +1,20 @@
+{
+  // Type checks the integration examples against the package sources:
+  //   npm run typecheck:examples   (from the repository root)
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false,
+    "allowImportingTsExtensions": true,
+    "types": ["node"],
+    "typeRoots": ["../../node_modules/@types"],
+    "paths": {
+      "mutaflow": ["../../packages/mutaflow/src/index.ts"],
+      "mutaflow/*": ["../../packages/mutaflow/src/*.ts"],
+      "@mutaflow/devtools": ["../../packages/devtools/src/index.tsx"],
+      "@mutaflow/testkit": ["../../packages/testkit/src/index.ts"]
+    }
+  },
+  "include": ["src/**/*"]
+}

@@ -370,14 +370,16 @@ export const outbox = createMutationOutbox({
   storage: createIndexedDbOutboxStorage(),
   flows: [createTodoFlow, deleteTodoFlow], // found again by name after a reload
   events,
+  store, // queued changes stay on screen until they are sent
 });
 if (typeof window !== "undefined") outbox.start(); // now, when back online, and every 30 s
 
 // component
-const create = useFlow(createTodoFlow, { outbox });
+const create = useFlow(createTodoFlow, { store, outbox });
 const { pending, flush } = useOutbox(outbox); // "3 changes not saved yet. Retry"
 ```
 
+- With `store`, a queued run keeps its optimistic update on screen until the outbox sends it: the list shows the change made offline, under a "not saved yet" badge if you like (`store.pendingLayers(target)`). After a reload the outbox shows the updates of its entries again. The update goes away only when the server answers with a failure, or the entry is discarded or dropped. Runs must use the outbox's `store`; `keepOptimistic: false` rolls queued runs back instead.
 - Only errors without an answer are queued. An answer, such as `actionFailure(...)`, invalid input or a conflict, ends the run as before: sending it again would fail the same way.
 - One tab sends the entries at a time (a Web Lock), so two open tabs do not send the same change twice.
 - With an undo window, the entry is recorded when the window opens and sent after it: a change the user did not take back is saved even if the page was closed within the window.
@@ -539,6 +541,34 @@ export const checkoutAction = createMutationAction(checkoutMutation,
 - Stores: `createMemorySagaStore()` for tests and one server, `createRedisSagaStore(client)` from `mutaflow/redis`, or your own `SagaStore` (`get`, `set` with a TTL).
 - `createMutationAction` and `withFlowContract` handlers get the call's context as their second argument; pass its `mutationId` to the saga. With `idempotency`, a retry that arrives while the saga runs waits for it.
 
+## Postgres Instead of Redis
+
+Idempotent retries, sagas and rate limits need a store every server instance shares. `mutaflow/postgres` keeps them in tables of the database the app already has, so there is no Redis to run:
+
+```ts
+import { Pool } from "pg";
+import {
+  createPostgresIdempotencyStore,
+  createPostgresRateLimiter,
+  createPostgresSagaStore,
+  ensurePostgresSchema,
+} from "mutaflow/postgres";
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+await ensurePostgresSchema(pool); // or put postgresSchema() in a migration
+
+export const renameTodoAction = createMutationAction(renameTodo, handler, { revalidateTag }, {
+  idempotency: { store: createPostgresIdempotencyStore(pool), scope: (input) => input.userId },
+  rateLimit: { limiter: createPostgresRateLimiter(pool), limit: 30, windowMs: 60_000, key: (input) => input.userId },
+});
+export const runCheckout = createSagaRunner(checkout, { store: createPostgresSagaStore(pool) });
+```
+
+- `claim` is one `INSERT ... ON CONFLICT DO UPDATE ... WHERE expired` on the primary key, so of two requests with the same mutation id only one runs the mutation. The rate limit is one atomic upsert per call.
+- Any client with `query(text, values)` works: `pg`, PGlite, Neon, Vercel Postgres. For postgres.js pass `(text, values) => sql.unsafe(text, values)`. The package does not depend on a client.
+- Table names default to `mutaflow_idempotency`, `mutaflow_sagas`, `mutaflow_rate_limits` and `mutaflow_invalidations` (realtime, below); pass `tables` to change them, with a schema if you like (`"app.idempotency"`). Expired rows are ignored; `prunePostgresStores(pool)` deletes them, e.g. from a cron job.
+- The stores pass `idempotencyStoreConformance` from `@mutaflow/testkit`, and CI checks them against Postgres 13 and 17.
+
 ## Realtime: Other Users' Changes
 
 When Ann renames a todo, Bob's open page still shows the old title until he reloads. `mutaflow/realtime` sends the invalidations of each successful mutation to the other browsers over Server-Sent Events, and they refresh what shows the data. Ann's own browser recognizes her mutation by its mutation id and does not refresh twice.
@@ -602,6 +632,48 @@ export const hub = createInvalidationHub({
   }),
 });
 ```
+
+Or without Redis, with Postgres LISTEN/NOTIFY: `createPostgresInvalidationTransport(pool, connect)` from `mutaflow/postgres`, where `connect` opens a `pg.Client`. When that connection drops, the transport opens a new one, and the hub sends browsers a `reset`, since messages sent meanwhile are lost. A message over NOTIFY's 8000-byte limit is sent in parts, each with some of its invalidations.
+
+### On Serverless Hosts
+
+A serverless function cannot keep a stream open, and its instances share no memory. There the browser polls, or listens to a hosted service:
+
+```ts
+// Every instance writes invalidations to a table; browsers ask for what is new.
+export const hub = createInvalidationHub({ log: createPostgresInvalidationLog(pool) });
+export const GET = (request: Request) => hub.pollResponse(request); // app/api/invalidations/route.ts
+
+// In the browser:
+subscribeToInvalidations({ source: pollingSource("/api/invalidations", { intervalMs: 5000 }), events, onInvalidate: () => router.refresh() });
+```
+
+- `pollingSource` asks every `intervalMs`. One tab of the browser polls for all of them (Web Locks and `BroadcastChannel`; `tabs: false`, or without them, each tab polls and pauses while hidden), and when it closes another takes over. After failed polls (offline, 5xx) it waits longer each time, with jitter, up to `maxIntervalMs` (60 s). Its first answer only sets the cursor. `prunePostgresStores` deletes invalidations older than an hour; a browser away longer gets `onReset` (pass the same age as `maxAgeMs` to the log if you change it). `createMemoryInvalidationLog()` does the same in one process.
+- The Postgres log hands out messages in the order their transactions ended, and only once every earlier transaction has ended, so a message that commits late is not skipped. A transaction left open for long anywhere in the database holds messages back until it ends.
+- Hosted pub/sub: publish with `broadcast: (message) => pusher.trigger("invalidations", "invalidate", message)` (or Ably's `channel.publish`), and listen with `source: pusherSource(pusher.subscribe("invalidations"))` or `ablySource(ably.channels.get("invalidations"))`.
+- WebSockets: `hub.webSocket(socket)` on runtimes that accept them (Bun, Deno, Cloudflare, `ws`), with `source: webSocketSource(url)` in the browser. It reconnects, waiting from `reconnectMs` (1 s) up to `maxReconnectMs` (30 s) with jitter, and then calls `onReset`.
+- A message that arrives twice, by two routes or a replay, is applied once.
+
+## React Native and Expo
+
+mutaflow runs on React Native as it is. Without `navigator.locks`, the outbox and `tabs` concurrency apply within the app, which is one "tab"; `createTabSync` is not needed. `mutaflow/react-native` adds what the browser had:
+
+```ts
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import NetInfo from "@react-native-community/netinfo";
+import { AppState } from "react-native";
+import { appStateTrigger, createAsyncStorageOutboxStorage, netInfoTrigger } from "mutaflow/react-native";
+
+export const outbox = createMutationOutbox({ storage: createAsyncStorageOutboxStorage(AsyncStorage), flows, store });
+
+useEffect(() => outbox.start({ triggers: [netInfoTrigger(NetInfo), appStateTrigger(AppState)] }), []);
+```
+
+- `createAsyncStorageOutboxStorage(AsyncStorage)` or `createMmkvOutboxStorage(new MMKV())` keep the entries, one key per entry, when the app is closed. Inputs must be JSON. `prefix` separates outboxes. AsyncStorage keeps an index of the entries under `<prefix>#index`, so reading the outbox does not list every key of the app.
+- `netInfoTrigger(NetInfo)` flushes when the device goes from offline to online; `appStateTrigger(AppState)` when the app comes back to the foreground, since timers do not run in the background. Either sends entries without waiting for their backoff.
+- Queued changes stay on screen after a restart, as in the browser.
+- Checked against the real AsyncStorage 3, NetInfo 12 and MMKV 4 (their types and test mocks) in [examples/react-native](https://github.com/javaquasar/mutaflow/tree/main/examples/react-native); AsyncStorage 1 and 2 (`multiGet`) work too. Not run on a device in CI.
+- Hermes has no `crypto.randomUUID`: mutation ids fall back to `crypto.getRandomValues`. Add `react-native-get-random-values` (imported first): without it ids come from `Math.random`, which may repeat across devices, and mutaflow warns once.
 
 ## Several Tabs
 
@@ -772,6 +844,67 @@ export const renameTodoFlow = renameTodo.client(createHttpAction("/api/todos/ren
 - The handler also reads form posts, so a `<Form method="post">` works before JavaScript loads.
 - Pass `cache` to purge a CDN or a server cache with the invalidations. React Router and TanStack Router reload their loaders after an action on their own.
 
+## TanStack Query and SWR
+
+An app that already keeps its data in TanStack Query or SWR keeps it there. `mutaflow/query` and `mutaflow/swr` give flows a store over that cache: the optimistic update of each run is a layer over the cached data, a refetch lands under it, and a failed run takes back only its own update. The invalidations of a successful run refresh the matching queries.
+
+```tsx
+// TanStack Query
+import { createQueryCacheStore, invalidateQueriesOnSuccess, queryTarget } from "mutaflow/query";
+
+const store = createQueryCacheStore(queryClient);
+invalidateQueriesOnSuccess(events, queryClient); // tag "todos" → invalidateQueries({ queryKey: ["todos"] })
+
+const toggleTodoFlow = createFlow({
+  name: "toggleTodo",
+  action: toggleTodoAction,
+  optimistic: { target: queryTarget<Todo[]>(["todos"]), apply: (todos, input) => toggle(todos, input) },
+  invalidate: [{ kind: "tag", value: "todos" }],
+});
+
+const { data } = useQuery({ queryKey: ["todos"], queryFn: fetchTodos }); // shows the optimistic state
+const toggleTodo = useFlow(toggleTodoFlow, { store, events });
+```
+
+```tsx
+// SWR
+import { createSwrStore, revalidateOnSuccess, useSwrStore } from "mutaflow/swr";
+
+const store = createSwrStore();
+<SWRConfig value={{ provider: store.provider }}><Todos /></SWRConfig>;
+
+function Todos() {
+  useSwrStore(store); // gives the store this SWRConfig's mutate
+  const { mutate } = useSWRConfig();
+  useEffect(() => revalidateOnSuccess(events, mutate), [mutate]);
+  const { data } = useSWR<Todo[]>("/api/todos", fetchTodos);
+  const toggleTodo = useFlow(toggleTodoFlow, { store, events }); // optimistic.target: "/api/todos"
+}
+```
+
+- `queryTarget(queryKey)` is the resource key of a query: `"todos"` for `["todos"]`, JSON for longer keys (`queryTarget(["todos", id])`). SWR keys must be strings.
+- By default a tag refreshes the query key it splits into at dots (`"todos.byId.t1"` → `["todos", "byId", "t1"]`), which TanStack Query matches as a prefix; SWR revalidates the key equal to the tag. Pass `queryKey(entry)` or `key(entry)` to map them yourself. Paths are skipped.
+- Both stores work with `useResource`, the outbox (queued changes stay in the cache until sent) and `useMutationState`. The modules do not import TanStack Query; `mutaflow/swr` needs `swr` 2.
+
+## Bundle Size
+
+The packages are ESM with `sideEffects: false`, and each feature is its own module, so an app pays only for what it imports. Measured minified and gzipped, with React as a peer:
+
+<!-- size-table:start (npm run size -- --readme) -->
+| Import | gzip |
+|---|---|
+| `createFlow`, `runFlow` | 5.7 kB |
+| `useFlow`, `createResourceStore`, `useResource` | 6.9 kB |
+| `useOptimisticFlow` | 6.5 kB |
+| `defineMutation`, `createServerActionAdapter` (`mutaflow/next`) | 1.6 kB |
+| `createMutationOutbox`, IndexedDB storage | 7.4 kB |
+| `createQueryCacheStore` (`mutaflow/query`) | 1.4 kB |
+| `MutaflowDevtools` overlay (`@mutaflow/devtools`) | 6.5 kB |
+| everything in `mutaflow` | 10.2 kB |
+<!-- size-table:end -->
+
+The table is generated (`npm run size -- --readme`), and CI fails when it is out of date. CI also fails when an import grows past its budget (`scripts/bundle-budget.json`), or pulls in a module it does not import, such as record and replay or three-way merge, with esbuild or with Rollup. Run `npm run size` to see the numbers.
+
 ## Why Mutaflow
 
 Mutaflow is aimed at teams that like Server Actions but do not want mutation logic to dissolve into ad hoc glue code.
@@ -909,6 +1042,9 @@ Mutaflow centralizes that behavior in flow definitions and gives you a more insp
 
 - consumer demo: [examples/published-next-app/README.md](https://github.com/javaquasar/mutaflow/blob/main/examples/published-next-app/README.md)
 - concepts guide: [docs/CONCEPTS.md](https://github.com/javaquasar/mutaflow/blob/main/docs/CONCEPTS.md)
+- recipes: [file upload, infinite list, autosave, payment](https://github.com/javaquasar/mutaflow/tree/main/docs/recipes)
+- migrating from [TanStack Query `useMutation`](https://github.com/javaquasar/mutaflow/blob/main/docs/migration/tanstack-query.md) or [next-safe-action](https://github.com/javaquasar/mutaflow/blob/main/docs/migration/next-safe-action.md)
+- integration examples, type-checked: [examples/integrations](https://github.com/javaquasar/mutaflow/tree/main/examples/integrations)
 
 ## Status
 

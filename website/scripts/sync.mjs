@@ -5,7 +5,7 @@
 // (index.md, guide/*.md) stay as they are.
 //
 //   node scripts/sync.mjs     writes the pages and .vitepress/generated.json
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -27,15 +27,19 @@ export const FEATURE_PAGES = [
   { group: "Reliability", slug: "idempotency", title: "Idempotent Retries", sections: ["Idempotent Retries"] },
   { group: "Reliability", slug: "outbox", title: "Offline Outbox", sections: ["Offline Outbox"] },
   { group: "Reliability", slug: "tabs", title: "Several Tabs", sections: ["Several Tabs"] },
+  { group: "Reliability", slug: "react-native", title: "React Native and Expo", sections: ["React Native and Expo"] },
   { group: "Reliability", slug: "conflicts", title: "Conflicts and Merging", sections: ["Conflicts"] },
   { group: "Reliability", slug: "sagas", title: "Sagas", sections: ["Multi-step Mutations (Sagas)"] },
   { group: "Reliability", slug: "server-guards", title: "Server Guards", sections: ["Server Guards"] },
+  { group: "Reliability", slug: "postgres", title: "Postgres Instead of Redis", sections: ["Postgres Instead of Redis"] },
   { group: "Scale", slug: "coalescing-batching", title: "Coalescing and Batching", sections: ["Fewer Requests"] },
   { group: "Scale", slug: "realtime", title: "Realtime Invalidations", sections: ["Realtime: Other Users' Changes"] },
   { group: "Testing and Debugging", slug: "cache-coverage", title: "Cache Coverage", sections: ["Cache Coverage"] },
   { group: "Testing and Debugging", slug: "record-replay", title: "Record, Replay and Fuzz", sections: ["Record and Replay"] },
   { group: "Testing and Debugging", slug: "fault-injection", title: "Fault Injection", sections: ["Fault Injection"] },
   { group: "Integrations", slug: "http", title: "Other Frameworks: HTTP", sections: ["Other Frameworks: HTTP"] },
+  { group: "Integrations", slug: "query-caches", title: "TanStack Query and SWR", sections: ["TanStack Query and SWR"] },
+  { group: "Integrations", slug: "bundle-size", title: "Bundle Size", sections: ["Bundle Size"] },
   { group: "Integrations", slug: "comparison", title: "Comparison", sections: ["Why Mutaflow", "Comparison"] },
   { group: "Integrations", slug: "entry-points", title: "Entry Points", sections: ["Key Surfaces", "Ecosystem"] },
 ];
@@ -178,7 +182,7 @@ export function syncDocs({ root, out }) {
     }
   }
 
-  for (const dir of ["features", "packages", "api"]) {
+  for (const dir of ["features", "packages", "api", "recipes", "migration"]) {
     rmSync(join(out, dir), { recursive: true, force: true });
     mkdirSync(join(out, dir), { recursive: true });
   }
@@ -219,7 +223,26 @@ ${text}` : text);
   const concepts = readFileSync(join(root, "docs/CONCEPTS.md"), "utf8").replace(/^﻿/, "");
   write("guide/concepts.md", `${escapeVue(rewriteLinks(concepts, { anchors, sourceDir: "docs" })).trim()}${editLink("docs/CONCEPTS.md")}`);
 
+  // docs/recipes and docs/migration: one page per file, titled by its first heading.
+  const guides = {};
+  for (const dir of ["recipes", "migration"]) {
+    guides[dir] = [];
+    const files = readdirSync(join(root, "docs", dir)).filter((name) => name.endsWith(".md")).sort();
+    const pages = files.map((name) => ({ source: `docs/${dir}/${name}`, slug: name.replace(/\.md$/, "") }));
+    // The stability policy goes with the migration guides.
+    if (dir === "migration") pages.push({ source: "docs/STABILITY.md", slug: "stability" });
+
+    for (const page of pages) {
+      const text = readFileSync(join(root, page.source), "utf8").replace(/^﻿/, "");
+      const title = /^# (.+)$/m.exec(text)?.[1] ?? page.slug;
+      write(`${dir}/${page.slug}.md`, `${escapeVue(rewriteLinks(text, { anchors, sourceDir: dirname(page.source) })).trim()}${editLink(page.source)}`);
+      guides[dir].push({ link: `/${dir}/${page.slug}`, text: title.replace(/^Recipe: /, "").replace(/^Migrating from /, "From ").replace(/`/g, "") });
+    }
+  }
+
   const generated = {
+    recipes: guides.recipes,
+    migration: guides.migration,
     features: FEATURE_PAGES.map(({ group, slug, title }) => ({ group, link: `/features/${slug}`, text: title })),
     packages: PACKAGE_PAGES.map(({ slug, title }) => ({ link: `/packages/${slug}`, text: title })),
     api: API_PAGES.map(({ slug, title }) => ({ link: `/api/${slug}`, text: title })),

@@ -62,6 +62,12 @@ jobs:
       - name: Package exports resolve
         run: npm run check:exports
 
+      # What apps import, bundled and minified: each must stay within its
+      # gzip budget in scripts/bundle-budget.json, and leave out the code it
+      # does not import. Run `npm run size -- --update` after a deliberate change.
+      - name: Bundle size
+        run: npm run size
+
   redis:
     name: Redis idempotency store against Redis ${{ matrix.redis }}
     runs-on: ubuntu-latest
@@ -98,6 +104,68 @@ jobs:
       # invalidations over pub/sub. Skipped only when REDIS_URL is unset.
       - name: Redis tests
         run: npm run test:redis
+
+  postgres:
+    name: Postgres stores against ${{ matrix.postgres }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest supported and the newest Postgres the stores are checked with.
+        postgres: ["postgres:13-alpine", "postgres:17-alpine"]
+    services:
+      postgres:
+        image: ${{ matrix.postgres }}
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          cache: npm
+
+      - run: npm ci
+
+      # The same tests npm test runs on PGlite, also against a real server
+      # through pg: conformance, claims from two instances, sagas, rate limits.
+      - name: Postgres tests
+        run: npm run test:postgres
+
+  react-native:
+    name: React Native packages (AsyncStorage, NetInfo, MMKV)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            examples/react-native/package-lock.json
+
+      - run: npm ci
+      - run: npm run build
+
+      # The example against the real types of the packages, and the outbox
+      # against the in-memory mocks they ship, without react-native itself.
+      - name: Type check and test
+        working-directory: examples/react-native
+        run: |
+          npm ci
+          npm run check
 
   examples:
     name: Build and test the Next.js example

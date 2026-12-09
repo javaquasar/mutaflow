@@ -100,6 +100,23 @@ test("a README section without a page fails the sync", () => {
   }
 });
 
+test("recipes, migration guides and the stability policy get pages", () => {
+  const site = generate();
+
+  try {
+    const manifest = JSON.parse(readFileSync(join(site.out, ".vitepress/generated.json"), "utf8"));
+    assert.deepEqual(manifest.recipes.map((page) => page.text), ["Autosave", "File Upload", "Infinite List", "Payment"]);
+    assert.deepEqual(manifest.migration.map((page) => page.text), ["From next-safe-action", "From TanStack Query useMutation", "Stability and deprecation policy"]);
+    for (const page of [...manifest.recipes, ...manifest.migration]) {
+      assert.ok(existsSync(join(site.out, `${page.link.slice(1)}.md`)), page.link);
+    }
+    // Links to examples go to GitHub, where the files are.
+    assert.match(readFileSync(join(site.out, "recipes/payment.md"), "utf8"), /\(https:\/\/github\.com\/javaquasar\/mutaflow\/blob\/main\/examples\/integrations\/src\/recipes\/payment\.ts\)/);
+  } finally {
+    site.cleanup();
+  }
+});
+
 test("the hand-written pages link only to pages that exist", () => {
   const site = generate();
   const broken = [];

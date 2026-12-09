@@ -4,12 +4,14 @@ Devtools package for inspecting Mutaflow mutation timelines.
 
 ## Current Components
 
+- `MutaflowDevtools`: a floating button with the panels below behind it
 - `MutationSummaryPanel`
 - `MutationTimelinePanel`
 - `MutationEventInspector`
 - `MutationDevtoolsPanel`
 - `FaultInjectionPanel`: break the network of one flow on purpose
 - `MutationTimeTravelPanel` and `timeTravelFrames`: step through runs, live or from a recording
+- `OutboxPanel`: the mutations waiting in the outbox, with "Send now" and "Discard"
 
 ## Current Direction
 
@@ -30,6 +32,24 @@ The package now helps answer the practical debugging questions behind a mutation
 - filtering by event type
 - summary cards for success, errors, cancellations, and retries
 - richer event inspection for `meta`, `consistency`, and merged invalidations
+
+## Floating Devtools
+
+Render `MutaflowDevtools` once, near the root of the app, in development only:
+
+```tsx
+import { MutaflowDevtools } from "@mutaflow/devtools";
+
+{process.env.NODE_ENV === "development" && (
+  <MutaflowDevtools store={events} faults={faults} outbox={outbox} />
+)}
+```
+
+- A button floats in a corner (`position`, default `bottom-right`). It shows how many runs are going and how many failed since the panel was last open, and turns red on a new failure.
+- It opens a panel with tabs: Timeline, Faults (with `faults`), Time travel and Outbox (with `outbox`). The focus moves to the selected tab; arrow keys, Home and End switch tabs; Escape (with the focus in the panel) closes it and puts the focus back on the button.
+- The [live demo](https://javaquasar.github.io/mutaflow/demo) shows it in the bottom right corner.
+- Whether it is open and which tab is shown survive a reload (`storageKey`, `null` to keep nothing). `initialIsOpen` opens it on the first load.
+- `OutboxPanel` lists what waits in the outbox: each mutation's input, attempts, next attempt and last error. "Send now" flushes them; "Discard" forgets one.
 
 ## Example
 

@@ -20,6 +20,7 @@ export {
 } from "./core/mutationState.js";
 export type { MutationSkipReason } from "./core/concurrency.js";
 export { defineFlowContract, resolveFlowContract } from "./core/contract.js";
+export { PROTOCOL_VERSION } from "./core/protocol.js";
 export { createFlow } from "./core/createFlow.js";
 export { defineResource } from "./core/resource.js";
 export { createMutationEventStore } from "./core/events.js";

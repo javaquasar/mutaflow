@@ -42,11 +42,11 @@ test("a lost answer is retried and answered from the idempotency store, so it is
 
 test("offline changes wait in the outbox and are sent when the network is back", async ({ page }) => {
   await page.getByRole("button", { name: "Offline" }).click();
-  await page.getByLabel("Done: Water the plants").click(); // not check(): the change rolls back at once
+  await page.getByLabel("Done: Water the plants").check();
 
   await expect(outbox(page)).toHaveText("1 change waiting in the outbox.");
   await expect(todo(page, "Water the plants")).toContainText("waiting");
-  await expect(page.getByLabel("Done: Water the plants")).not.toBeChecked();
+  await expect(page.getByLabel("Done: Water the plants")).toBeChecked(); // kept on screen while it waits
 
   await page.getByRole("button", { name: "Normal" }).click();
   await page.getByRole("button", { name: "Send now" }).click();
@@ -78,6 +78,30 @@ test("a delete can be undone within its window, and no request is sent", async (
   await expect(page.getByTestId("todo")).toHaveCount(3);
   await page.waitForTimeout(500);
   await expect(serverLog(page)).toContainText("No requests yet.");
+});
+
+test("the floating devtools count new failures, open with the focus on a tab, and close with Escape", async ({ page }) => {
+  const toggle = page.getByRole("button", { name: /^Mutaflow devtools:/ });
+  await expect(toggle).toHaveAccessibleName("Mutaflow devtools: 0 running, 0 new failures");
+
+  // A conflict is a failure the server answered.
+  await todo(page, "Buy oat milk").getByRole("button", { name: "Ann edits" }).click();
+  await page.getByLabel("Done: Buy oat milk").check();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(toggle).toHaveAccessibleName("Mutaflow devtools: 0 running, 1 new failure");
+
+  await toggle.click();
+  const dialog = page.getByRole("dialog", { name: "Mutaflow devtools" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("tab", { name: "Timeline" })).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(dialog.getByRole("tab", { name: "Outbox" })).toBeFocused();
+  await expect(dialog.getByTestId("outbox-count")).toHaveText("Nothing waiting");
+
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(toggle).toBeFocused();
+  await expect(toggle).toHaveAccessibleName("Mutaflow devtools: 0 running, 0 new failures");
 });
 
 test("the devtools tabs show the runs", async ({ page }) => {

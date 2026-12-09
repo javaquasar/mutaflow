@@ -198,6 +198,7 @@ type FlowRunJournal = {
     begin(entry: FlowJournalEntry): void | Promise<void>;
     finish(mutationId: string): void | Promise<void>;
     defer(mutationId: string, error: unknown): void | Promise<void>;
+    keepsOptimistic?(store: ResourceStore): boolean;
 };
 type FlowRunOptions<TMeta extends FlowMeta = FlowMeta> = {
     store?: ResourceStore;
@@ -402,6 +403,7 @@ type OptimisticConfig<TInput, TResult, TState = any> = {
     onSuccess?(current: TState, result: TResult, input: TInput): TState;
 };
 type OptimisticPatch<TInput, TState> = Pick<OptimisticConfig<TInput, unknown, TState>, "target" | "apply" | "rollback">;
+const PROTOCOL_VERSION = 1;
 type ReconcileConfig<TResult, TState = any> = {
     target?: ResourceKey<TState>;
     onSuccess?(current: TState, result: TResult): TState;
@@ -691,6 +693,7 @@ function createActionBatcher(batchAction: BatchAction, options?: ActionBatcherOp
 function createInvalidationRegistry<T extends InvalidationRegistryShape>(registry: T): T;
 function createNextSafeActionAdapter<TInput, TResult>(action: NextSafeActionLike<TInput, TResult>, options?: NextSafeActionAdapterOptions): FlowActionAdapter<TInput, TResult>;
 function createServerActionAdapter<TInput, TResult>(action: (input: TInput, context?: ServerActionContext) => Promise<TResult>, options?: ServerActionAdapterOptions): FlowActionAdapter<TInput, TResult>;
+/** @experimental */
 function defineMutation<TInput, TResult>(definition: MutationDefinition<TInput, TResult>): Mutation<TInput, TResult>;
 function definePaths<T extends InvalidationRegistryShape>(factory: (builder: typeof paths) => T): T;
 function defineTags<T extends InvalidationRegistryShape>(factory: (builder: typeof tags) => T): T;
@@ -1013,6 +1016,7 @@ type FlowRunJournal = {
     begin(entry: FlowJournalEntry): void | Promise<void>;
     finish(mutationId: string): void | Promise<void>;
     defer(mutationId: string, error: unknown): void | Promise<void>;
+    keepsOptimistic?(store: ResourceStore): boolean;
 };
 type LockManagerLike = {
     request(name: string, options: {
@@ -1028,9 +1032,7 @@ type MutationOutbox = FlowRunJournal & {
     flush(options?: {
         force?: boolean;
     }): Promise<OutboxFlushResult>;
-    start(options?: {
-        intervalMs?: number;
-    }): () => void;
+    start(options?: OutboxStartOptions): () => void;
     discard(mutationId: string): Promise<void>;
 };
 type MutationOutboxOptions = {
@@ -1038,6 +1040,7 @@ type MutationOutboxOptions = {
     flows: FlowDefinition<any, any, any, any>[];
     events?: MutationEventStore;
     store?: ResourceStore;
+    keepOptimistic?: boolean;
     name?: string;
     locks?: LockManagerLike;
     retryDelayMs?: (attempts: number) => number;
@@ -1059,11 +1062,16 @@ type OutboxFlushResult = {
     dropped: number;
     skipped: boolean;
 };
+type OutboxStartOptions = {
+    intervalMs?: number;
+    triggers?: OutboxTrigger[];
+};
 type OutboxStorage = {
     list(): OutboxEntry[] | Promise<OutboxEntry[]>;
     put(entry: OutboxEntry): void | Promise<void>;
     delete(mutationId: string): void | Promise<void>;
 };
+type OutboxTrigger = (flush: () => void) => () => void;
 function createIndexedDbOutboxStorage(options?: {
     database?: string;
     objectStore?: string;
@@ -1136,7 +1144,7 @@ function createHttpAction<TInput, TResult>(url: string | URL, options?: HttpActi
 function createMutationHandler<TInput, TResult>(mutation: Mutation<TInput, TResult>, handler: (input: TInput) => Promise<TResult | ActionFailure<any>>, options?: MutationHandlerOptions<TInput>): (argument: MutationHandlerArgument) => Promise<Response>;
 ```
 
-## mutaflow/saga
+## mutaflow/saga (experimental)
 
 ```ts
 type SagaDefinition<TInput, TResult> = {
@@ -1198,9 +1206,24 @@ function createSagaRunner<TInput, TResult>(saga: SagaDefinition<TInput, TResult>
 function defineSaga<TInput, TResult>(definition: SagaDefinition<TInput, TResult>): SagaDefinition<TInput, TResult>;
 ```
 
-## mutaflow/realtime
+## mutaflow/realtime (experimental)
 
 ```ts
+type AblyChannelLike = {
+    subscribe(event: string, listener: (message: {
+        data?: unknown;
+    }) => void): unknown;
+    unsubscribe(event: string, listener: (message: {
+        data?: unknown;
+    }) => void): unknown;
+};
+type ClientWebSocketLike = {
+    addEventListener(type: "message", listener: (event: {
+        data: unknown;
+    }) => void): void;
+    addEventListener(type: "open" | "close", listener: () => void): void;
+    close(): void;
+};
 type EventSourceLike = {
     addEventListener(type: string, listener: (event: {
         data: string;
@@ -1213,13 +1236,27 @@ type InvalidationHub = {
         id?: string;
         at?: number;
     }): Promise<void>;
-    subscribe(listener: (message: InvalidationMessage) => void): () => void;
+    subscribe(listener: (message: InvalidationMessage) => void, onReset?: () => void): () => void;
     sseResponse(request: Request, options?: SseOptions): Response;
+    webSocket(socket: WebSocketLike, options?: {
+        filter?: (message: InvalidationMessage) => boolean;
+    }): () => void;
+    pollResponse(request: Request, options?: PollOptions): Promise<Response>;
     close(): void;
 };
 type InvalidationHubOptions = {
     transport?: InvalidationTransport;
     replay?: number;
+    log?: InvalidationLog;
+};
+type InvalidationLog = {
+    append(message: InvalidationMessage): void | Promise<void>;
+    read(after: string | undefined, limit: number): InvalidationLogPage | Promise<InvalidationLogPage>;
+};
+type InvalidationLogPage = {
+    messages: InvalidationMessage[];
+    cursor: string;
+    reset: boolean;
 };
 type InvalidationMessage = {
     id: string;
@@ -1228,8 +1265,12 @@ type InvalidationMessage = {
     mutationId?: string;
     at: number;
 };
+type InvalidationSource = {
+    listen(onMessage: (message: InvalidationMessage) => void, onReset: () => void): () => void;
+};
 type InvalidationSubscriptionOptions = {
-    url: string;
+    url?: string;
+    source?: InvalidationSource;
     onInvalidate: (invalidations: InvalidateEntry[], message: InvalidationMessage) => void;
     onReset?: () => void;
     events?: MutationEventStore;
@@ -1237,13 +1278,237 @@ type InvalidationSubscriptionOptions = {
 };
 type InvalidationTransport = {
     publish(message: InvalidationMessage): void | Promise<void>;
-    subscribe(listener: (message: InvalidationMessage) => void): () => void;
+    subscribe(listener: (message: InvalidationMessage) => void, onGap?: () => void): () => void;
+};
+type PollChannelLike = {
+    postMessage(message: unknown): void;
+    addEventListener(type: "message", listener: (event: {
+        data: unknown;
+    }) => void): void;
+    close(): void;
+};
+type PollOptions = {
+    filter?: (message: InvalidationMessage) => boolean;
+    limit?: number;
+};
+type PollingSourceOptions = {
+    intervalMs?: number;
+    maxIntervalMs?: number;
+    fetch?: (url: string, init?: RequestInit) => Promise<Response>;
+    tabs?: boolean | {
+        locks?: LockManagerLike;
+        createChannel?: (name: string) => PollChannelLike;
+    };
+};
+type PusherChannelLike = {
+    bind(event: string, callback: (data: unknown) => void): unknown;
+    unbind(event: string, callback: (data: unknown) => void): unknown;
 };
 type SseOptions = {
     filter?: (message: InvalidationMessage) => boolean;
     heartbeatMs?: number;
 };
+type WebSocketLike = {
+    send(data: string): void;
+    addEventListener(type: "close", listener: () => void): void;
+};
+type WebSocketSourceOptions = {
+    createWebSocket?: (url: string) => ClientWebSocketLike;
+    reconnectMs?: number;
+    maxReconnectMs?: number;
+};
+function ablySource(channel: AblyChannelLike): InvalidationSource;
 function createInvalidationHub(options?: InvalidationHubOptions): InvalidationHub;
 function createLocalInvalidationTransport(): InvalidationTransport;
+function createMemoryInvalidationLog(keep?: number): InvalidationLog;
+function eventSourceSource(url: string, createEventSource?: (url: string) => EventSourceLike): InvalidationSource;
+function pollingSource(url: string, options?: PollingSourceOptions): InvalidationSource;
+function pusherSource(channel: PusherChannelLike): InvalidationSource;
 function subscribeToInvalidations(options: InvalidationSubscriptionOptions): () => void;
+function webSocketSource(url: string, options?: WebSocketSourceOptions): InvalidationSource;
+```
+
+## mutaflow/react-native (experimental)
+
+```ts
+type AppStateLike = {
+    addEventListener(type: "change", listener: (state: string) => void): {
+        remove(): void;
+    };
+};
+type AsyncStorageLike = {
+    getItem(key: string): Promise<string | null>;
+    setItem(key: string, value: string): Promise<void>;
+    removeItem(key: string): Promise<void>;
+    getAllKeys(): Promise<readonly string[]>;
+    getMany?(keys: string[]): Promise<Record<string, string | null>>;
+    multiGet?(keys: readonly string[]): Promise<readonly (readonly [
+        string,
+        string | null
+    ])[]>;
+};
+type KeyValueOutboxOptions = {
+    prefix?: string;
+};
+type MmkvLike = {
+    getString(key: string): string | undefined;
+    set(key: string, value: string): void;
+    getAllKeys(): string[];
+    remove?(key: string): unknown;
+    delete?(key: string): unknown;
+};
+type NetInfoLike = {
+    addEventListener(listener: (state: {
+        isConnected: boolean | null;
+        isInternetReachable?: boolean | null;
+    }) => void): () => void;
+};
+type OutboxEntry = FlowJournalEntry & {
+    attempts: number;
+    nextAttemptAt: number;
+    lastError?: string;
+};
+type OutboxStorage = {
+    list(): OutboxEntry[] | Promise<OutboxEntry[]>;
+    put(entry: OutboxEntry): void | Promise<void>;
+    delete(mutationId: string): void | Promise<void>;
+};
+type OutboxTrigger = (flush: () => void) => () => void;
+function appStateTrigger(appState: AppStateLike): OutboxTrigger;
+function createAsyncStorageOutboxStorage(storage: AsyncStorageLike, options?: KeyValueOutboxOptions): OutboxStorage;
+function createMmkvOutboxStorage(mmkv: MmkvLike, options?: KeyValueOutboxOptions): OutboxStorage;
+function netInfoTrigger(netInfo: NetInfoLike): OutboxTrigger;
+```
+
+## mutaflow/postgres (experimental)
+
+```ts
+type IdempotencyRecord = {
+    state: "pending";
+    fingerprint: string;
+} | {
+    state: "done";
+    fingerprint: string;
+    result: unknown;
+};
+type IdempotencyStore = {
+    claim(key: string, fingerprint: string, ttlMs: number): Promise<IdempotencyRecord | undefined>;
+    get(key: string): Promise<IdempotencyRecord | undefined>;
+    complete(key: string, record: Extract<IdempotencyRecord, {
+        state: "done";
+    }>, ttlMs: number): Promise<void>;
+    release(key: string): Promise<void>;
+};
+type PostgresClientLike = {
+    query(text: string, values?: unknown[]): Promise<{
+        rows: Row[];
+    }>;
+} | ((text: string, values?: unknown[]) => Promise<Row[] | {
+    rows: Row[];
+}>);
+type PostgresInvalidationLogOptions = {
+    tables?: PostgresTables;
+    maxAgeMs?: number;
+};
+type PostgresInvalidationTransportOptions = {
+    channel?: string;
+    reconnectMs?: number;
+};
+type PostgresListenClient = {
+    query(text: string): Promise<unknown>;
+    on(event: "notification", listener: (notification: Notification) => void): unknown;
+    on(event: "error" | "end", listener: (error?: unknown) => void): unknown;
+    removeListener(event: "notification", listener: (notification: Notification) => void): unknown;
+    removeListener(event: "error" | "end", listener: (error?: unknown) => void): unknown;
+    end?(): Promise<unknown> | unknown;
+};
+type PostgresListenerLike = (() => Promise<PostgresListenClient>) | PostgresListenClient | {
+    listen(channel: string, callback: (payload: string) => void): Promise<() => Promise<void> | void>;
+};
+type PostgresSerializer = {
+    stringify(value: unknown): string;
+    parse(text: string): unknown;
+};
+type PostgresStoreOptions = {
+    tables?: PostgresTables;
+    serializer?: PostgresSerializer;
+};
+type PostgresTables = {
+    idempotency?: string;
+    sagas?: string;
+    rateLimits?: string;
+    invalidations?: string;
+};
+type PrunePostgresOptions = {
+    invalidationsMaxAgeMs?: number;
+};
+function createPostgresIdempotencyStore(client: PostgresClientLike, options?: PostgresStoreOptions): IdempotencyStore;
+function createPostgresInvalidationLog(client: PostgresClientLike, options?: PostgresInvalidationLogOptions): InvalidationLog;
+function createPostgresInvalidationTransport(client: PostgresClientLike, listener: PostgresListenerLike, options?: PostgresInvalidationTransportOptions): InvalidationTransport;
+function createPostgresRateLimiter(client: PostgresClientLike, options?: {
+    tables?: PostgresTables;
+}): RateLimiter;
+function createPostgresSagaStore(client: PostgresClientLike, options?: PostgresStoreOptions): SagaStore;
+function ensurePostgresSchema(client: PostgresClientLike, tables?: PostgresTables): Promise<void>;
+function postgresSchema(tables?: PostgresTables): string[];
+function prunePostgresStores(client: PostgresClientLike, tables?: PostgresTables, options?: PrunePostgresOptions): Promise<number>;
+function splitForNotify(message: InvalidationMessage, limit?: number): string[];
+```
+
+## mutaflow/query (experimental)
+
+```ts
+type InvalidateQueriesOptions = {
+    queryKey?: (entry: InvalidateEntry) => QueryKeyLike | undefined;
+    localOnly?: boolean;
+};
+type QueryClientLike = {
+    getQueryData(queryKey: QueryKeyLike): unknown;
+    setQueryData(queryKey: QueryKeyLike, updater: unknown): unknown;
+    invalidateQueries(filters?: {
+        queryKey?: QueryKeyLike;
+        exact?: boolean;
+    }): Promise<void>;
+    getQueryCache(): {
+        subscribe(listener: (event: QueryCacheEventLike) => void): () => void;
+        find(filters: {
+            queryKey: QueryKeyLike;
+            exact?: boolean;
+        }): QueryLike | undefined;
+    };
+};
+type QueryKeyLike = readonly unknown[];
+function createQueryCacheStore(queryClient: QueryClientLike): ResourceStore & {
+    dispose(): void;
+};
+function invalidateQueriesOnSuccess(events: MutationEventStore, queryClient: Pick<QueryClientLike, "invalidateQueries">, options?: InvalidateQueriesOptions): () => void;
+function queryKeyOf(target: string): QueryKeyLike;
+function queryTarget<TValue = unknown>(queryKey: QueryKeyLike): ResourceKey<TValue>;
+function tagQueryKey(entry: InvalidateEntry): QueryKeyLike | undefined;
+```
+
+## mutaflow/swr (experimental)
+
+```ts
+type RevalidateOnSuccessOptions = {
+    key?: (entry: InvalidateEntry) => string | undefined;
+    localOnly?: boolean;
+};
+type SwrCacheLike = {
+    get(key: string): SwrState | undefined;
+    set(key: string, value: SwrState): void;
+    delete(key: string): void;
+    keys(): IterableIterator<string>;
+};
+type SwrMutateLike = (key: string, data?: unknown, options?: boolean | {
+    revalidate?: boolean;
+    populateCache?: boolean;
+}) => Promise<unknown>;
+type SwrStore = ResourceStore & {
+    provider: (parent?: SwrCacheLike) => SwrCacheLike;
+    connect(mutate: SwrMutateLike): () => void;
+};
+function createSwrStore(): SwrStore;
+function revalidateOnSuccess(events: MutationEventStore, mutate: SwrMutateLike, options?: RevalidateOnSuccessOptions): () => void;
+function useSwrStore(store: SwrStore): void;
 ```

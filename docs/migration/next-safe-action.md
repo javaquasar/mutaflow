@@ -1,0 +1,48 @@
+# Migrating from next-safe-action
+
+There are two steps, and you can stop after the first.
+
+## Step 1: keep the action, wrap it in a flow
+
+No server change. The client gets optimistic updates, rollback, concurrency and retries:
+
+```ts
+import { createNextSafeActionFlow } from "mutaflow/next-safe-action";
+
+export const renameTodoFlow = createNextSafeActionFlow({
+  name: "renameTodo",
+  action: renameTodoAction, // actionClient.inputSchema(schema).action(...)
+  optimistic: { target: "todos", apply: (todos, input) => todos.map((todo) => (todo.id === input.id ? { ...todo, title: input.title } : todo)) },
+});
+```
+
+- `serverError` and `validationErrors` become a `NextSafeActionError` (`isNextSafeActionError`), and the change rolls back.
+- `useFlowForm` maps `validationErrors`, flattened or formatted, to form fields.
+- Report expected errors with `returnValidationErrors`, not `actionFailure`: next-safe-action would return an `actionFailure` as successful `data`.
+
+## Step 2: move the action to `createMutationAction`
+
+For idempotent retries, guards and one definition per mutation:
+
+| next-safe-action | mutaflow |
+|---|---|
+| `actionClient.inputSchema(schema)` | `defineMutation({ name, input: schema })` |
+| `.action(async ({ parsedInput }) => ...)` | the handler of `createMutationAction(mutation, handler, cache)` |
+| `.use(authMiddleware)` | `authorize` |
+| rate-limit middleware | `rateLimit: { limiter, limit, windowMs, key }` |
+| `returnValidationErrors(...)` | `return actionFailure({ fieldErrors })` |
+| `useAction(action)` | `useFlow(mutation.client(action))` or `useFlowForm` |
+| (none) | `idempotency`: a retry gets the saved answer |
+
+```ts
+export const renameTodo = defineMutation<RenameInput, Todo>({ name: "renameTodo", invalidate: [{ kind: "tag", value: "todos" }] });
+
+export const renameTodoAction = createMutationAction(renameTodo, (input) => db.rename(input), { revalidateTag }, {
+  idempotency: { store: idempotencyStore },
+  authorize: async () => Boolean(await currentUser()),
+});
+
+export const renameTodoFlow = renameTodo.client(renameTodoAction); // "use client"
+```
+
+Move actions one at a time; both kinds work side by side. The full example is [examples/integrations/src/migrate/from-next-safe-action.ts](../../examples/integrations/src/migrate/from-next-safe-action.ts); `tests/recipes.test.mjs` runs it.

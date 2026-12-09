@@ -4,6 +4,30 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Added
+
+- **Queued changes stay on screen**: with `store`, `createMutationOutbox` keeps the optimistic update of a queued run until it sends it, instead of rolling it back, and shows the updates of its entries again after a reload. The update is removed when the server answers with a failure, or the entry is discarded, dropped or sent by another tab. `keepOptimistic: false` keeps the old behavior. `FlowRunJournal` has a new optional method, `keepsOptimistic(store)`.
+- `store.addLayer` with the id of a layer that exists replaces it in place, keeping the order of the runs.
+- **`mutaflow/query`**: `createQueryCacheStore(queryClient)` is a resource store over the TanStack Query cache, so optimistic updates are layers over cached queries that survive refetches; `queryTarget(queryKey)` and `queryKeyOf(target)` map query keys and resource keys; `invalidateQueriesOnSuccess(events, queryClient)` invalidates the queries of each successful run's invalidations.
+- **`mutaflow/swr`**: `createSwrStore()` with `store.provider` for `SWRConfig` and `useSwrStore(store)`, the same layers over the SWR cache; `revalidateOnSuccess(events, mutate)`. `swr` 2 is an optional peer dependency.
+- **`mutaflow/postgres`**: `createPostgresIdempotencyStore`, `createPostgresSagaStore` and `createPostgresRateLimiter` keep idempotency results, saga progress and rate limits in Postgres tables, with any client that has `query(text, values)` (`pg`, PGlite, Neon) or a postgres.js function. `postgresSchema`, `ensurePostgresSchema` and `prunePostgresStores` create and clean the tables. `npm run test:postgres` runs the tests on PGlite, and CI against Postgres 13 and 17.
+- **Bundle budgets**: `npm run size` bundles what apps import (`createFlow` and `runFlow`, `useFlow`, the outbox, devtools, and more), checks each against its gzip budget in `scripts/bundle-budget.json`, and fails when an import pulls in a module it does not use. CI runs it. The README lists the sizes.
+- **Stability policy** ([docs/STABILITY.md](docs/STABILITY.md)): which APIs are stable and which experimental (`api/stability.json` and `@experimental` tags, printed in `api/*.api.md`), how deprecations work (`@deprecated since x.y: use ...`, checked by `npm run api:check`), and the wire formats frozen as `PROTOCOL_VERSION` 1, pinned by `tests/wire-formats.test.mjs`.
+- **`<MutaflowDevtools />`** (`@mutaflow/devtools`): a floating corner button that counts running and failed runs and opens the timeline, fault injection, time travel and outbox in tabs, keeping its state across reloads. `OutboxPanel` lists waiting mutations with "Send now" and "Discard".
+- **Realtime without a long-running server**: `subscribeToInvalidations({ source })` takes `pollingSource`, `webSocketSource`, `pusherSource` or `ablySource` besides SSE, and applies a message that arrives twice only once. `createInvalidationHub({ log })` writes to a log for `hub.pollResponse`; `createMemoryInvalidationLog` and `createPostgresInvalidationLog` (a `mutaflow_invalidations` table, pruned after an hour) provide one. `hub.webSocket(socket)` serves WebSockets. `createPostgresInvalidationTransport` carries messages between instances with LISTEN/NOTIFY.
+- **Recipes and migration guides** ([docs/recipes](docs/recipes), [docs/migration](docs/migration), and on the site): file upload with progress and cancel, optimistic changes to an infinite list, autosave, and payments; migrating from TanStack Query `useMutation` and from next-safe-action. Each has a type-checked example in `examples/integrations` and runs in `tests/recipes.test.mjs`.
+- **`mutaflow/react-native`**: `createAsyncStorageOutboxStorage` and `createMmkvOutboxStorage` keep outbox entries on the device; `netInfoTrigger` and `appStateTrigger` flush when the network comes back or the app returns to the foreground. `outbox.start({ triggers })` takes them. Tested without `navigator.locks`, `BroadcastChannel`, IndexedDB and `online` events, as on Hermes.
+- `examples/integrations`: type-checked examples of the integrations (`npm run typecheck:examples`).
+
+### Fixed
+
+- Coalesced runs that are queued in the outbox keep the merged change on screen, as the outbox will send it; before, only the first run's change stayed.
+
+### Upgrading from 0.6
+
+- `outbox.start()` flushes on the browser's `online` event without waiting for entries' backoff (as `flush({ force: true })`): the network is back, so they are sent at once.
+- An outbox created with `store` now keeps queued updates on screen. A run queued with it ends with `rolledBack: false`. Pass `keepOptimistic: false` to roll queued runs back as in 0.6.
+
 ## 0.6.0
 
 Mutations that survive what users do: go offline, open a second tab, edit a record someone else changed. Plus a test for the cache contract, replays of recorded races, and mutations over HTTP for React Router 7 and TanStack Start. `mutaflow`, `@mutaflow/devtools` and `@mutaflow/testkit` are released at 0.6.0, together with a new package, `@mutaflow/eslint-plugin` 0.6.0.

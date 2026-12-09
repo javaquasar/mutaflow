@@ -18,7 +18,7 @@ A todo list built with Mutaflow, running in this page. The server is a pretend o
 
 - **Optimistic updates.** Add or tick a todo: the list changes at once and shows *saving…* until the server answers. Tick the same todo several times quickly: the clicks are sent one after another (`concurrency: "queue"` by todo), so the last one wins.
 - **Undo.** Delete a todo and press *Undo* within 4 seconds: the request is never sent ([Undo Window](/features/undo)).
-- **Offline.** Pick *Offline*, then change a few todos. Each change rolls back and waits in the outbox. Pick *Normal*: the outbox sends them, with the same mutation ids ([Offline Outbox](/features/outbox)).
+- **Offline.** Pick *Offline*, then change a few todos. Each change stays on screen, marked *waiting*, and waits in the outbox. Pick *Normal*: the outbox sends them, with the same mutation ids ([Offline Outbox](/features/outbox)).
 - **A lost answer.** Pick *Lost answer* and tick a todo. The server saves the change, but the answer never arrives; the retry gets the saved answer instead of saving twice. The server log shows *answered from the idempotency store* ([Idempotent Retries](/features/idempotency)).
 - **Conflicts.** Press *Ann edits* on a todo, as if another user renamed it, then tick it here. The server answers with a conflict that carries the todo as it is now; choose to apply your change on top or keep Ann's ([Conflicts](/features/conflicts)).
 - **Devtools.** *Timeline* lists every event of every run, *Faults* sets any fault per flow (latency, a 5xx, a conflict, a chance), and *Time travel* steps through the runs event by event ([`@mutaflow/devtools`](/packages/devtools)).

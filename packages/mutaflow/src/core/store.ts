@@ -107,6 +107,33 @@ export function createResourceStore(initialState: Record<string, unknown> = {}):
     addLayer<TValue>(target: ResourceKey<TValue>, id: string, apply: (current: TValue | undefined) => TValue) {
       const entry = entryOf(target);
       // Throws like a direct update would, and then adds nothing.
+      const index = entry.layers.findIndex((layer) => layer.id === id);
+
+      if (index >= 0) {
+        // The run already has a layer, e.g. one an outbox restored after a
+        // reload: replace it where it is, so the order of the runs stays.
+        const layers = [...entry.layers];
+        layers[index] = { id, apply: apply as Layer["apply"] };
+        let value = entry.base;
+        for (const layer of layers) {
+          if (layer.id === id) {
+            // Throws like a direct update would, and then changes nothing.
+            value = apply(value as TValue | undefined);
+            continue;
+          }
+
+          try {
+            value = layer.apply(value);
+          } catch {
+            // A layer that no longer applies is skipped, as in `recompute`.
+          }
+        }
+        entry.layers = layers;
+        entry.view = value;
+        emit(target);
+        return;
+      }
+
       const view = apply(entry.view as TValue | undefined);
       entry.layers.push({ id, apply: apply as Layer["apply"] });
       entry.view = view;
