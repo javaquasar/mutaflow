@@ -129,11 +129,15 @@ export function readmeTable(sizes) {
   return [TABLE_START, "| Import | gzip |", "|---|---|", ...rows, TABLE_END].join("\n");
 }
 
-/** The table as it stands in the README, or undefined without the markers. */
+/**
+ * The table as it stands in the README, with \n line ends (a Windows checkout
+ * has \r\n), or undefined without the markers.
+ */
 export function currentReadmeTable(readme = readFileSync(readmeFile, "utf8")) {
-  const start = readme.indexOf(TABLE_START);
-  const end = readme.indexOf(TABLE_END);
-  return start === -1 || end === -1 ? undefined : readme.slice(start, end + TABLE_END.length);
+  const text = readme.replace(/\r\n/g, "\n");
+  const start = text.indexOf(TABLE_START);
+  const end = text.indexOf(TABLE_END);
+  return start === -1 || end === -1 ? undefined : text.slice(start, end + TABLE_END.length);
 }
 
 async function main() {
@@ -180,7 +184,9 @@ async function main() {
   const table = readmeTable(sizes);
   if (writeReadme) {
     if (!current) throw new Error(`No size table markers in ${path.relative(root, readmeFile)}.`);
-    writeFileSync(readmeFile, readme.replace(current, table));
+    // Keeps the file's own line ends.
+    const eol = readme.includes("\r\n") ? "\r\n" : "\n";
+    writeFileSync(readmeFile, readme.replace(/\r\n/g, "\n").replace(current, table).replace(/\n/g, eol));
     console.log(`\nWrote the size table of ${path.relative(root, readmeFile)}.`);
   } else if (current !== table) {
     problems.push(`The size table of ${path.relative(root, readmeFile)} is out of date: run npm run size -- --readme`);
