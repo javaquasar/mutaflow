@@ -66,3 +66,9 @@ test("the size table in the README is the measured one (npm run size -- --readme
   for (const scenario of SCENARIOS.filter((item) => item.readme)) sizes.set(scenario.name, (await measure(scenario)).gzip);
   assert.equal(currentReadmeTable(), readmeTable(sizes), "run npm run size -- --readme");
 });
+
+test("the README table reads the same with Windows line ends", () => {
+  const table = readmeTable(new Map([[SCENARIOS[0].name, 5000]]));
+  const readme = `# Title\n\n${table}\n\nMore.\n`;
+  assert.equal(currentReadmeTable(readme.replace(/\n/g, "\r\n")), table);
+});
