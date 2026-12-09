@@ -774,6 +774,48 @@ export const renameTodoFlow = renameTodo.client(createHttpAction("/api/todos/ren
 - The handler also reads form posts, so a `<Form method="post">` works before JavaScript loads.
 - Pass `cache` to purge a CDN or a server cache with the invalidations. React Router and TanStack Router reload their loaders after an action on their own.
 
+## TanStack Query and SWR
+
+An app that already keeps its data in TanStack Query or SWR keeps it there. `mutaflow/query` and `mutaflow/swr` give flows a store over that cache: the optimistic update of each run is a layer over the cached data, a refetch lands under it, and a failed run takes back only its own update. The invalidations of a successful run refresh the matching queries.
+
+```tsx
+// TanStack Query
+import { createQueryCacheStore, invalidateQueriesOnSuccess, queryTarget } from "mutaflow/query";
+
+const store = createQueryCacheStore(queryClient);
+invalidateQueriesOnSuccess(events, queryClient); // tag "todos" → invalidateQueries({ queryKey: ["todos"] })
+
+const toggleTodoFlow = createFlow({
+  name: "toggleTodo",
+  action: toggleTodoAction,
+  optimistic: { target: queryTarget<Todo[]>(["todos"]), apply: (todos, input) => toggle(todos, input) },
+  invalidate: [{ kind: "tag", value: "todos" }],
+});
+
+const { data } = useQuery({ queryKey: ["todos"], queryFn: fetchTodos }); // shows the optimistic state
+const toggleTodo = useFlow(toggleTodoFlow, { store, events });
+```
+
+```tsx
+// SWR
+import { createSwrStore, revalidateOnSuccess, useSwrStore } from "mutaflow/swr";
+
+const store = createSwrStore();
+<SWRConfig value={{ provider: store.provider }}><Todos /></SWRConfig>;
+
+function Todos() {
+  useSwrStore(store); // gives the store this SWRConfig's mutate
+  const { mutate } = useSWRConfig();
+  useEffect(() => revalidateOnSuccess(events, mutate), [mutate]);
+  const { data } = useSWR<Todo[]>("/api/todos", fetchTodos);
+  const toggleTodo = useFlow(toggleTodoFlow, { store, events }); // optimistic.target: "/api/todos"
+}
+```
+
+- `queryTarget(queryKey)` is the resource key of a query: `"todos"` for `["todos"]`, JSON for longer keys (`queryTarget(["todos", id])`). SWR keys must be strings.
+- By default a tag refreshes the query key it splits into at dots (`"todos.byId.t1"` → `["todos", "byId", "t1"]`), which TanStack Query matches as a prefix; SWR revalidates the key equal to the tag. Pass `queryKey(entry)` or `key(entry)` to map them yourself. Paths are skipped.
+- Both stores work with `useResource`, the outbox (queued changes stay in the cache until sent) and `useMutationState`. The modules do not import TanStack Query; `mutaflow/swr` needs `swr` 2.
+
 ## Why Mutaflow
 
 Mutaflow is aimed at teams that like Server Actions but do not want mutation logic to dissolve into ad hoc glue code.

@@ -36,6 +36,7 @@ export const FEATURE_PAGES = [
   { group: "Testing and Debugging", slug: "record-replay", title: "Record, Replay and Fuzz", sections: ["Record and Replay"] },
   { group: "Testing and Debugging", slug: "fault-injection", title: "Fault Injection", sections: ["Fault Injection"] },
   { group: "Integrations", slug: "http", title: "Other Frameworks: HTTP", sections: ["Other Frameworks: HTTP"] },
+  { group: "Integrations", slug: "query-caches", title: "TanStack Query and SWR", sections: ["TanStack Query and SWR"] },
   { group: "Integrations", slug: "comparison", title: "Comparison", sections: ["Why Mutaflow", "Comparison"] },
   { group: "Integrations", slug: "entry-points", title: "Entry Points", sections: ["Key Surfaces", "Ecosystem"] },
 ];

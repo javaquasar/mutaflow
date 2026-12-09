@@ -1250,3 +1250,61 @@ function createInvalidationHub(options?: InvalidationHubOptions): InvalidationHu
 function createLocalInvalidationTransport(): InvalidationTransport;
 function subscribeToInvalidations(options: InvalidationSubscriptionOptions): () => void;
 ```
+
+## mutaflow/query
+
+```ts
+type InvalidateQueriesOptions = {
+    queryKey?: (entry: InvalidateEntry) => QueryKeyLike | undefined;
+    localOnly?: boolean;
+};
+type QueryClientLike = {
+    getQueryData(queryKey: QueryKeyLike): unknown;
+    setQueryData(queryKey: QueryKeyLike, updater: unknown): unknown;
+    invalidateQueries(filters?: {
+        queryKey?: QueryKeyLike;
+        exact?: boolean;
+    }): Promise<void>;
+    getQueryCache(): {
+        subscribe(listener: (event: QueryCacheEventLike) => void): () => void;
+        find(filters: {
+            queryKey: QueryKeyLike;
+            exact?: boolean;
+        }): QueryLike | undefined;
+    };
+};
+type QueryKeyLike = readonly unknown[];
+function createQueryCacheStore(queryClient: QueryClientLike): ResourceStore & {
+    dispose(): void;
+};
+function invalidateQueriesOnSuccess(events: MutationEventStore, queryClient: Pick<QueryClientLike, "invalidateQueries">, options?: InvalidateQueriesOptions): () => void;
+function queryKeyOf(target: string): QueryKeyLike;
+function queryTarget<TValue = unknown>(queryKey: QueryKeyLike): ResourceKey<TValue>;
+function tagQueryKey(entry: InvalidateEntry): QueryKeyLike | undefined;
+```
+
+## mutaflow/swr
+
+```ts
+type RevalidateOnSuccessOptions = {
+    key?: (entry: InvalidateEntry) => string | undefined;
+    localOnly?: boolean;
+};
+type SwrCacheLike = {
+    get(key: string): SwrState | undefined;
+    set(key: string, value: SwrState): void;
+    delete(key: string): void;
+    keys(): IterableIterator<string>;
+};
+type SwrMutateLike = (key: string, data?: unknown, options?: boolean | {
+    revalidate?: boolean;
+    populateCache?: boolean;
+}) => Promise<unknown>;
+type SwrStore = ResourceStore & {
+    provider: (parent?: SwrCacheLike) => SwrCacheLike;
+    connect(mutate: SwrMutateLike): () => void;
+};
+function createSwrStore(): SwrStore;
+function revalidateOnSuccess(events: MutationEventStore, mutate: SwrMutateLike, options?: RevalidateOnSuccessOptions): () => void;
+function useSwrStore(store: SwrStore): void;
+```
