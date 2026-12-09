@@ -45,8 +45,9 @@ import { MutaflowDevtools } from "@mutaflow/devtools";
 )}
 ```
 
-- A button floats in a corner (`position`, default `bottom-right`). It shows how many runs are going and how many failed, and turns red on a failure.
-- It opens a panel with tabs: Timeline, Faults (with `faults`), Time travel and Outbox (with `outbox`). Escape closes it.
+- A button floats in a corner (`position`, default `bottom-right`). It shows how many runs are going and how many failed since the panel was last open, and turns red on a new failure.
+- It opens a panel with tabs: Timeline, Faults (with `faults`), Time travel and Outbox (with `outbox`). The focus moves to the selected tab; arrow keys, Home and End switch tabs; Escape (with the focus in the panel) closes it and puts the focus back on the button.
+- The [live demo](https://javaquasar.github.io/mutaflow/demo) shows it in the bottom right corner.
 - Whether it is open and which tab is shown survive a reload (`storageKey`, `null` to keep nothing). `initialIsOpen` opens it on the first load.
 - `OutboxPanel` lists what waits in the outbox: each mutation's input, attempts, next attempt and last error. "Send now" flushes them; "Discard" forgets one.
 

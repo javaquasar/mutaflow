@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore, type FormEvent } from "react";
 import { getConflict, installFaultInjector, type Fault, type MutationConflict } from "mutaflow";
 import { useFlow, useMutationState, useOutbox, useResource } from "mutaflow/react";
-import { FaultInjectionPanel, MutationTimelinePanel, MutationTimeTravelPanel } from "@mutaflow/devtools";
+import { FaultInjectionPanel, MutaflowDevtools, MutationTimelinePanel, MutationTimeTravelPanel } from "@mutaflow/devtools";
 
 import { createDemo, todosKey, type ClientTodo, type Demo, type Todo } from "./flows";
 
@@ -184,6 +184,9 @@ function DemoApp({ demo }: { demo: Demo }) {
         {tab === "faults" ? <FaultInjectionPanel injector={faults} flowNames={["createTodo", "toggleTodo", "deleteTodo"]} /> : null}
         {tab === "time-travel" ? <MutationTimeTravelPanel store={events} /> : null}
       </section>
+
+      {/* The same panels as a floating overlay, as an app would add it in development. */}
+      <MutaflowDevtools store={events} faults={faults} outbox={outbox} storageKey="mutaflow-demo-devtools" />
     </div>
   );
 }

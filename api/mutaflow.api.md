@@ -1328,6 +1328,7 @@ type AsyncStorageLike = {
     setItem(key: string, value: string): Promise<void>;
     removeItem(key: string): Promise<void>;
     getAllKeys(): Promise<readonly string[]>;
+    getMany?(keys: string[]): Promise<Record<string, string | null>>;
     multiGet?(keys: readonly string[]): Promise<readonly (readonly [
         string,
         string | null

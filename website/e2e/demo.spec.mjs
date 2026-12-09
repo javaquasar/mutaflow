@@ -80,6 +80,30 @@ test("a delete can be undone within its window, and no request is sent", async (
   await expect(serverLog(page)).toContainText("No requests yet.");
 });
 
+test("the floating devtools count new failures, open with the focus on a tab, and close with Escape", async ({ page }) => {
+  const toggle = page.getByRole("button", { name: /^Mutaflow devtools:/ });
+  await expect(toggle).toHaveAccessibleName("Mutaflow devtools: 0 running, 0 new failures");
+
+  // A conflict is a failure the server answered.
+  await todo(page, "Buy oat milk").getByRole("button", { name: "Ann edits" }).click();
+  await page.getByLabel("Done: Buy oat milk").check();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(toggle).toHaveAccessibleName("Mutaflow devtools: 0 running, 1 new failure");
+
+  await toggle.click();
+  const dialog = page.getByRole("dialog", { name: "Mutaflow devtools" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("tab", { name: "Timeline" })).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(dialog.getByRole("tab", { name: "Outbox" })).toBeFocused();
+  await expect(dialog.getByTestId("outbox-count")).toHaveText("Nothing waiting");
+
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(toggle).toBeFocused();
+  await expect(toggle).toHaveAccessibleName("Mutaflow devtools: 0 running, 0 new failures");
+});
+
 test("the devtools tabs show the runs", async ({ page }) => {
   await page.getByLabel("Done: Buy oat milk").check();
   await expect(serverLog(page)).toContainText("toggleTodo: saved");

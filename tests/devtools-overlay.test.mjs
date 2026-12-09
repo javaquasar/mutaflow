@@ -45,6 +45,11 @@ test("the badge counts runs still going and runs that failed", () => {
     { type: "flow:start", flowId: "c" },
     { type: "flow:success", flowId: "c" },
   ]), { running: 1, failed: 1 });
+
+  // Failures before seenAt (the panel was looked at since) no longer count.
+  const failures = [{ type: "flow:error", flowId: "a", timestamp: 100 }, { type: "flow:error", flowId: "b", timestamp: 300 }];
+  assert.equal(devtoolsBadge(failures, 200).failed, 1);
+  assert.equal(devtoolsBadge(failures, 300).failed, 0);
 });
 
 test("the button opens the panel, shows failures, and the panel closes with Escape", async () => {
@@ -53,11 +58,11 @@ test("the button opens the panel, shows failures, and the panel closes with Esca
   const view = await render(React.createElement(MutaflowDevtools, { store: events }));
 
   const toggle = button(view.container, "Mutaflow devtools");
-  assert.equal(toggle.getAttribute("aria-label"), "Mutaflow devtools: 0 running, 0 failed");
+  assert.equal(toggle.getAttribute("aria-label"), "Mutaflow devtools: 0 running, 0 new failures");
   assert.equal(view.container.querySelector("[role=dialog]"), null, "closed by default");
 
   await act(async () => { await runFlow(offlineFlow(), {}, { events }); });
-  assert.equal(toggle.getAttribute("aria-label"), "Mutaflow devtools: 0 running, 1 failed");
+  assert.equal(toggle.getAttribute("aria-label"), "Mutaflow devtools: 0 running, 1 new failure");
   assert.equal(view.container.querySelector("[data-testid=devtools-failed]").textContent, "1 ✕");
 
   await click(toggle);
@@ -65,9 +70,46 @@ test("the button opens the panel, shows failures, and the panel closes with Esca
   assert.ok(dialog);
   assert.match(dialog.textContent, /saveNote/, "the timeline lists the run");
   assert.deepEqual([...dialog.querySelectorAll("[role=tab]")].map((tab) => tab.textContent), ["Timeline", "Time travel"]);
+  assert.equal(document.activeElement.textContent, "Timeline", "the focus moves to the selected tab");
+  assert.equal(view.container.querySelector("[data-testid=devtools-failed]"), null, "seen while open");
 
-  await act(async () => { document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape" })); });
+  // Escape elsewhere on the page (an app's own dialog) leaves it open.
+  await act(async () => { document.body.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  assert.ok(view.container.querySelector("[role=dialog]"));
+
+  await act(async () => { document.activeElement.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   assert.equal(view.container.querySelector("[role=dialog]"), null);
+  assert.equal(document.activeElement, toggle, "the focus goes back to the button");
+  assert.equal(toggle.getAttribute("aria-label"), "Mutaflow devtools: 0 running, 0 new failures", "the failure was seen");
+
+  await act(async () => { await runFlow(offlineFlow(), {}, { events }); });
+  assert.equal(view.container.querySelector("[data-testid=devtools-failed]").textContent, "1 ✕", "only the new one");
+  await view.cleanup();
+});
+
+test("arrow keys, Home and End move between the tabs", async () => {
+  localStorage.clear();
+  const events = createMutationEventStore();
+  const faults = createFaultInjector();
+  const view = await render(React.createElement(MutaflowDevtools, { store: events, faults }));
+  await click(button(view.container, "Mutaflow devtools"));
+  const key = (name) => act(async () => { document.activeElement.dispatchEvent(new window.KeyboardEvent("keydown", { key: name, bubbles: true })); });
+  const selected = () => view.container.querySelector("[role=tab][aria-selected=true]").textContent;
+
+  await key("ArrowRight");
+  assert.equal(selected(), "Faults");
+  assert.equal(document.activeElement.textContent, "Faults");
+  await key("End");
+  assert.equal(selected(), "Time travel");
+  await key("ArrowRight");
+  assert.equal(selected(), "Timeline", "wraps around");
+  await key("ArrowLeft");
+  assert.equal(selected(), "Time travel");
+  await key("Home");
+  assert.equal(selected(), "Timeline");
+  const panel = view.container.querySelector("[role=tabpanel]");
+  assert.equal(panel.getAttribute("aria-labelledby"), "mutaflow-devtools-tab-timeline");
+  assert.deepEqual([...view.container.querySelectorAll("[role=tab]")].map((tab) => tab.tabIndex), [0, -1, -1]);
   await view.cleanup();
 });
 

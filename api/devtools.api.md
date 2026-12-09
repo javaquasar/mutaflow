@@ -41,7 +41,8 @@ function describeFault(fault: Fault): string;
 function devtoolsBadge(events: readonly {
     type: string;
     flowId: string;
-}[]): {
+    timestamp?: number;
+}[], seenAt?: number): {
     running: number;
     failed: number;
 };

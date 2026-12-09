@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useSyncExternalStore } from "react";
+import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { useMutationEvents } from "mutaflow/react";
 import { createRecording, parseRecording, serializeMutationEvent } from "mutaflow";
@@ -749,13 +749,19 @@ export function OutboxPanel({ outbox }: OutboxPanelProps) {
   );
 }
 
-/** What the corner button shows: runs still going and runs that failed. */
-export function devtoolsBadge(events: readonly { type: string; flowId: string }[]): { running: number; failed: number } {
+/**
+ * What the corner button shows: runs still going, and runs that failed after
+ * `seenAt` (when the panel was last closed), so old failures do not keep it red.
+ */
+export function devtoolsBadge(
+  events: readonly { type: string; flowId: string; timestamp?: number }[],
+  seenAt = Number.NEGATIVE_INFINITY,
+): { running: number; failed: number } {
   const ended = new Map<string, boolean>();
   let failed = 0;
 
   for (const event of events) {
-    if (event.type === "flow:error") failed += 1;
+    if (event.type === "flow:error" && (event.timestamp ?? Number.POSITIVE_INFINITY) > seenAt) failed += 1;
     ended.set(event.flowId, endingTypes.has(event.type) || (ended.get(event.flowId) ?? false));
   }
 
@@ -779,7 +785,7 @@ export type MutaflowDevtoolsProps = {
   storageKey?: string | null;
 };
 
-type DevtoolsUiState = { open: boolean; tab: MutaflowDevtoolsTab };
+type DevtoolsUiState = { open: boolean; tab: MutaflowDevtoolsTab; seenAt: number };
 
 function readUiState(key: string | null, fallback: DevtoolsUiState): DevtoolsUiState {
   if (!key || typeof localStorage === "undefined") return fallback;
@@ -825,9 +831,16 @@ export function MutaflowDevtools({
   initialIsOpen = false,
   storageKey = "mutaflow-devtools",
 }: MutaflowDevtoolsProps) {
-  const [ui, setUi] = useState<DevtoolsUiState>(() => readUiState(storageKey, { open: initialIsOpen, tab: "timeline" }));
+  const [ui, setUi] = useState<DevtoolsUiState>(() => readUiState(storageKey, { open: initialIsOpen, tab: "timeline", seenAt: 0 }));
   const events = useSyncExternalStore(store.subscribe, store.getEvents, store.getEvents);
-  const { running, failed } = devtoolsBadge(events);
+  const badge = devtoolsBadge(events, ui.seenAt);
+  const running = badge.running;
+  // While the panel is open, failures are seen as they happen.
+  const failed = ui.open ? 0 : badge.failed;
+  const rootRef = useRef<HTMLDivElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  // Focus moves only after the user opened or closed it, not when it opens by itself after a reload.
+  const focusAfter = useRef<"tab" | "toggle" | null>(null);
   const tabs: Array<[MutaflowDevtoolsTab, string]> = [
     ["timeline", "Timeline"],
     ...(faults ? [["faults", "Faults"] as [MutaflowDevtoolsTab, string]] : []),
@@ -843,21 +856,46 @@ export function MutaflowDevtools({
       return state;
     });
   };
+  const open = () => {
+    focusAfter.current = "tab";
+    update({ open: true });
+  };
+  const close = () => {
+    focusAfter.current = "toggle";
+    update({ open: false, seenAt: Date.now() });
+  };
 
   useEffect(() => {
-    if (!ui.open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") update({ open: false });
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    const target = focusAfter.current;
+    focusAfter.current = null;
+    if (target === "toggle") toggleRef.current?.focus();
+    if (target === "tab") rootRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
   }, [ui.open]);
 
+  // Escape closes it when the focus is in the devtools, not anywhere on the page (an app's own dialog may use it).
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    if (event.key === "Escape" && ui.open) {
+      event.stopPropagation();
+      close();
+    }
+  };
+
+  // Arrow keys, Home and End move between tabs (the WAI-ARIA tabs pattern).
+  const onTabKey = (event: React.KeyboardEvent) => {
+    const index = tabs.findIndex(([id]) => id === tab);
+    const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    const [id] = tabs[(next + tabs.length) % tabs.length]!;
+    update({ tab: id });
+    rootRef.current?.querySelector<HTMLElement>(`#mutaflow-devtools-tab-${id}`)?.focus();
+  };
+
   const corner = corners[position];
-  const label = `Mutaflow devtools: ${running} running, ${failed} failed`;
+  const label = `Mutaflow devtools: ${running} running, ${failed} new ${failed === 1 ? "failure" : "failures"}`;
 
   return (
-    <div data-mutaflow-devtools="" style={{ fontFamily: "ui-sans-serif, system-ui, sans-serif", fontSize: 14 }}>
+    <div ref={rootRef} onKeyDown={onKeyDown} data-mutaflow-devtools="" style={{ fontFamily: "ui-sans-serif, system-ui, sans-serif", fontSize: 14 }}>
       {ui.open ? (
         <div
           role="dialog"
@@ -880,24 +918,27 @@ export function MutaflowDevtools({
             gap: 12,
           }}
         >
-          <div role="tablist" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          <div role="tablist" aria-label="Devtools views" onKeyDown={onTabKey} style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             {tabs.map(([id, title]) => (
               <button
                 key={id}
+                id={`mutaflow-devtools-tab-${id}`}
                 type="button"
                 role="tab"
                 aria-selected={tab === id}
+                aria-controls="mutaflow-devtools-panel"
+                tabIndex={tab === id ? 0 : -1}
                 onClick={() => update({ tab: id })}
                 style={{ ...buttonStyle, background: tab === id ? "#0f172a" : "#ffffff", color: tab === id ? "#ffffff" : "#0f172a" }}
               >
                 {title}
               </button>
             ))}
-            <button type="button" aria-label="Close devtools" onClick={() => update({ open: false })} style={{ ...buttonStyle, marginLeft: "auto" }}>
+            <button type="button" aria-label="Close devtools" onClick={close} style={{ ...buttonStyle, marginLeft: "auto" }}>
               ×
             </button>
           </div>
-          <div role="tabpanel">
+          <div role="tabpanel" id="mutaflow-devtools-panel" aria-labelledby={`mutaflow-devtools-tab-${tab}`}>
             {tab === "timeline" ? <MutationDevtoolsPanel store={store} /> : null}
             {tab === "faults" && faults ? <FaultInjectionPanel injector={faults} flowNames={flowNamesOf(events)} /> : null}
             {tab === "time-travel" ? <MutationTimeTravelPanel store={store} /> : null}
@@ -910,7 +951,8 @@ export function MutaflowDevtools({
         aria-label={label}
         aria-expanded={ui.open}
         title={label}
-        onClick={() => update({ open: !ui.open })}
+        ref={toggleRef}
+        onClick={() => (ui.open ? close() : open())}
         style={{
           position: "fixed",
           ...corner,
