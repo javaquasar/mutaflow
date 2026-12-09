@@ -653,6 +653,26 @@ subscribeToInvalidations({ source: pollingSource("/api/invalidations", { interva
 - WebSockets: `hub.webSocket(socket)` on runtimes that accept them (Bun, Deno, Cloudflare, `ws`), with `source: webSocketSource(url)` in the browser. It reconnects and then calls `onReset`.
 - A message that arrives twice, by two routes or a replay, is applied once.
 
+## React Native and Expo
+
+mutaflow runs on React Native as it is. Without `navigator.locks`, the outbox and `tabs` concurrency apply within the app, which is one "tab"; `createTabSync` is not needed. `mutaflow/react-native` adds what the browser had:
+
+```ts
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import NetInfo from "@react-native-community/netinfo";
+import { AppState } from "react-native";
+import { appStateTrigger, createAsyncStorageOutboxStorage, netInfoTrigger } from "mutaflow/react-native";
+
+export const outbox = createMutationOutbox({ storage: createAsyncStorageOutboxStorage(AsyncStorage), flows, store });
+
+useEffect(() => outbox.start({ triggers: [netInfoTrigger(NetInfo), appStateTrigger(AppState)] }), []);
+```
+
+- `createAsyncStorageOutboxStorage(AsyncStorage)` or `createMmkvOutboxStorage(new MMKV())` keep the entries, one key per entry, when the app is closed. Inputs must be JSON. `prefix` separates outboxes.
+- `netInfoTrigger(NetInfo)` flushes when the device goes from offline to online; `appStateTrigger(AppState)` when the app comes back to the foreground, since timers do not run in the background. Either sends entries without waiting for their backoff.
+- Queued changes stay on screen after a restart, as in the browser.
+- Hermes has no `crypto.randomUUID`: mutation ids fall back to `crypto.getRandomValues` (add `react-native-get-random-values`) or, without it, `Math.random`.
+
 ## Several Tabs
 
 `createTabSync` shares the mutation events of a tab with the other tabs of the site over a `BroadcastChannel`. Their runs show in `useMutationState`, devtools and `getMutationState`: "Paying…" shows in every tab that has the order open, not only the one where the user clicked.

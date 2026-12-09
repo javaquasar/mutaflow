@@ -16,6 +16,7 @@ All notable changes to this project will be documented in this file.
 - **`<MutaflowDevtools />`** (`@mutaflow/devtools`): a floating corner button that counts running and failed runs and opens the timeline, fault injection, time travel and outbox in tabs, keeping its state across reloads. `OutboxPanel` lists waiting mutations with "Send now" and "Discard".
 - **Realtime without a long-running server**: `subscribeToInvalidations({ source })` takes `pollingSource`, `webSocketSource`, `pusherSource` or `ablySource` besides SSE, and applies a message that arrives twice only once. `createInvalidationHub({ log })` writes to a log for `hub.pollResponse`; `createMemoryInvalidationLog` and `createPostgresInvalidationLog` (a `mutaflow_invalidations` table, pruned after an hour) provide one. `hub.webSocket(socket)` serves WebSockets. `createPostgresInvalidationTransport` carries messages between instances with LISTEN/NOTIFY.
 - **Recipes and migration guides** ([docs/recipes](docs/recipes), [docs/migration](docs/migration), and on the site): file upload with progress and cancel, optimistic changes to an infinite list, autosave, and payments; migrating from TanStack Query `useMutation` and from next-safe-action. Each has a type-checked example in `examples/integrations` and runs in `tests/recipes.test.mjs`.
+- **`mutaflow/react-native`**: `createAsyncStorageOutboxStorage` and `createMmkvOutboxStorage` keep outbox entries on the device; `netInfoTrigger` and `appStateTrigger` flush when the network comes back or the app returns to the foreground. `outbox.start({ triggers })` takes them. Tested without `navigator.locks`, `BroadcastChannel`, IndexedDB and `online` events, as on Hermes.
 - `examples/integrations`: type-checked examples of the integrations (`npm run typecheck:examples`).
 
 ### Fixed
@@ -24,6 +25,7 @@ All notable changes to this project will be documented in this file.
 
 ### Upgrading from 0.6
 
+- `outbox.start()` flushes on the browser's `online` event without waiting for entries' backoff (as `flush({ force: true })`): the network is back, so they are sent at once.
 - An outbox created with `store` now keeps queued updates on screen. A run queued with it ends with `rolledBack: false`. Pass `keepOptimistic: false` to roll queued runs back as in 0.6.
 
 ## 0.6.0

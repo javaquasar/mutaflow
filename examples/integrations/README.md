@@ -9,5 +9,6 @@ Source files that show Mutaflow with the libraries and runtimes an app may alrea
 | [src/realtime-serverless.ts](src/realtime-serverless.ts) | Realtime on serverless: polling a Postgres log, Pusher, LISTEN/NOTIFY | `tests/realtime-serverless.test.mjs` |
 | [src/recipes/](src/recipes) | Recipes: file upload, infinite list, autosave, payment ([docs/recipes](../../docs/recipes)) | `tests/recipes.test.mjs` |
 | [src/migrate/](src/migrate) | From TanStack `useMutation` and from next-safe-action ([docs/migration](../../docs/migration)) | `tests/recipes.test.mjs` |
+| [src/react-native.tsx](src/react-native.tsx) | React Native / Expo: AsyncStorage outbox, NetInfo and AppState flushing | `tests/react-native.test.mjs` |
 | [src/postgres.ts](src/postgres.ts) | Idempotency, rate limits and sagas in Postgres: `mutaflow/postgres` | `tests/postgres.test.mjs` |
 | [src/swr.tsx](src/swr.tsx) | Flows over the SWR cache: `createSwrStore`, `useSwrStore`, `revalidateOnSuccess` | `tests/query-adapters.test.mjs` |

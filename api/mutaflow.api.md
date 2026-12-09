@@ -1032,9 +1032,7 @@ type MutationOutbox = FlowRunJournal & {
     flush(options?: {
         force?: boolean;
     }): Promise<OutboxFlushResult>;
-    start(options?: {
-        intervalMs?: number;
-    }): () => void;
+    start(options?: OutboxStartOptions): () => void;
     discard(mutationId: string): Promise<void>;
 };
 type MutationOutboxOptions = {
@@ -1064,11 +1062,16 @@ type OutboxFlushResult = {
     dropped: number;
     skipped: boolean;
 };
+type OutboxStartOptions = {
+    intervalMs?: number;
+    triggers?: OutboxTrigger[];
+};
 type OutboxStorage = {
     list(): OutboxEntry[] | Promise<OutboxEntry[]>;
     put(entry: OutboxEntry): void | Promise<void>;
     delete(mutationId: string): void | Promise<void>;
 };
+type OutboxTrigger = (flush: () => void) => () => void;
 function createIndexedDbOutboxStorage(options?: {
     database?: string;
     objectStore?: string;
@@ -1310,6 +1313,57 @@ function pollingSource(url: string, options?: PollingSourceOptions): Invalidatio
 function pusherSource(channel: PusherChannelLike): InvalidationSource;
 function subscribeToInvalidations(options: InvalidationSubscriptionOptions): () => void;
 function webSocketSource(url: string, options?: WebSocketSourceOptions): InvalidationSource;
+```
+
+## mutaflow/react-native (experimental)
+
+```ts
+type AppStateLike = {
+    addEventListener(type: "change", listener: (state: string) => void): {
+        remove(): void;
+    };
+};
+type AsyncStorageLike = {
+    getItem(key: string): Promise<string | null>;
+    setItem(key: string, value: string): Promise<void>;
+    removeItem(key: string): Promise<void>;
+    getAllKeys(): Promise<readonly string[]>;
+    multiGet?(keys: readonly string[]): Promise<readonly (readonly [
+        string,
+        string | null
+    ])[]>;
+};
+type KeyValueOutboxOptions = {
+    prefix?: string;
+};
+type MmkvLike = {
+    getString(key: string): string | undefined;
+    set(key: string, value: string): void;
+    getAllKeys(): string[];
+    remove?(key: string): unknown;
+    delete?(key: string): unknown;
+};
+type NetInfoLike = {
+    addEventListener(listener: (state: {
+        isConnected: boolean | null;
+        isInternetReachable?: boolean | null;
+    }) => void): () => void;
+};
+type OutboxEntry = FlowJournalEntry & {
+    attempts: number;
+    nextAttemptAt: number;
+    lastError?: string;
+};
+type OutboxStorage = {
+    list(): OutboxEntry[] | Promise<OutboxEntry[]>;
+    put(entry: OutboxEntry): void | Promise<void>;
+    delete(mutationId: string): void | Promise<void>;
+};
+type OutboxTrigger = (flush: () => void) => () => void;
+function appStateTrigger(appState: AppStateLike): OutboxTrigger;
+function createAsyncStorageOutboxStorage(storage: AsyncStorageLike, options?: KeyValueOutboxOptions): OutboxStorage;
+function createMmkvOutboxStorage(mmkv: MmkvLike, options?: KeyValueOutboxOptions): OutboxStorage;
+function netInfoTrigger(netInfo: NetInfoLike): OutboxTrigger;
 ```
 
 ## mutaflow/postgres (experimental)

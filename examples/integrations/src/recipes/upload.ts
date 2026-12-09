@@ -54,7 +54,7 @@ export const uploadFile = createFlow({
 
 // In a component:
 //   const upload = useFlow(uploadFile, { store, retries: 1 });
-//   const uploads = useResource(store, "uploads");
-//   const progress = useResource(store, "progress");
+//   const uploads = useResource(uploadsKey, store) ?? [];
+//   const progress = useResource(progressKey, store) ?? {};
 //   <input type="file" onChange={(event) => upload.run({ id: crypto.randomUUID(), file: event.target.files![0] })} />
 //   {uploads.map((file) => <Row key={file.id} file={file} progress={progress[file.id]} onCancel={() => upload.cancelAll()} />)}

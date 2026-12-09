@@ -6,6 +6,7 @@
     "mutaflow/query",
     "mutaflow/swr",
     "mutaflow/postgres",
+    "mutaflow/react-native",
     "@mutaflow/eslint-plugin"
   ]
 }

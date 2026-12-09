@@ -70,6 +70,10 @@
       "types": "./dist/realtime.d.ts",
       "import": "./dist/realtime.js"
     },
+    "./react-native": {
+      "types": "./dist/react-native.d.ts",
+      "import": "./dist/react-native.js"
+    },
     "./postgres": {
       "types": "./dist/postgres.d.ts",
       "import": "./dist/postgres.js"

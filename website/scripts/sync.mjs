@@ -27,6 +27,7 @@ export const FEATURE_PAGES = [
   { group: "Reliability", slug: "idempotency", title: "Idempotent Retries", sections: ["Idempotent Retries"] },
   { group: "Reliability", slug: "outbox", title: "Offline Outbox", sections: ["Offline Outbox"] },
   { group: "Reliability", slug: "tabs", title: "Several Tabs", sections: ["Several Tabs"] },
+  { group: "Reliability", slug: "react-native", title: "React Native and Expo", sections: ["React Native and Expo"] },
   { group: "Reliability", slug: "conflicts", title: "Conflicts and Merging", sections: ["Conflicts"] },
   { group: "Reliability", slug: "sagas", title: "Sagas", sections: ["Multi-step Mutations (Sagas)"] },
   { group: "Reliability", slug: "server-guards", title: "Server Guards", sections: ["Server Guards"] },

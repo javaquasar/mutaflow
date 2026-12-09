@@ -94,6 +94,21 @@ export type OutboxFlushResult = {
   skipped: boolean;
 };
 
+/**
+ * Something that says when to flush: it calls `flush` (e.g. when the network
+ * comes back), which sends entries without waiting for their next attempt,
+ * and returns a function that stops. `netInfoTrigger` and
+ * `appStateTrigger` in `mutaflow/react-native` are two.
+ */
+export type OutboxTrigger = (flush: () => void) => () => void;
+
+export type OutboxStartOptions = {
+  /** How often to flush anyway. Default: 30 s. */
+  intervalMs?: number;
+  /** More moments to flush, besides the browser's `online` event: on React Native, `netInfoTrigger(NetInfo)`. */
+  triggers?: OutboxTrigger[];
+};
+
 export type MutationOutbox = FlowRunJournal & {
   /** The entries, oldest first, as last read from storage. Stable between changes (for `useSyncExternalStore`). */
   getSnapshot(): readonly OutboxEntry[];
@@ -108,10 +123,11 @@ export type MutationOutbox = FlowRunJournal & {
    */
   flush(options?: { force?: boolean }): Promise<OutboxFlushResult>;
   /**
-   * Flushes now, when the browser comes back online, and every `intervalMs`
-   * (default 30 s). Returns a function that stops it.
+   * Flushes now, every `intervalMs` (default 30 s), and when the browser
+   * comes back online or a trigger fires: then without waiting for the
+   * entries' next attempt. Returns a function that stops it.
    */
-  start(options?: { intervalMs?: number }): () => void;
+  start(options?: OutboxStartOptions): () => void;
   /** Forgets an entry without sending it. */
   discard(mutationId: string): Promise<void>;
 };
@@ -426,13 +442,22 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
         });
       };
 
+      // The network is back: entries waiting out their backoff go now too.
+      const flushNow = () => {
+        journal.flush({ force: true }).catch((error: unknown) => {
+          console.error("[mutaflow] outbox flush failed", error);
+        });
+      };
+
       flushQuietly();
-      target.addEventListener?.("online", flushQuietly);
+      target.addEventListener?.("online", flushNow);
       const timer = setInterval(flushQuietly, intervalMs);
+      const stops = (startOptions.triggers ?? []).map((trigger) => trigger(flushNow));
 
       return () => {
-        target.removeEventListener?.("online", flushQuietly);
+        target.removeEventListener?.("online", flushNow);
         clearInterval(timer);
+        for (const stop of stops) stop();
       };
     },
 
