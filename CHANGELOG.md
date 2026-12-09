@@ -15,7 +15,12 @@ All notable changes to this project will be documented in this file.
 - **Stability policy** ([docs/STABILITY.md](docs/STABILITY.md)): which APIs are stable and which experimental (`api/stability.json` and `@experimental` tags, printed in `api/*.api.md`), how deprecations work (`@deprecated since x.y: use ...`, checked by `npm run api:check`), and the wire formats frozen as `PROTOCOL_VERSION` 1, pinned by `tests/wire-formats.test.mjs`.
 - **`<MutaflowDevtools />`** (`@mutaflow/devtools`): a floating corner button that counts running and failed runs and opens the timeline, fault injection, time travel and outbox in tabs, keeping its state across reloads. `OutboxPanel` lists waiting mutations with "Send now" and "Discard".
 - **Realtime without a long-running server**: `subscribeToInvalidations({ source })` takes `pollingSource`, `webSocketSource`, `pusherSource` or `ablySource` besides SSE, and applies a message that arrives twice only once. `createInvalidationHub({ log })` writes to a log for `hub.pollResponse`; `createMemoryInvalidationLog` and `createPostgresInvalidationLog` (a `mutaflow_invalidations` table, pruned after an hour) provide one. `hub.webSocket(socket)` serves WebSockets. `createPostgresInvalidationTransport` carries messages between instances with LISTEN/NOTIFY.
+- **Recipes and migration guides** ([docs/recipes](docs/recipes), [docs/migration](docs/migration), and on the site): file upload with progress and cancel, optimistic changes to an infinite list, autosave, and payments; migrating from TanStack Query `useMutation` and from next-safe-action. Each has a type-checked example in `examples/integrations` and runs in `tests/recipes.test.mjs`.
 - `examples/integrations`: type-checked examples of the integrations (`npm run typecheck:examples`).
+
+### Fixed
+
+- Coalesced runs that are queued in the outbox keep the merged change on screen, as the outbox will send it; before, only the first run's change stayed.
 
 ### Upgrading from 0.6
 

@@ -720,7 +720,14 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
             });
           }
 
-          const rolledBack = queued && keepsQueuedLayer() ? false : rollbackOptimistic(error, cancelled, attempt);
+          const keep = queued && keepsQueuedLayer();
+          if (keep && hostBatch) {
+            // Coalesced: the outbox sends the merged input, and the runs merged
+            // into this one roll back, so this run's layer shows all of it.
+            const mergedInput = input;
+            store!.addLayer!(optimisticTarget!, flowId, (current) => optimistic!.apply!(current, mergedInput));
+          }
+          const rolledBack = keep ? false : rollbackOptimistic(error, cancelled, attempt);
           const settled = await settleWithError(error, {
             attempt,
             attempts,

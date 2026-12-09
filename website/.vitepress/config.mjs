@@ -59,6 +59,8 @@ export default defineConfig({
           collapsed: false,
           items: generated.features.filter((page) => page.group === group).map(({ text, link }) => ({ text, link })),
         })),
+        { text: "Recipes", collapsed: false, items: generated.recipes },
+        { text: "Migration", collapsed: false, items: generated.migration },
         { text: "Packages", items: generated.packages },
         { text: "API Reference", collapsed: true, items: generated.api },
       ],

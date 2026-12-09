@@ -5,7 +5,7 @@
 // (index.md, guide/*.md) stay as they are.
 //
 //   node scripts/sync.mjs     writes the pages and .vitepress/generated.json
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -181,7 +181,7 @@ export function syncDocs({ root, out }) {
     }
   }
 
-  for (const dir of ["features", "packages", "api"]) {
+  for (const dir of ["features", "packages", "api", "recipes", "migration"]) {
     rmSync(join(out, dir), { recursive: true, force: true });
     mkdirSync(join(out, dir), { recursive: true });
   }
@@ -222,7 +222,26 @@ ${text}` : text);
   const concepts = readFileSync(join(root, "docs/CONCEPTS.md"), "utf8").replace(/^﻿/, "");
   write("guide/concepts.md", `${escapeVue(rewriteLinks(concepts, { anchors, sourceDir: "docs" })).trim()}${editLink("docs/CONCEPTS.md")}`);
 
+  // docs/recipes and docs/migration: one page per file, titled by its first heading.
+  const guides = {};
+  for (const dir of ["recipes", "migration"]) {
+    guides[dir] = [];
+    const files = readdirSync(join(root, "docs", dir)).filter((name) => name.endsWith(".md")).sort();
+    const pages = files.map((name) => ({ source: `docs/${dir}/${name}`, slug: name.replace(/\.md$/, "") }));
+    // The stability policy goes with the migration guides.
+    if (dir === "migration") pages.push({ source: "docs/STABILITY.md", slug: "stability" });
+
+    for (const page of pages) {
+      const text = readFileSync(join(root, page.source), "utf8").replace(/^﻿/, "");
+      const title = /^# (.+)$/m.exec(text)?.[1] ?? page.slug;
+      write(`${dir}/${page.slug}.md`, `${escapeVue(rewriteLinks(text, { anchors, sourceDir: dirname(page.source) })).trim()}${editLink(page.source)}`);
+      guides[dir].push({ link: `/${dir}/${page.slug}`, text: title.replace(/^Recipe: /, "").replace(/^Migrating from /, "From ").replace(/`/g, "") });
+    }
+  }
+
   const generated = {
+    recipes: guides.recipes,
+    migration: guides.migration,
     features: FEATURE_PAGES.map(({ group, slug, title }) => ({ group, link: `/features/${slug}`, text: title })),
     packages: PACKAGE_PAGES.map(({ slug, title }) => ({ link: `/packages/${slug}`, text: title })),
     api: API_PAGES.map(({ slug, title }) => ({ link: `/api/${slug}`, text: title })),

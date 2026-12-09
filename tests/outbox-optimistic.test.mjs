@@ -204,3 +204,23 @@ test("a store layer of a run is replaced in place, keeping the order of the runs
   assert.throws(() => store.addLayer("list", "b", () => { throw new Error("no"); }), /no/);
   assert.deepEqual(store.get("list"), ["A", "b"], "a failing replacement changes nothing");
 });
+
+test("coalesced runs that are queued keep the merged change on screen, as the outbox will send it", async () => {
+  const store = createResourceStore({ draft: { title: "", body: "" } });
+  const storage = createMemoryOutboxStorage();
+  const saveDraft = createFlow({
+    name: "saveDraft",
+    action: async () => { throw offline(); },
+    coalesce: { key: () => "draft", merge: (earlier, later) => ({ ...earlier, ...later }), delayMs: 10 },
+    optimistic: { target: "draft", apply: (draft, change) => ({ ...draft, ...change }) },
+  });
+  const outbox = createMutationOutbox({ storage, flows: [saveDraft], store });
+
+  const runs = await Promise.all([{ title: "Hi" }, { body: "Hello" }, { body: "Hello world" }].map((change) => runFlow(saveDraft, change, { store, outbox })));
+
+  assert.ok(runs.every((run) => run.queued));
+  const [entry] = await storage.list();
+  assert.deepEqual(entry.input, { title: "Hi", body: "Hello world" });
+  assert.deepEqual(store.get("draft"), { title: "Hi", body: "Hello world" });
+  assert.equal(store.pendingLayers("draft"), 1, "one layer, for the one entry");
+});

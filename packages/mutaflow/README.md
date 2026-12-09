@@ -1017,6 +1017,9 @@ Mutaflow centralizes that behavior in flow definitions and gives you a more insp
 
 - consumer demo: [examples/published-next-app/README.md](https://github.com/javaquasar/mutaflow/blob/main/examples/published-next-app/README.md)
 - concepts guide: [docs/CONCEPTS.md](https://github.com/javaquasar/mutaflow/blob/main/docs/CONCEPTS.md)
+- recipes: [file upload, infinite list, autosave, payment](https://github.com/javaquasar/mutaflow/tree/main/docs/recipes)
+- migrating from [TanStack Query `useMutation`](https://github.com/javaquasar/mutaflow/blob/main/docs/migration/tanstack-query.md) or [next-safe-action](https://github.com/javaquasar/mutaflow/blob/main/docs/migration/next-safe-action.md)
+- integration examples, type-checked: [examples/integrations](https://github.com/javaquasar/mutaflow/tree/main/examples/integrations)
 
 ## Status
 

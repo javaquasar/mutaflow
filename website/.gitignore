@@ -2,6 +2,8 @@
 features/
 packages/
 api/
+recipes/
+migration/
 guide/concepts.md
 .vitepress/generated.json
 .vitepress/cache/
