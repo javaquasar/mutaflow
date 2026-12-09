@@ -142,6 +142,31 @@ jobs:
       - name: Postgres tests
         run: npm run test:postgres
 
+  react-native:
+    name: React Native packages (AsyncStorage, NetInfo, MMKV)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            examples/react-native/package-lock.json
+
+      - run: npm ci
+      - run: npm run build
+
+      # The example against the real types of the packages, and the outbox
+      # against the in-memory mocks they ship, without react-native itself.
+      - name: Type check and test
+        working-directory: examples/react-native
+        run: |
+          npm ci
+          npm run check
+
   examples:
     name: Build and test the Next.js example
     runs-on: ubuntu-latest

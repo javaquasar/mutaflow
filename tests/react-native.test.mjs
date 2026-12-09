@@ -18,8 +18,8 @@ const { appStateTrigger, createAsyncStorageOutboxStorage, createMmkvOutboxStorag
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** AsyncStorage: async, string values; with or without multiGet. */
-function createAsyncStorage({ multiGet = true } = {}) {
+/** AsyncStorage: async, string values; getMany (v3), multiGet (v1, v2) or neither. */
+function createAsyncStorage({ multiGet = true, getMany = false } = {}) {
   const data = new Map();
   const storage = {
     data,
@@ -29,6 +29,7 @@ function createAsyncStorage({ multiGet = true } = {}) {
     getAllKeys: async () => [...data.keys()],
   };
   if (multiGet) storage.multiGet = async (keys) => keys.map((key) => [key, data.get(key) ?? null]);
+  if (getMany) storage.getMany = async (keys) => Object.fromEntries(keys.map((key) => [key, data.get(key) ?? null]));
   return storage;
 }
 
@@ -44,7 +45,8 @@ function createMmkv(version) {
 const entry = (mutationId, input = { title: mutationId }) => ({ mutationId, flowName: "saveNote", flowId: `f-${mutationId}`, input, attempts: 1, createdAt: 1, notBefore: 0, nextAttemptAt: 0 });
 
 const storages = [
-  ["AsyncStorage", () => createAsyncStorage()],
+  ["AsyncStorage 3 (getMany)", () => createAsyncStorage({ multiGet: false, getMany: true })],
+  ["AsyncStorage 2 (multiGet)", () => createAsyncStorage()],
   ["AsyncStorage without multiGet", () => createAsyncStorage({ multiGet: false })],
   ["MMKV v3", () => createMmkv(3)],
   ["MMKV v4", () => createMmkv(4)],

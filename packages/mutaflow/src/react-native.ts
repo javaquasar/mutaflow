@@ -19,14 +19,32 @@ import type { OutboxEntry, OutboxStorage, OutboxTrigger } from "./outbox.js";
 
 export type { OutboxEntry, OutboxStorage, OutboxTrigger } from "./outbox.js";
 
-/** The part of AsyncStorage (`@react-native-async-storage/async-storage`) the outbox uses. */
+/**
+ * The part of AsyncStorage (`@react-native-async-storage/async-storage`) the
+ * outbox uses: v3 (`getMany`) or v1 and v2 (`multiGet`).
+ */
 export type AsyncStorageLike = {
   getItem(key: string): Promise<string | null>;
   setItem(key: string, value: string): Promise<void>;
   removeItem(key: string): Promise<void>;
   getAllKeys(): Promise<readonly string[]>;
+  /** v3. */
+  getMany?(keys: string[]): Promise<Record<string, string | null>>;
+  /** v1 and v2. */
   multiGet?(keys: readonly string[]): Promise<readonly (readonly [string, string | null])[]>;
 };
+
+/** Reads many keys in one call where the storage can. */
+async function readMany(storage: AsyncStorageLike, keys: string[]): Promise<(string | null)[]> {
+  if (storage.getMany) {
+    const values = await storage.getMany(keys);
+    return keys.map((key) => values[key] ?? null);
+  }
+  if (storage.multiGet) {
+    return (await storage.multiGet(keys)).map(([, value]) => value);
+  }
+  return Promise.all(keys.map((key) => storage.getItem(key)));
+}
 
 export type KeyValueOutboxOptions = {
   /** Keys start with this. Default: `mutaflow:outbox:`. Use one per outbox `name`. */
@@ -54,10 +72,7 @@ export function createAsyncStorageOutboxStorage(storage: AsyncStorageLike, optio
     async list() {
       const keys = (await storage.getAllKeys()).filter((key) => key.startsWith(prefix));
       if (keys.length === 0) return [];
-      const values = storage.multiGet
-        ? (await storage.multiGet(keys)).map(([, value]) => value)
-        : await Promise.all(keys.map((key) => storage.getItem(key)));
-      return values.flatMap(parseEntry);
+      return (await readMany(storage, keys)).flatMap(parseEntry);
     },
     put: (entry) => storage.setItem(prefix + entry.mutationId, JSON.stringify(entry)),
     delete: (mutationId) => storage.removeItem(prefix + mutationId),

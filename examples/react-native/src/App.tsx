@@ -8,7 +8,8 @@ import { AppState, Pressable, Text, View } from "react-native";
 import { createFlow, createMutationEventStore, createResourceStore, type ResourceKey } from "mutaflow";
 import { createMutationOutbox } from "mutaflow/outbox";
 import { useFlow, useOutbox, useResource } from "mutaflow/react";
-import { appStateTrigger, createAsyncStorageOutboxStorage, netInfoTrigger } from "mutaflow/react-native";
+import { createMMKV } from "react-native-mmkv";
+import { appStateTrigger, createAsyncStorageOutboxStorage, createMmkvOutboxStorage, netInfoTrigger } from "mutaflow/react-native";
 
 type Todo = { id: string; title: string; done: boolean };
 
@@ -32,8 +33,10 @@ export const toggleTodo = createFlow({
   },
 });
 
-// Or createMmkvOutboxStorage(new MMKV()) from react-native-mmkv: synchronous and faster.
 export const outbox = createMutationOutbox({ storage: createAsyncStorageOutboxStorage(AsyncStorage), flows: [toggleTodo], events, store });
+
+// Or MMKV: synchronous and faster.
+export const mmkvOutbox = createMutationOutbox({ storage: createMmkvOutboxStorage(createMMKV({ id: "mutaflow" })), flows: [toggleTodo], events, store, name: "mmkv" });
 
 export function TodoScreen() {
   useEffect(() => outbox.start({ triggers: [netInfoTrigger(NetInfo), appStateTrigger(AppState)] }), []);
