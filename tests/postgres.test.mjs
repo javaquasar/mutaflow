@@ -200,3 +200,35 @@ if (POSTGRES_URL) {
     }
   });
 }
+
+if (POSTGRES_URL) {
+  test("on a real server, the invalidation log does not skip a row that commits after a later one", async () => {
+    const { default: pg } = await import("pg");
+    const { createPostgresInvalidationLog, ensurePostgresSchema } = await import("../packages/mutaflow/dist/postgres.js");
+    const pool = new pg.Pool({ connectionString: POSTGRES_URL, max: 3 });
+    const tables = { invalidations: `it_late_${run}` };
+    const slow = await pool.connect();
+    try {
+      await ensurePostgresSchema(pool, tables);
+      const log = createPostgresInvalidationLog(pool, { tables });
+      const message = (action) => ({ id: action, action, invalidations: [{ kind: "tag", value: "todos" }], at: 1 });
+      const start = await log.read(undefined, 100);
+
+      // A writes first (lower seq) but commits last; B commits in between.
+      await slow.query("BEGIN");
+      await slow.query(`INSERT INTO "${tables.invalidations}" (message) VALUES ($1)`, [JSON.stringify(message("A"))]);
+      await log.append(message("B"));
+
+      const during = await log.read(start.cursor, 100);
+      assert.deepEqual(during.messages, [], "B waits until A's transaction ends");
+
+      await slow.query("COMMIT");
+      const afterCommit = await log.read(during.cursor, 100);
+      assert.deepEqual(afterCommit.messages.map((item) => item.action), ["A", "B"]);
+    } finally {
+      slow.release();
+      await pool.query(`DROP TABLE IF EXISTS "it_late_${run}"`);
+      await pool.end();
+    }
+  });
+}

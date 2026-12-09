@@ -151,11 +151,13 @@ test("Postgres log: serverless instances write, a polling browser reads in order
   try {
     await ensurePostgresSchema(db);
     // Two "serverless instances": separate hubs, nothing shared but the table.
-    const instanceA = createInvalidationHub({ log: createPostgresInvalidationLog(db) });
-    const instanceB = createInvalidationHub({ log: createPostgresInvalidationLog(db) });
+    // maxAgeMs: as given to prunePostgresStores below.
+    const instanceA = createInvalidationHub({ log: createPostgresInvalidationLog(db, { maxAgeMs: 200 }) });
+    const instanceB = createInvalidationHub({ log: createPostgresInvalidationLog(db, { maxAgeMs: 200 }) });
 
     const first = await (await instanceB.pollResponse(new Request("http://app.test/poll"))).json();
-    assert.deepEqual(first, { messages: [], cursor: "0", reset: false });
+    assert.deepEqual({ ...first, cursor: undefined }, { messages: [], cursor: undefined, reset: false });
+    assert.match(first.cursor, /^\d+\.0\.\d+$/, "txid.seq.time");
 
     await instanceA.publish({ action: "renameTodo", invalidations: todos });
     await instanceB.publish({ action: "deleteTodo", invalidations: todos });
@@ -167,14 +169,18 @@ test("Postgres log: serverless instances write, a polling browser reads in order
     const next = await (await instanceA.pollResponse(new Request(`http://app.test/poll?after=${page.cursor}`))).json();
     assert.deepEqual(next.messages.map((message) => message.action), ["createTodo"]);
     const empty = await (await instanceA.pollResponse(new Request(`http://app.test/poll?after=${next.cursor}`))).json();
-    assert.deepEqual(empty, { messages: [], cursor: next.cursor, reset: false });
+    assert.deepEqual({ messages: empty.messages, reset: empty.reset }, { messages: [], reset: false });
+    assert.equal(empty.cursor.split(".").slice(0, 2).join("."), next.cursor.split(".").slice(0, 2).join("."), "the same place, a newer time");
 
     // Rows older than the limit are pruned: a client that was away that long resets.
-    await sleep(20);
-    assert.equal(await prunePostgresStores(db, {}, { invalidationsMaxAgeMs: 10 }), 3);
+    await sleep(220);
+    assert.equal(await prunePostgresStores(db, {}, { invalidationsMaxAgeMs: 200 }), 3);
     await instanceA.publish({ action: "later", invalidations: todos });
     const away = await (await instanceA.pollResponse(new Request(`http://app.test/poll?after=${first.cursor}`))).json();
     assert.equal(away.reset, true);
+    // A client that keeps polling never resets: its cursor's time moves on.
+    const recent = await (await instanceA.pollResponse(new Request(`http://app.test/poll?after=${empty.cursor.replace(/\d+$/, String(Date.now()))}`))).json();
+    assert.equal(recent.reset, false);
     assert.deepEqual(away.messages.map((message) => message.action), ["later"]);
   } finally {
     await db.close();

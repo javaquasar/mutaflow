@@ -648,7 +648,8 @@ export const GET = (request: Request) => hub.pollResponse(request); // app/api/i
 subscribeToInvalidations({ source: pollingSource("/api/invalidations", { intervalMs: 5000 }), events, onInvalidate: () => router.refresh() });
 ```
 
-- `pollingSource` asks every `intervalMs`, pauses while the page is hidden, and keeps going after failed polls. Its first answer only sets the cursor. `prunePostgresStores` deletes invalidations older than an hour; a browser away longer gets `onReset`. `createMemoryInvalidationLog()` does the same in one process.
+- `pollingSource` asks every `intervalMs`, pauses while the page is hidden, and keeps going after failed polls. Its first answer only sets the cursor. `prunePostgresStores` deletes invalidations older than an hour; a browser away longer gets `onReset` (pass the same age as `maxAgeMs` to the log if you change it). `createMemoryInvalidationLog()` does the same in one process.
+- The Postgres log hands out messages in the order their transactions ended, and only once every earlier transaction has ended, so a message that commits late is not skipped. A transaction left open for long anywhere in the database holds messages back until it ends.
 - Hosted pub/sub: publish with `broadcast: (message) => pusher.trigger("invalidations", "invalidate", message)` (or Ably's `channel.publish`), and listen with `source: pusherSource(pusher.subscribe("invalidations"))` or `ablySource(ably.channels.get("invalidations"))`.
 - WebSockets: `hub.webSocket(socket)` on runtimes that accept them (Bun, Deno, Cloudflare, `ws`), with `source: webSocketSource(url)` in the browser. It reconnects and then calls `onReset`.
 - A message that arrives twice, by two routes or a replay, is applied once.

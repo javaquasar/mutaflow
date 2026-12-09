@@ -95,7 +95,10 @@ export function postgresSchema(tables: PostgresTables = {}): string[] {
     `CREATE TABLE IF NOT EXISTS ${t.sagas} (key text PRIMARY KEY, state text NOT NULL, expires_at timestamptz NOT NULL)`,
     `CREATE INDEX IF NOT EXISTS ${indexName(t.sagas)} ON ${t.sagas} (expires_at)`,
     `CREATE TABLE IF NOT EXISTS ${t.rateLimits} (key text PRIMARY KEY, count integer NOT NULL, reset_at timestamptz NOT NULL)`,
-    `CREATE TABLE IF NOT EXISTS ${t.invalidations} (seq bigserial PRIMARY KEY, message text NOT NULL, created_at timestamptz NOT NULL DEFAULT clock_timestamp())`,
+    // txid: the transaction that wrote the row. Readers go by it, not by seq, so a
+    // row that commits after a later one is still read (see createPostgresInvalidationLog).
+    `CREATE TABLE IF NOT EXISTS ${t.invalidations} (seq bigserial PRIMARY KEY, txid xid8 NOT NULL DEFAULT pg_current_xact_id(), message text NOT NULL, created_at timestamptz NOT NULL DEFAULT clock_timestamp())`,
+    `CREATE INDEX IF NOT EXISTS ${indexName(t.invalidations, "txid")} ON ${t.invalidations} (txid, seq)`,
     `CREATE INDEX IF NOT EXISTS ${indexName(t.invalidations, "created_at")} ON ${t.invalidations} (created_at)`,
   ];
 }
@@ -300,13 +303,27 @@ export function createPostgresRateLimiter(client: PostgresClientLike, options: {
 
 export type PostgresInvalidationLogOptions = {
   tables?: PostgresTables;
+  /**
+   * How long rows are kept: the `invalidationsMaxAgeMs` you give
+   * `prunePostgresStores`. A client whose cursor is older gets a reset.
+   * Default: one hour.
+   */
+  maxAgeMs?: number;
 };
+
+/** `txid.seq.time`: every row up to (txid, seq) was delivered, as of `time` (epoch ms). */
+const CURSOR = /^(\d+)\.(\d+)\.(\d+)$/;
 
 /**
  * Realtime invalidations in a Postgres table, for clients that poll: pass it
  * as `log` to `createInvalidationHub`, and serve `hub.pollResponse(request)`.
- * Works on serverless hosts, where no instance keeps a stream open. Cursors
- * are the row numbers; `prunePostgresStores` deletes rows older than an hour.
+ * Works on serverless hosts, where no instance keeps a stream open.
+ *
+ * Rows are read in the order of the transactions that wrote them, and only
+ * once every transaction before them has ended: a row numbered lower that
+ * commits later is not skipped. A transaction left open for long (in any
+ * session) holds messages back until it ends. `prunePostgresStores` deletes
+ * rows older than an hour; a client away longer gets a reset.
  *
  * ```ts
  * const hub = createInvalidationHub({ log: createPostgresInvalidationLog(pool) });
@@ -316,6 +333,10 @@ export type PostgresInvalidationLogOptions = {
 export function createPostgresInvalidationLog(client: PostgresClientLike, options: PostgresInvalidationLogOptions = {}): InvalidationLog {
   const query = toQuery(client);
   const t = names(options.tables).invalidations;
+  const maxAgeMs = options.maxAgeMs ?? 60 * 60 * 1000;
+  // Every transaction with an id below this one has ended: no row of theirs can still appear.
+  const horizon = "pg_snapshot_xmin(pg_current_snapshot())";
+  const clock = "(extract(epoch FROM clock_timestamp()) * 1000)::bigint::text";
 
   return {
     async append(message) {
@@ -323,27 +344,40 @@ export function createPostgresInvalidationLog(client: PostgresClientLike, option
     },
 
     async read(after, limit): Promise<InvalidationLogPage> {
-      const [bounds] = await query(`SELECT min(seq)::text AS first, max(seq)::text AS last FROM ${t}`);
-      const last = (bounds?.last as string | null) ?? "0";
+      const parsed = after === undefined ? undefined : CURSOR.exec(after);
 
-      if (after === undefined || !/^\d+$/.test(after)) {
-        return { messages: [], cursor: last, reset: after !== undefined };
+      if (!parsed) {
+        const [now] = await query(`SELECT ${horizon}::text AS horizon, ${clock} AS now`);
+        return { messages: [], cursor: `${now!.horizon}.0.${now!.now}`, reset: after !== undefined };
       }
 
-      const rows = await query(`SELECT seq::text AS seq, message FROM ${t} WHERE seq > $1::bigint ORDER BY seq LIMIT $2`, [after, limit]);
-      const first = bounds?.first as string | null;
-      // Rows right after the cursor were deleted: the client missed them.
-      // (A sequence may skip numbers after a rolled-back insert: then this resets for nothing, which only costs a refresh.)
-      const reset = typeof first === "string" && BigInt(first) > BigInt(after) + 1n;
-      const messages = rows.flatMap((row) => {
+      const [, txid, seq, time] = parsed;
+      const rows = await query(
+        `WITH now AS (SELECT ${horizon} AS horizon, ${clock} AS now)
+         SELECT now.horizon::text AS horizon, now.now, r.txid::text AS txid, r.seq::text AS seq, r.message
+         FROM now LEFT JOIN LATERAL (
+           SELECT txid, seq, message FROM ${t}
+           WHERE (txid, seq) > ($1::xid8, $2::bigint) AND txid < now.horizon
+           ORDER BY txid, seq LIMIT $3
+         ) r ON true`,
+        [txid, seq, limit],
+      );
+      const now = rows[0]!.now as string;
+      const found = rows.filter((row) => row.seq !== null && row.seq !== undefined);
+      // Rows after the cursor may have been pruned since it was given out.
+      const reset = Number(now) - Number(time) >= maxAgeMs;
+      const messages = found.flatMap((row) => {
         try {
           return [JSON.parse(row.message as string) as InvalidationMessage];
         } catch {
           return [];
         }
       });
+      const last = found.at(-1);
+      // A full page: go on from its last row. Otherwise everything below the horizon was read.
+      const cursor = found.length === limit && last ? `${last.txid}.${last.seq}.${now}` : `${rows[0]!.horizon}.0.${now}`;
 
-      return { messages, cursor: (rows.at(-1)?.seq as string | undefined) ?? (BigInt(after) > BigInt(last) ? last : after), reset };
+      return { messages, cursor, reset };
     },
   };
 }
