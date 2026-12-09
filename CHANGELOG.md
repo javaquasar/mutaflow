@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+## 0.7.0
+
+Mutations beyond the browser tab and the long-running server: queued changes that stay on screen, optimistic layers over TanStack Query and SWR caches, Postgres stores, realtime on serverless hosts, React Native, and a floating devtools overlay. Plus the groundwork for 1.0: stability tiers, deprecations and a frozen wire protocol. `mutaflow`, `@mutaflow/devtools` and `@mutaflow/testkit` are released at 0.7.0; `@mutaflow/eslint-plugin` is unchanged and stays at 0.6.0.
+
+### Upgrading from 0.6
+
+- Update `mutaflow`, `@mutaflow/devtools` and `@mutaflow/testkit` together: devtools and testkit 0.7.0 require `mutaflow` ^0.7.0.
+- `outbox.start()` flushes on the browser's `online` event without waiting for entries' backoff (as `flush({ force: true })`): the network is back, so they are sent at once.
+- An outbox created with `store` now keeps queued updates on screen. A run queued with it ends with `rolledBack: false`. Pass `keepOptimistic: false` to roll queued runs back as in 0.6.
+- Where `crypto.getRandomValues` is missing (React Native without `react-native-get-random-values`), mutation ids still fall back to `Math.random`, and mutaflow now warns once.
+
 ### Added
 
 - **Queued changes stay on screen**: with `store`, `createMutationOutbox` keeps the optimistic update of a queued run until it sends it, instead of rolling it back, and shows the updates of its entries again after a reload. The update is removed when the server answers with a failure, or the entry is discarded, dropped or sent by another tab. `keepOptimistic: false` keeps the old behavior. `FlowRunJournal` has a new optional method, `keepsOptimistic(store)`.
@@ -18,15 +29,16 @@ All notable changes to this project will be documented in this file.
 - **Recipes and migration guides** ([docs/recipes](docs/recipes), [docs/migration](docs/migration), and on the site): file upload with progress and cancel, optimistic changes to an infinite list, autosave, and payments; migrating from TanStack Query `useMutation` and from next-safe-action. Each has a type-checked example in `examples/integrations` and runs in `tests/recipes.test.mjs`.
 - **`mutaflow/react-native`**: `createAsyncStorageOutboxStorage` and `createMmkvOutboxStorage` keep outbox entries on the device; `netInfoTrigger` and `appStateTrigger` flush when the network comes back or the app returns to the foreground. `outbox.start({ triggers })` takes them. Tested without `navigator.locks`, `BroadcastChannel`, IndexedDB and `online` events, as on Hermes.
 - `examples/integrations`: type-checked examples of the integrations (`npm run typecheck:examples`).
+- **Postgres LISTEN reconnects**: pass `listen` a function that opens a connection, and `createPostgresInvalidationTransport` opens a new one when it drops (waiting from `reconnectMs` up to 30 s), then tells subscribers to refresh: the hub sends `reset` over SSE and WebSockets. Messages over the 8000-byte NOTIFY limit are sent in parts (`splitForNotify`).
+- **Polling and WebSockets back off**: failed polls and reconnects wait longer each time, with jitter (`maxIntervalMs`, `maxReconnectMs`). One tab of a browser polls for all of them over Web Locks and `BroadcastChannel` (`tabs: false` to poll in each tab).
+- **Devtools overlay from the keyboard**: the focus moves to the panel and back to the button, arrow keys, Home and End switch tabs, and Escape closes it when the focus is in it. The button counts failures since the panel was last open. The live demo shows it.
+- **React Native, checked against the real packages**: `examples/react-native` type-checks against AsyncStorage 3, NetInfo 12 and MMKV 4 and runs the outbox on their test mocks in CI. AsyncStorage 3 (`getMany`) is supported, and the AsyncStorage outbox keeps an index of its entries instead of listing every key of the app.
 
 ### Fixed
 
+- `createPostgresInvalidationLog` reads by transaction: a message from a transaction that commits after a later one is no longer skipped. The table has a `txid` column; cursors are `txid.seq.time`.
+- `createMemoryInvalidationLog` lost the first message published into an empty log when polled: its cursor was `""`, which the hub took as no cursor.
 - Coalesced runs that are queued in the outbox keep the merged change on screen, as the outbox will send it; before, only the first run's change stayed.
-
-### Upgrading from 0.6
-
-- `outbox.start()` flushes on the browser's `online` event without waiting for entries' backoff (as `flush({ force: true })`): the network is back, so they are sent at once.
-- An outbox created with `store` now keeps queued updates on screen. A run queued with it ends with `rolledBack: false`. Pass `keepOptimistic: false` to roll queued runs back as in 0.6.
 
 ## 0.6.0
 

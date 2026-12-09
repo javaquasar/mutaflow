@@ -10,17 +10,16 @@ A Mutaflow release is considered ready only when:
 - the CI workflow is green
 - the Security workflow is green: security tests, the dependency vulnerability scan and CodeQL
 
-## v0.6.0 Scope
+## v0.7.0 Scope
 
-`v0.6.0` makes mutations survive what users do, and adds tools to test and debug them (see [CHANGELOG.md](CHANGELOG.md)):
-- `mutaflow/outbox`, `mutaflow/tabs`, `mutaflow/saga`, `mutaflow/realtime` and `mutaflow/http`
-- conflicts and three-way merge, optimistic layers, temporary ids, coalescing and batching, server guards
-- fault injection and record and replay in `mutaflow`; the fault injection and time travel panels in `@mutaflow/devtools`; cache coverage, race fuzzing, replay and the `mutaflow-contracts` CLI in `@mutaflow/testkit`
-- a new package, `@mutaflow/eslint-plugin`
+`v0.7.0` takes mutations beyond the browser tab and the long-running server (see [CHANGELOG.md](CHANGELOG.md)):
+- queued changes stay on screen; `mutaflow/query` and `mutaflow/swr` stores; `mutaflow/postgres` stores and the Postgres invalidation log and LISTEN/NOTIFY transport
+- realtime without a long-running server: polling, WebSockets, Pusher and Ably sources
+- `mutaflow/react-native`, checked against AsyncStorage 3, NetInfo 12 and MMKV 4
+- the `MutaflowDevtools` overlay and `OutboxPanel` in `@mutaflow/devtools`
+- stability tiers, deprecations and `PROTOCOL_VERSION` 1; bundle budgets
 
-All four packages move to 0.6.0 together, because the peer range `^0.5.0` does not accept `mutaflow` 0.6.
-
-`@mutaflow/eslint-plugin` is not on npm yet, and npm sets up Trusted Publishing only for a package that exists. Publish its first version by hand before the release (see [Publishing by hand](#publishing-by-hand)), then add the trusted publisher: the workflow skips a version that is already on npm.
+`mutaflow`, `@mutaflow/devtools` and `@mutaflow/testkit` move to 0.7.0 together, because the peer range `^0.6.0` does not accept `mutaflow` 0.7. `@mutaflow/eslint-plugin` has not changed and stays at 0.6.0: the workflow skips it, as that version is on npm.
 
 ## Before Publish
 
@@ -49,7 +48,7 @@ Releases are published by GitHub Actions ([.github/workflows/release.yml](.githu
 2. Create the release from `main`, with a tag matching the `mutaflow` version:
 
    ```powershell
-   gh release create v0.6.0 --target main --title "v0.6.0" --notes-file <notes.md>
+   gh release create v0.7.0 --target main --title "v0.7.0" --notes-file <notes.md>
    ```
 
 3. The `Release` workflow first runs the `Security` workflow ([.github/workflows/security.yml](.github/workflows/security.yml)): the security tests ([tests/security.test.mjs](tests/security.test.mjs)), `npm audit` (moderate and above fails) with `npm audit signatures`, and CodeQL with the `security-extended` queries (a finding of medium severity or above fails, see [scripts/check-sarif.mjs](scripts/check-sarif.mjs)). Only when all of them pass does it check that the tag matches the version, run typecheck, build, tests and the security tests again, and publish `mutaflow`, `@mutaflow/devtools`, `@mutaflow/testkit` and `@mutaflow/eslint-plugin` in that order. A package whose version is already on npm is skipped, so bump only what changed.
