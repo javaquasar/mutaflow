@@ -52,7 +52,10 @@ function DemoApp({ demo }: { demo: Demo }) {
   const [tab, setTab] = useState<"timeline" | "faults" | "time-travel">("timeline");
 
   const savingIds = new Set(toggles.pendingRuns.map((run) => run.input.id));
-  const queuedIds = new Set(waiting.entries.map((entry) => (entry.input as { id?: string; tempId?: string }).id ?? ""));
+  // The outbox records every run until the server answers; the ones that got
+  // no answer yet (offline, a lost answer) are the ones waiting.
+  const queuedEntries = waiting.entries.filter((entry) => entry.attempts > 0);
+  const queuedIds = new Set(queuedEntries.map((entry) => (entry.input as { id?: string; tempId?: string }).id ?? (entry.input as { tempId?: string }).tempId ?? ""));
   const undoable = deletes.pendingRuns.filter((run) => run.undoable);
 
   function preset(fault: Fault | null) {
@@ -163,9 +166,11 @@ function DemoApp({ demo }: { demo: Demo }) {
 
           <div className="mf-row mf-between mf-outbox">
             <span data-testid="outbox">
-              {waiting.pending === 0 ? "All changes are saved." : `${waiting.pending} change${waiting.pending === 1 ? "" : "s"} waiting in the outbox.`}
+              {queuedEntries.length > 0
+                ? `${queuedEntries.length} change${queuedEntries.length === 1 ? "" : "s"} waiting in the outbox.`
+                : waiting.pending > 0 ? "Saving…" : "All changes are saved."}
             </span>
-            {waiting.pending > 0 ? <button type="button" onClick={() => void waiting.flush({ force: true })}>Send now</button> : null}
+            {queuedEntries.length > 0 ? <button type="button" onClick={() => void waiting.flush({ force: true })}>Send now</button> : null}
           </div>
         </section>
 

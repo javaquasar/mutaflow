@@ -6,9 +6,14 @@ All notable changes to this project will be documented in this file.
 
 ## 1.0.0-rc.0
 
-The first release candidate of 1.0, published under the `next` dist-tag: `npm install mutaflow@next`. It removes the APIs that 0.8 deprecated and changes nothing else. 1.0.0 follows when it has been used in real apps and nothing in the stable API needs to change ([roadmap](docs/ROADMAP.md)).
+The first release candidate of 1.0, published under the `next` dist-tag: `npm install mutaflow@next`. It removes the APIs that 0.8 deprecated and fixes the two bugs below; nothing else changes. 1.0.0 follows when it has been used in real apps and nothing in the stable API needs to change ([roadmap](docs/ROADMAP.md)).
 
 All four packages are released at 1.0.0-rc.0; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0-rc.0`.
+
+### Fixed
+
+- A run queued behind another with the same `concurrency` key started as soon as the one before it had an answer, before that answer was part of the confirmed state. Its action could read the old state, such as an old version, and the server refused it as a conflict nobody made. The next run now starts once the result is confirmed.
+- The devtools timeline showed `duration: pending` for a finished run when its last two events had the same timestamp.
 
 ### Removed
 

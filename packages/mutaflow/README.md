@@ -890,11 +890,11 @@ The packages are ESM with `sideEffects: false`, and each feature is its own modu
 <!-- size-table:start (npm run size -- --readme) -->
 | Import | gzip |
 |---|---|
-| `createFlow`, `runFlow` | 5.7 kB |
-| `useFlow`, `createResourceStore`, `useResource` | 6.9 kB |
+| `createFlow`, `runFlow` | 5.8 kB |
+| `useFlow`, `createResourceStore`, `useResource` | 7.0 kB |
 | `useOptimisticFlow` | 6.5 kB |
 | `defineMutation`, `createServerActionAdapter` (`mutaflow/next`) | 1.6 kB |
-| `createMutationOutbox`, IndexedDB storage | 7.4 kB |
+| `createMutationOutbox`, IndexedDB storage | 7.5 kB |
 | `createQueryCacheStore` (`mutaflow/query`) | 1.4 kB |
 | `MutaflowDevtools` overlay (`@mutaflow/devtools`) | 6.5 kB |
 | everything in `mutaflow` | 10.1 kB |

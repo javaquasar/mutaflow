@@ -109,3 +109,32 @@ test("onSuccess and onError get the run's full context", async () => {
   assert.equal(onError.cancelled, false);
   assert.deepEqual(onError.input, { id: "b" });
 });
+
+test("a queued run starts after the run before it is confirmed, so it reads the new version", async () => {
+  const { createResourceStore, defineResource } = await import("../packages/mutaflow/dist/index.js");
+  const key = defineResource("todos");
+  let server = { id: "1", done: false, version: 1 };
+  const store = createResourceStore({ [key]: [{ ...server }] });
+  const sent = [];
+  const flow = createFlow({
+    name: "toggleQueued",
+    concurrency: { mode: "queue", key: (input) => input.id },
+    action: async (input) => {
+      sent.push(store.getConfirmed(key).find((todo) => todo.id === input.id).version);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      server = { ...server, done: input.done, version: server.version + 1 };
+      return { ...server };
+    },
+    optimistic: {
+      target: key,
+      apply: (todos, input) => todos.map((todo) => (todo.id === input.id ? { ...todo, done: input.done } : todo)),
+      onSuccess: (todos, result) => todos.map((todo) => (todo.id === result.id ? result : todo)),
+    },
+  });
+
+  const results = await Promise.all([true, false, true].map((done) => runFlow(flow, { id: "1", done }, { store })));
+
+  assert.deepEqual(results.map((result) => result.status), ["success", "success", "success"]);
+  assert.deepEqual(sent, [1, 2, 3]);
+  assert.deepEqual(store.getConfirmed(key), [{ id: "1", done: true, version: 4 }]);
+});

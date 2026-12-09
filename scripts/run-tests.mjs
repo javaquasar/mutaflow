@@ -2398,6 +2398,26 @@ const tests = [
     },
   },
   {
+    name: "devtools timeline shows the last event of a run when two share a millisecond",
+    run: async () => {
+      const events = createMutationEventStore();
+      const at = Date.now();
+      const base = { flowName: "toggleTodo", flowId: "flow-same-ms", attempt: 1 };
+      events.emit({ ...base, type: "flow:start", timestamp: at - 700, stage: "optimistic" });
+      events.emit({ ...base, type: "flow:reconciled", timestamp: at, stage: "success" });
+      events.emit({ ...base, type: "flow:success", timestamp: at, stage: "success", durationMs: 700 });
+      const rendered = await renderWithRoot(() =>
+        React.createElement(MutationTimelinePanel, { store: events, groupByFlowId: true }));
+      try {
+        const text = rendered.container.textContent ?? "";
+        assert.equal(text.includes("duration: 700 ms"), true, text);
+        assert.equal(text.includes("duration: pending"), false, text);
+      } finally {
+        await rendered.cleanup();
+      }
+    },
+  },
+  {
     name: "event store keeps the latest events up to its limit and forwards every event to sinks",
     run: async () => {
       const received = [];

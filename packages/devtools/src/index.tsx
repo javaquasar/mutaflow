@@ -206,7 +206,9 @@ function groupEvents(events: MutationEvent[]): EventGroup[] {
 
     if (existing) {
       existing.events.push(event);
-      if (event.timestamp >= existing.latest.timestamp) {
+      // Events come newest first; one emitted in the same millisecond as the
+      // latest (flow:reconciled before flow:success) is older, not newer.
+      if (event.timestamp > existing.latest.timestamp) {
         existing.latest = event;
       }
       if (event.type === "flow:retrying") {

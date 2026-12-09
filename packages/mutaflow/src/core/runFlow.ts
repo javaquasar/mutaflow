@@ -417,6 +417,9 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
   // Held from the start of a cross-tab "drop" run, or from its turn in
   // "queue" / "latest", until its action settles.
   let tabLock: LockHandle | null = null;
+  // The turn of this run among runs with its key (concurrency): released once
+  // its result is part of the confirmed state, so the next run reads it.
+  let releaseSlot = () => {};
 
   try {
     let concurrency: ReturnType<typeof resolveConcurrency> = { mode: "parallel", key: "*" };
@@ -627,11 +630,13 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
     // Phase 2: the action. Only this phase is retried and rolled back.
     let attempts = 0;
     let data!: TResult;
+    let succeeded = false;
     let slot: ConcurrencySlot | undefined;
 
     if (!guest && concurrency.mode !== "parallel") {
       // The optimistic state is already shown; the action waits for its turn.
       slot = schedulerFor(flow.config).acquire(concurrency.mode, concurrency.key, controller.signal);
+      releaseSlot = slot.release;
 
       try {
         await slot.ready;
@@ -694,6 +699,7 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
               return unwrapActionResult(await (faults ? faults.call(getFlowName(flow), callAction, controller.signal) : callAction()));
             },
           );
+          succeeded = true;
           break;
         } catch (error) {
           const cancelled = controller.signal.aborted || isAbortError(error);
@@ -753,8 +759,12 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
         }
       }
     } finally {
-      // The server call has settled: the next run with this key may start.
-      slot?.release();
+      // Failed: the next run with this key may start. A success keeps the
+      // turn until its result is confirmed (below), or the next run would
+      // send what it read before this one's answer, such as an old version.
+      if (!succeeded) {
+        slot?.release();
+      }
       tabLock?.release();
       tabLock = null;
     }
@@ -846,6 +856,9 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
         });
       }
 
+      // The result is confirmed: the next run with this key may start.
+      releaseSlot();
+
       const successContext: FlowSuccessHookContext<TInput, TResult, TMeta> = {
         ...contextFor(attempts),
         result: data,
@@ -900,6 +913,7 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
   } finally {
     // A run that ended before its action (skipped, failed preparation) still holds it.
     tabLock?.release();
+    releaseSlot();
 
     // The runs merged into this one end as it ended.
     if (hostBatch) {

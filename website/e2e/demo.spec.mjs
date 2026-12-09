@@ -31,6 +31,22 @@ test("adding a todo shows it at once and replaces it with the saved one", async 
   await expect(outbox(page)).toHaveText("All changes are saved.");
 });
 
+test("quick clicks on one todo are sent in order and the last one wins, with no conflict", async ({ page }) => {
+  const box = page.getByLabel("Done: Buy oat milk");
+  await box.click();
+  // In flight with a normal network: saving, not waiting in the outbox.
+  await expect(todo(page, "Buy oat milk")).toContainText("saving…");
+  await expect(todo(page, "Buy oat milk")).not.toContainText("waiting");
+  await box.click();
+  await box.click();
+
+  await expect(serverLog(page).getByText("toggleTodo: saved")).toHaveCount(3);
+  await expect(serverLog(page)).not.toContainText("refused");
+  await expect(page.locator(".mf-conflict")).toHaveCount(0);
+  await expect(box).toBeChecked();
+  await expect(outbox(page)).toHaveText("All changes are saved.");
+});
+
 test("a lost answer is retried and answered from the idempotency store, so it is saved once", async ({ page }) => {
   await page.getByRole("button", { name: "Lost answer" }).click();
   await page.getByLabel("Done: Buy oat milk").check();
