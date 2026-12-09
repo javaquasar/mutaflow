@@ -7,7 +7,7 @@ This page says what you can rely on between releases, before and after 1.0.
 Every export of every entry point is **stable** unless it is marked experimental:
 
 - whole entry points listed in [`api/stability.json`](../api/stability.json): `mutaflow/realtime`, `mutaflow/saga`, `mutaflow/query`, `mutaflow/swr`, `mutaflow/postgres`, `mutaflow/react-native` and `@mutaflow/eslint-plugin`;
-- single exports with an `@experimental` TSDoc tag, such as `defineMutation`.
+- single exports with an `@experimental` TSDoc tag. None is tagged at the moment; `defineMutation` was, until 0.8.
 
 The reports in [`api/`](../api) print both: an entry point's heading ends with "(experimental)", and a tagged export has `/** @experimental */` above it. CI fails when the public API changes without an update of those reports, so every change to it shows up in review.
 

@@ -693,7 +693,6 @@ function createActionBatcher(batchAction: BatchAction, options?: ActionBatcherOp
 function createInvalidationRegistry<T extends InvalidationRegistryShape>(registry: T): T;
 function createNextSafeActionAdapter<TInput, TResult>(action: NextSafeActionLike<TInput, TResult>, options?: NextSafeActionAdapterOptions): FlowActionAdapter<TInput, TResult>;
 function createServerActionAdapter<TInput, TResult>(action: (input: TInput, context?: ServerActionContext) => Promise<TResult>, options?: ServerActionAdapterOptions): FlowActionAdapter<TInput, TResult>;
-/** @experimental */
 function defineMutation<TInput, TResult>(definition: MutationDefinition<TInput, TResult>): Mutation<TInput, TResult>;
 function definePaths<T extends InvalidationRegistryShape>(factory: (builder: typeof paths) => T): T;
 function defineTags<T extends InvalidationRegistryShape>(factory: (builder: typeof tags) => T): T;

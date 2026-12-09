@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Changed
+
+- **`defineMutation` is stable**, and with it `Mutation`, `createMutationAction` and `createMutationHandler`. It was experimental since 0.3 and has not changed in a breaking way since 0.4. Nothing changes in the code.
+
 ## 0.7.0
 
 Mutations beyond the browser tab and the long-running server: queued changes that stay on screen, optimistic layers over TanStack Query and SWR caches, Postgres stores, realtime on serverless hosts, React Native, and a floating devtools overlay. Plus the groundwork for 1.0: stability tiers, deprecations and a frozen wire protocol. `mutaflow`, `@mutaflow/devtools` and `@mutaflow/testkit` are released at 0.7.0; `@mutaflow/eslint-plugin` is unchanged and stays at 0.6.0.
