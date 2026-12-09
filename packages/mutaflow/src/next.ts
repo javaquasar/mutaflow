@@ -7,12 +7,8 @@ export {
   paths,
   tags,
 } from "./next/index.js";
-export {
-  createNextSafeActionAdapter,
-  createServerActionAdapter,
-  isNextSafeActionError,
-  NextSafeActionError,
-} from "./next/adapters.js";
+export { createServerActionAdapter } from "./next/adapters.js";
+export { createNextSafeActionAdapter, isNextSafeActionError, NextSafeActionError } from "./next/deprecated.js";
 export type { ServerActionAdapterOptions, ServerActionContext } from "./next/adapters.js";
 export { defineMutation } from "./next/mutation.js";
 export { BatchCallError, createActionBatcher } from "./next/batch.js";

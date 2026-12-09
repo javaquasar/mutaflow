@@ -955,7 +955,7 @@ The two libraries solve different halves of a mutation, and they work together.
 | Mutation state outside the component that started it | no | `useMutationState(flow, { key })` |
 | Cache invalidation | you call `revalidateTag` / `revalidatePath` in the action | declared once in a contract and applied by the server action; the client flow reports what was invalidated |
 | One definition for server and client | no | `defineMutation`: name, schema and contract shared by both sides |
-| Lifecycle hooks | `onExecute`, `onSuccess`, `onError`, `onSettled` | `beforeRun`, `onSuccess`, `afterSuccess`, `onError`, `onSettled`, plus client middleware and an event log |
+| Lifecycle hooks | `onExecute`, `onSuccess`, `onError`, `onSettled` | `beforeRun`, `onSuccess`, `onError`, `onSettled`, plus client middleware and an event log |
 | Devtools, OpenTelemetry, Sentry | no | `@mutaflow/devtools`, `mutaflow/otel`, `mutaflow/sentry` |
 | One trace from the click to the server handler | no | the flow sends `traceparent`; `continueTrace` on the server action |
 | Test helpers | no | `@mutaflow/testkit` |

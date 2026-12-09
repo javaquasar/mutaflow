@@ -84,7 +84,7 @@ export const createTodoSafeFlow = createNextSafeActionFlow({
       ],
       paths: [safeTodoInvalidation.paths.todos.byId(result.id)],
     }),
-  afterSuccess: ({ meta, result, consistency }) => {
+  onSuccess: ({ meta, result, consistency }) => {
     console.debug("[mutaflow] safe action success", meta, result, consistency);
   },
   onError: ({ error }) => {

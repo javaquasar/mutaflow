@@ -1,6 +1,6 @@
 # API review before 1.0
 
-1.0 freezes the stable API ([STABILITY.md](STABILITY.md)), so this is the last chance to fix what we would not design this way again. This page lists proposals from a read of [`api/*.api.md`](../api). **Nothing here is decided yet**: each proposal is accepted, changed or dropped before work on 0.8 starts.
+1.0 freezes the stable API ([STABILITY.md](STABILITY.md)), so this is the last chance to fix what we would not design this way again. This page lists proposals from a read of [`api/*.api.md`](../api). **All eight proposals were accepted** and are done for 0.8 (proposal 5 as proposed, not the alternative). What apps change is in [Migrating to 1.0](migration/to-1.0.md).
 
 How an accepted proposal ships:
 
@@ -70,7 +70,7 @@ These three do the same job:
 
 ## 8. Type parameters that do nothing
 
-`optimistic.insert`, `update`, `remove` and `replace` take a type parameter `TResult` that none of their types use. **Proposal:** remove it in 0.8. This breaks only a call that passes all three type arguments by hand. Search GitHub for such calls first, and deprecate instead if any exist.
+`optimistic.insert`, `update`, `remove` and `replace` take a type parameter `TResult` that none of their types use. **Proposal:** remove it in 0.8. This breaks only a call that passes all three type arguments by hand. GitHub code search found no such calls, so it was removed rather than deprecated.
 
 ## Kept as they are
 

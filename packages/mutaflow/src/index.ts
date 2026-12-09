@@ -96,10 +96,6 @@ export type {
   MutationEventStore,
   MutationEventStoreOptions,
   MutationEventType,
-  NextSafeActionAdapterOptions,
-  NextSafeActionErrorKind,
-  NextSafeActionLike,
-  NextSafeActionResult,
   OptimisticConfig,
   ReconcileConfig,
   ResolvedFlowContract,
@@ -116,3 +112,16 @@ export type {
   UseOptimisticFlowOptions,
   UseOptimisticFlowResult,
 } from "./types.js";
+
+// next-safe-action has one home, mutaflow/next-safe-action; these names stay
+// here, deprecated, for one minor release.
+import type * as NextSafeActionTypes from "./types.js";
+
+/** @deprecated since 0.8: use NextSafeActionLike from mutaflow/next-safe-action. Removed from mutaflow in 1.0. */
+export type NextSafeActionLike<TInput, TResult> = NextSafeActionTypes.NextSafeActionLike<TInput, TResult>;
+/** @deprecated since 0.8: use NextSafeActionResult from mutaflow/next-safe-action. Removed from mutaflow in 1.0. */
+export type NextSafeActionResult<TResult> = NextSafeActionTypes.NextSafeActionResult<TResult>;
+/** @deprecated since 0.8: use NextSafeActionErrorKind from mutaflow/next-safe-action. Removed from mutaflow in 1.0. */
+export type NextSafeActionErrorKind = NextSafeActionTypes.NextSafeActionErrorKind;
+/** @deprecated since 0.8: use NextSafeActionAdapterOptions from mutaflow/next-safe-action. Removed from mutaflow in 1.0. */
+export type NextSafeActionAdapterOptions = NextSafeActionTypes.NextSafeActionAdapterOptions;

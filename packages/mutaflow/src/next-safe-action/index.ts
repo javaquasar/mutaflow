@@ -24,6 +24,7 @@ export type NextSafeActionFlowConfig<TInput, TResult, TState = any, TReconcileSt
 
 export type NextSafeActionHandlerOptions = NextSafeActionAdapterOptions;
 
+/** @deprecated since 0.8: use createNextSafeActionAdapter, which this calls. Removed in 1.0. */
 export function nextSafeAction<TInput, TResult>(
   action: NextSafeActionLike<TInput, TResult>,
   options: NextSafeActionHandlerOptions = {},

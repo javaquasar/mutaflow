@@ -12,7 +12,8 @@ export type UseMutationStateOptions<TInput> = MutationStateFilter<TInput> & {
 /**
  * Reads whether a flow, or one key of it, has runs in flight and how its last
  * run ended, from anywhere in the tree: a spinner on a list row, a "Saving…"
- * badge in the header.
+ * badge in the header. For just the stage of the latest run, `useFlowState`
+ * is lighter.
  */
 export function useMutationState<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(
   flow: FlowDefinition<TInput, TResult, TMeta, any>,

@@ -9,9 +9,9 @@ Where Mutaflow goes next. Everything this page planned up to 0.7 has shipped (se
 ### 0.8: the last breaking minor before 1.0
 
 - **Stabilize `defineMutation`.** It has been experimental since 0.3 and has had no breaking change since 0.4 (three minor releases). It and `Mutation` become stable, together with `createMutationAction` and `createMutationHandler`, which take it.
-- **Review the public API** ([API-REVIEW-1.0.md](API-REVIEW-1.0.md), proposals waiting for a decision): internals exported by accident, two names for one thing, options that only mutaflow's own modules pass. Each accepted change is a deprecation in 0.8 (`@deprecated since 0.8: use ...`, checked by `npm run api:check`), so apps get one release to move, and a removal in 1.0.
+- **Review the public API** ([API-REVIEW-1.0.md](API-REVIEW-1.0.md), all eight proposals accepted and done): internals exported by accident, two names for one thing, options that only mutaflow's own modules pass. Each accepted change is a deprecation in 0.8 (`@deprecated since 0.8: use ...`, checked by `npm run api:check`), so apps get one release to move, and a removal in 1.0.
 - **Node.js 24 or later** (`engines.node`): the active LTS line. Node 20 reached its end of life in April 2026, and Node 22 gets only maintenance fixes. After 1.0, raising the minimum Node version takes a major release.
-- **Migration guide from 0.x** listing every deprecation and what replaces it.
+- **Migration guide** ([Migrating to 1.0](migration/to-1.0.md)) listing every deprecation and what replaces it.
 
 ### 1.0.0-rc
 

@@ -4,10 +4,33 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+The public API as 1.0 will freeze it: every change from the [API review](docs/API-REVIEW-1.0.md) is in, and what 1.0 removes is deprecated. [Migrating to 1.0](docs/migration/to-1.0.md) lists each deprecated API and what replaces it.
+
+### Upgrading from 0.7
+
+- `optimistic.insert`, `update`, `remove` and `replace` no longer take the unused third type argument `TResult`. Only a call that passed all three type arguments by hand needs a change: pass the first two.
+- The server side needs Node.js 24 or later (below).
+
 ### Changed
 
 - **`defineMutation` is stable**, and with it `Mutation`, `createMutationAction` and `createMutationHandler`. It was experimental since 0.3 and has not changed in a breaking way since 0.4. Nothing changes in the code.
 - **Node.js 24 or later.** The packages declare `engines.node` `>=24`, and CI tests Node 24 only (it tested 20, 22 and 24). Node 24 is the active LTS line; Node 20 reached its end of life in April 2026, and Node 22 gets only maintenance fixes until April 2027. This affects only the server side (Next.js, the HTTP handler, the Redis and Postgres stores); in the browser and in React Native nothing changes.
+- **`onSuccess` and `onError` get the run's full context**, the one `afterSuccess` and `afterError` get: besides the input and the result or error, `flowId`, `attempt`, `meta`, `signal`, and `invalidations`, `consistency` and `redirectTo` on success, `cancelled` on error. The old fields are still there, so existing callbacks keep working.
+- **`createMutationHandler` passes the call context to its handler**, as `createMutationAction` does: `handler(input, { mutationId, traceparent })`, from the request headers. New type `MutationHandlerContext` in `mutaflow/http`.
+- **`UseFlowFormOptions.parse` is optional**: it may be left out for a flow that has its own parser (`defineMutation`), which the `useFlowForm` overloads check.
+- `mutaflow/next-safe-action` exports the `NextSafeAction*` types and `NextSafeActionFlowConfig`, so everything for next-safe-action comes from one place.
+- `useFlowState` and `useMutationState` say in their docs when to use which.
+
+### Deprecated
+
+Each still works in 0.8 and is removed in 1.0; see [Migrating to 1.0](docs/migration/to-1.0.md).
+
+- `afterSuccess` and `afterError`: use `onSuccess` and `onError`.
+- The next-safe-action re-exports from `mutaflow/next` (`createNextSafeActionAdapter`, `NextSafeActionError`, `isNextSafeActionError`) and the `NextSafeAction*` types from `mutaflow`: import them from `mutaflow/next-safe-action`. The `nextSafeAction` alias: use `createNextSafeActionAdapter`.
+- `createNextServerHelpers`: pass the bindings to `createMutationAction`, `withFlowContract`, `applyFlowContract` and `applyNextServerConsistency`.
+- `UseFormFlowOptions`: use `UseFlowFormOptions`.
+- Internals exported from `mutaflow`: `resolveFlowAction`, `isFlowActionAdapter`, `getInstalledFaultInjector`, `unwrapActionResult`, `deepEqual`, `defaultIdRegistry`, and `IdRegistry`'s methods other than `create`, `resolve`, `status` and `subscribe`.
+- The `runFlow` options `applyOptimistic` and `undoDelayMs`, which only mutaflow's own modules pass.
 
 ## 0.7.0
 

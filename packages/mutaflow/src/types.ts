@@ -374,9 +374,17 @@ export type FlowConfig<
   consistency?: ConsistencyPreset | ((ctx: SuccessContext<TInput, TResult>) => ConsistencyPreset);
   redirect?: string | ((ctx: SuccessContext<TInput, TResult>) => string | void);
   beforeRun?: (ctx: FlowBaseContext<TInput, TResult, TMeta>) => void | Promise<void>;
-  onSuccess?: (ctx: SuccessContext<TInput, TResult>) => void | Promise<void>;
+  /**
+   * After the action succeeded and the optimistic update was reconciled: the
+   * input and result, and the run (`flowId`, `attempt`, `meta`,
+   * `invalidations`, `consistency`, `redirectTo`). An error thrown here fails the run.
+   */
+  onSuccess?: (ctx: FlowSuccessHookContext<TInput, TResult, TMeta>) => void | Promise<void>;
+  /** @deprecated since 0.8: use onSuccess, which gets the same context. Removed in 1.0. */
   afterSuccess?: (ctx: FlowSuccessHookContext<TInput, TResult, TMeta>) => void | Promise<void>;
-  onError?: (ctx: ErrorContext<TInput>) => void | Promise<void>;
+  /** After the run failed or was cancelled (`cancelled`), with the error, the input and the run. */
+  onError?: (ctx: FlowErrorHookContext<TInput, TResult, TMeta>) => void | Promise<void>;
+  /** @deprecated since 0.8: use onError, which gets the same context. Removed in 1.0. */
   afterError?: (ctx: FlowErrorHookContext<TInput, TResult, TMeta>) => void | Promise<void>;
   onSettled?: (ctx: FlowSettledHookContext<TInput, TResult, TMeta>) => void | Promise<void>;
 };
@@ -484,6 +492,8 @@ export type FlowRunOptions<TMeta extends FlowMeta = FlowMeta> = {
    * update and nothing is written back on rollback: the owner of the optimistic
    * state (React) discards it when the transition ends.
    * `useOptimisticFlow` from `mutaflow/react` sets this for you.
+   *
+   * @deprecated since 0.8: use useOptimisticFlow from mutaflow/react, which passes it. It leaves the public FlowRunOptions type in 1.0.
    */
   applyOptimistic?: (input: unknown) => void;
   /**
@@ -492,7 +502,11 @@ export type FlowRunOptions<TMeta extends FlowMeta = FlowMeta> = {
    * and is sent again later with the same mutation id.
    */
   outbox?: FlowRunJournal;
-  /** Replaces `undo.delayMs` of the flow for this run; the outbox sends queued runs with `0`. */
+  /**
+   * Replaces `undo.delayMs` of the flow for this run; the outbox sends queued runs with `0`.
+   *
+   * @deprecated since 0.8: use the flow's undo option. The outbox and testkit pass this one; it leaves the public FlowRunOptions type in 1.0.
+   */
   undoDelayMs?: number;
   /** The registry of temporary ids. Default: the shared one `createTempId` uses. */
   ids?: IdRegistry;
@@ -606,8 +620,11 @@ export type FlowFormState<TInput, TResult> = {
 };
 
 export type UseFlowFormOptions<TInput, TState, TMeta extends FlowMeta = FlowMeta> = UseOptimisticFlowOptions<TMeta> & {
-  /** Turns the submitted `FormData` into the flow input. Throw `FlowFormValidationError` (or use `formParser(schema)`) to reject it. */
-  parse(formData: FormData): TInput | Promise<TInput>;
+  /**
+   * Turns the submitted `FormData` into the flow input. Throw `FlowFormValidationError` (or use `formParser(schema)`) to reject it.
+   * Optional for a flow that has its own parser (`defineMutation`); required otherwise.
+   */
+  parse?(formData: FormData): TInput | Promise<TInput>;
   /** Server data to show optimistic updates on top of, like `useOptimisticFlow`. */
   state?: TState;
   /**
@@ -617,10 +634,8 @@ export type UseFlowFormOptions<TInput, TState, TMeta extends FlowMeta = FlowMeta
   mapError?(error: unknown): { fieldErrors?: { [field: string]: string[] | undefined }; formErrors?: string[] } | undefined;
 };
 
-/** `useFlowForm` options for a `FormFlowDefinition`: `parse` defaults to the flow's own. */
-export type UseFormFlowOptions<TInput, TState, TMeta extends FlowMeta = FlowMeta> =
-  Omit<UseFlowFormOptions<TInput, TState, TMeta>, "parse"> &
-  Partial<Pick<UseFlowFormOptions<TInput, TState, TMeta>, "parse">>;
+/** @deprecated since 0.8: use UseFlowFormOptions, where parse is optional too. Removed in 1.0. */
+export type UseFormFlowOptions<TInput, TState, TMeta extends FlowMeta = FlowMeta> = UseFlowFormOptions<TInput, TState, TMeta>;
 
 export type UseFlowFormResult<TInput, TResult, TState, TMeta extends FlowMeta = FlowMeta> =
   UseFlowResult<TInput, TResult, TMeta> & {

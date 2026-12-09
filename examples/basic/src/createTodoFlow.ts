@@ -83,11 +83,11 @@ export const createTodoFlow = createFlow({
       ],
       paths: [todoInvalidation.paths.todos.byId(result.id)],
     }),
-  afterSuccess: ({ result, meta, consistency }) => {
-    console.debug("[mutaflow] afterSuccess", meta, result, consistency);
+  onSuccess: ({ result, meta, consistency }) => {
+    console.debug("[mutaflow] onSuccess", meta, result, consistency);
   },
-  afterError: ({ error, meta }) => {
-    console.error("[mutaflow] afterError", meta, error);
+  onError: ({ error, meta }) => {
+    console.error("[mutaflow] onError", meta, error);
   },
   onSettled: ({ cancelled, meta }) => {
     console.debug("[mutaflow] onSettled", meta, { cancelled });

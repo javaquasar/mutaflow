@@ -18,7 +18,7 @@ This example shows the intended ergonomic direction for Mutaflow using real file
 - `createServerActionAdapter(...)` for wrapping plain server actions
 - `createNextSafeActionFlow(...)` for a shorter `next-safe-action` setup
 - `@mutaflow/testkit` for flow assertions and event/resource checks
-- flow `meta`, `middleware`, `beforeRun`, `afterSuccess`, `afterError`, and `onSettled`
+- flow `meta`, `middleware`, `beforeRun`, `onSuccess`, `onError`, and `onSettled`
 - `consistency.immediate(...)` and `consistency.staleWhileRevalidate(...)`
 - `createResourceStore(...)` with a real `todos:list` target
 - `createMutationEventStore(...)` as the base for future devtools
