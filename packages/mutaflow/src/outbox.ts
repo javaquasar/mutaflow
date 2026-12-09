@@ -1,7 +1,8 @@
 import { acquireLock, defaultLockManager } from "./core/locks.js";
 import { getFlowName, runFlow } from "./core/runFlow.js";
-import { defaultIdRegistry, type IdRegistry } from "./core/tempIds.js";
+import { defaultIdRegistry, idRegistryInternals, type IdRegistry } from "./core/tempIds.js";
 import type {
+  FlowRunInternalOptions,
   FlowDefinition,
   FlowJournalEntry,
   FlowRunJournal,
@@ -186,7 +187,7 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
   // Runs of this page between `begin` and `finish` / `defer`: never sent twice from here.
   const inFlight = new Set<string>();
 
-  const ids = options.ids ?? defaultIdRegistry;
+  const ids = options.ids ? idRegistryInternals(options.ids) : defaultIdRegistry;
   const keepOptimistic = Boolean(store?.addLayer && store.removeLayer) && options.keepOptimistic !== false;
   // Optimistic updates of queued entries this outbox keeps in `store`, by mutation id.
   const kept = new Map<string, { flowId: string; target: string }>();
@@ -331,7 +332,8 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
         }
 
         // Concurrency still applies: runs of one key keep their order.
-        runs.push(runFlow(flow, entry.input, {
+        // Sent without the undo window: the user already had it.
+        const runOptions: FlowRunInternalOptions = {
           mutationId: entry.mutationId,
           flowId: entry.flowId,
           events,
@@ -340,7 +342,8 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
           ids,
           undoDelayMs: 0,
           meta: { outbox: true },
-        }).then((run) => {
+        };
+        runs.push(runFlow(flow, entry.input, runOptions).then((run) => {
           if (run.queued) {
             result.deferred += 1;
           } else {

@@ -763,37 +763,3 @@ export function createBatchAction(
   };
 }
 
-/**
- * @deprecated since 0.8: use createMutationAction, withFlowContract, applyFlowContract and applyNextServerConsistency, passing the bindings, or a one-line wrapper of your own. Removed in 1.0.
- */
-export function createNextServerHelpers(bindings: NextCacheBindings) {
-  return {
-    withContract<TInput, TResult>(
-      contract: FlowContract<TInput, TResult>,
-      action: (input: TInput) => Promise<TResult | ActionFailure<any>>,
-      options: FlowContractActionOptions<TInput> = {},
-    ) {
-      return withFlowContract(contract, action, bindings, options);
-    },
-    applyContract<TInput, TResult>(
-      contract: FlowContract<TInput, TResult>,
-      input: TInput,
-      result: TResult,
-      options: ApplyFlowContractOptions = {},
-    ) {
-      return applyFlowContract(contract, input, result, bindings, options);
-    },
-    applyConsistency(
-      preset: ConsistencyPreset,
-      options: Omit<ApplyInvalidationsOptions, "strategy" | "readYourOwnWrites"> = {},
-    ) {
-      return applyNextServerConsistency(preset, bindings, options);
-    },
-    applyInvalidations(
-      invalidations: InvalidateEntry[],
-      options: ApplyInvalidationsOptions = {},
-    ) {
-      return applyNextInvalidations(invalidations, bindings, options);
-    },
-  };
-}

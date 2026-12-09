@@ -13,7 +13,7 @@ Where Mutaflow goes next. Everything this page planned up to 0.7 has shipped (se
 - **Node.js 24 or later** (`engines.node`): the active LTS line. Node 20 reached its end of life in April 2026, and Node 22 gets only maintenance fixes. After 1.0, raising the minimum Node version takes a major release.
 - **Migration guide** ([Migrating to 1.0](migration/to-1.0.md)) listing every deprecation and what replaces it.
 
-### 1.0.0-rc
+### 1.0.0-rc (1.0.0-rc.0 released)
 
 - Published under the `next` dist-tag, with the deprecated APIs removed.
 - Tried in real apps (the examples, and apps of early users) for a few weeks; 1.0.0 follows when nothing in the stable API needs to change.

@@ -1,3 +1,4 @@
+import type { InternalRunOptions } from "./internal.js";
 import {
   createMutationEventStore,
   createRecording,
@@ -266,14 +267,15 @@ async function runCase(options: FuzzOptions, operations: FuzzOperation[], seed: 
         controllers[index] = controller;
         next += 1;
         steps.push(`start #${index} ${getFlowName(operation.flow)} ${describe(operation.input)}`);
-        runPromises.push(runFlow(copyOf(operation.flow), operation.input as never, {
+        const runOptions: InternalRunOptions = {
           store,
           events,
           flowId: `fuzz-${index}`,
           retries: 0,
           undoDelayMs: 0,
           signal: controller.signal,
-        }).then(
+        };
+        runPromises.push(runFlow(copyOf(operation.flow), operation.input as never, runOptions).then(
           (result) => { results[index] = result as FlowRunResult<unknown>; },
           (error: unknown) => { steps.push(`#${index} threw ${String(error)}`); },
         ).finally(() => { settled.add(index); }));

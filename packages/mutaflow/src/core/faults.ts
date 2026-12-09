@@ -195,8 +195,7 @@ export function installFaultInjector(injector: FaultInjector): () => void {
 
 /**
  * The injector `installFaultInjector` installed, if any.
- *
- * @deprecated since 0.8: use the injector you passed to installFaultInjector. Removed from the public API in 1.0.
+ * Internal: not exported from an entry point.
  */
 export function getInstalledFaultInjector(): FaultInjector | undefined {
   return installed;

@@ -46,8 +46,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 /**
  * Structural equality for JSON-like data; dates by time.
- *
- * @deprecated since 0.8: use isDeepStrictEqual from node:util, or a helper of your own. Removed from the public API in 1.0.
+ * Internal: not exported from an entry point.
  */
 export function deepEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) {

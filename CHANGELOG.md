@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+## 1.0.0-rc.0
+
+The first release candidate of 1.0, published under the `next` dist-tag: `npm install mutaflow@next`. It removes every API that 0.8 deprecated and changes nothing else, so an app that builds on 0.8 without deprecation warnings builds on it unchanged. 1.0.0 follows when it has been used in real apps and nothing in the stable API needs to change ([roadmap](docs/ROADMAP.md)).
+
+All four packages are released at 1.0.0-rc.0; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0-rc.0`.
+
+### Removed
+
+Each was deprecated in 0.8; [Migrating to 1.0](docs/migration/to-1.0.md) says what replaces it.
+
+- `afterSuccess` and `afterError`: use `onSuccess` and `onError`, which get the same context.
+- From `mutaflow/next`: `createNextSafeActionAdapter`, `NextSafeActionError` and `isNextSafeActionError`. From `mutaflow`: the `NextSafeAction*` types. From `mutaflow/next-safe-action`: the `nextSafeAction` alias. Everything for next-safe-action is in `mutaflow/next-safe-action`.
+- `createNextServerHelpers` from `mutaflow/next/server`.
+- `UseFormFlowOptions`: use `UseFlowFormOptions`.
+- From `mutaflow`: `resolveFlowAction`, `isFlowActionAdapter`, `getInstalledFaultInjector`, `unwrapActionResult`, `deepEqual` and `defaultIdRegistry`.
+- From the `IdRegistry` type: `begin`, `settle`, `fail`, `queue`, `references`, `rewrite` and `rewriteKnown`, which runs and the outbox call. A registry is made with `createIdRegistry()`; `create`, `resolve`, `status` and `subscribe` stay.
+- From `FlowRunOptions`: `applyOptimistic` and `undoDelayMs`, which only `useOptimisticFlow`, the outbox and `@mutaflow/testkit` pass.
+
 ## 0.8.0
 
 The last minor release before 1.0, and the public API as 1.0 will freeze it: `defineMutation` is stable, every change from the [API review](docs/API-REVIEW-1.0.md) is in, and what 1.0 removes is deprecated. [Migrating to 1.0](docs/migration/to-1.0.md) lists each deprecated API and what replaces it.

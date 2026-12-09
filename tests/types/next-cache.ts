@@ -2,7 +2,6 @@
 import { defineFlowContract } from "mutaflow";
 import {
   applyFlowContract,
-  createNextServerHelpers,
   withFlowContract,
   type NextCacheBindings,
   type NextServerExecutionSummary,
@@ -33,7 +32,7 @@ const contract = defineFlowContract<{ title: string }, { id: string }>({
 const action = withFlowContract(contract, async (input: { title: string }) => ({ id: input.title }), next16, {
   revalidateProfile: { expire: 60 },
 });
-const helpers = createNextServerHelpers(next15);
+const next15Action = withFlowContract(contract, async (input: { title: string }) => ({ id: input.title }), next15);
 
 const profiles: NextRevalidateTagProfile[] = ["max", { expire: 0 }];
 // @ts-expect-error a profile is a cacheLife name or { expire }
@@ -42,13 +41,13 @@ const badProfile: NextRevalidateTagProfile = 60;
 // @ts-expect-error revalidateTag must accept a profile that is not a string
 const narrowBindings: NextCacheBindings = { revalidateTag: (tag: string, profile: string) => undefined };
 
-export { next15, next16, action, helpers, profiles, badProfile, narrowBindings };
+export { next15, next16, action, next15Action, profiles, badProfile, narrowBindings };
 
 // applyFlowContract checks the input and the result against the contract.
 async function applyInsideSafeAction(parsedInput: { title: string }) {
   const todo = { id: parsedInput.title };
   const summary: NextServerExecutionSummary = await applyFlowContract(contract, parsedInput, todo, next16, { pathType: "page" });
-  await createNextServerHelpers(next15).applyContract(contract, parsedInput, todo);
+  await applyFlowContract(contract, parsedInput, todo, next15);
 
   // @ts-expect-error the result must match the contract
   await applyFlowContract(contract, parsedInput, { title: "no id" }, next16);

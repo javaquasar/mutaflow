@@ -2,6 +2,7 @@ import { startTransition, useOptimistic } from "react";
 
 import { runFlow } from "../core/runFlow.js";
 import type {
+  FlowRunInternalOptions,
   FlowDefinition,
   FlowMeta,
   FlowRunResult,
@@ -27,7 +28,7 @@ export function createTransitionExecutor<TInput, TResult, TMeta extends FlowMeta
     new Promise<FlowRunResult<TResult, TMeta>>((resolve, reject) => {
       startTransition(async () => {
         try {
-          resolve(await runFlow(flow, input, {
+          const options: FlowRunInternalOptions<TMeta> = {
             ...runOptions,
             store: undefined,
             applyOptimistic: addOptimistic
@@ -35,7 +36,8 @@ export function createTransitionExecutor<TInput, TResult, TMeta extends FlowMeta
               // where React no longer knows it belongs to this transition.
               ? (value) => startTransition(() => addOptimistic(value as TInput))
               : undefined,
-          }));
+          };
+          resolve(await runFlow(flow, input, options));
         } catch (error) {
           reject(error);
         }

@@ -3,7 +3,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { conflictFailure, deepEqual, getConflict, mergeChanges, mergeStrategies, mergeText, runFlow } from "../packages/mutaflow/dist/index.js";
+import { conflictFailure, getConflict, mergeChanges, mergeStrategies, mergeText, runFlow } from "../packages/mutaflow/dist/index.js";
+// Internal: not exported from an entry point.
+import { deepEqual } from "../packages/mutaflow/dist/core/merge.js";
 import { defineMutation } from "../packages/mutaflow/dist/next.js";
 import { createMutationAction } from "../packages/mutaflow/dist/next/server.js";
 

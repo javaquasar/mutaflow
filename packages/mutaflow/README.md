@@ -902,7 +902,7 @@ The packages are ESM with `sideEffects: false`, and each feature is its own modu
 | `createMutationOutbox`, IndexedDB storage | 7.4 kB |
 | `createQueryCacheStore` (`mutaflow/query`) | 1.4 kB |
 | `MutaflowDevtools` overlay (`@mutaflow/devtools`) | 6.5 kB |
-| everything in `mutaflow` | 10.2 kB |
+| everything in `mutaflow` | 10.1 kB |
 <!-- size-table:end -->
 
 The table is generated (`npm run size -- --readme`), and CI fails when it is out of date. CI also fails when an import grows past its budget (`scripts/bundle-budget.json`), or pulls in a module it does not import, such as record and replay or three-way merge, with esbuild or with Rollup. Run `npm run size` to see the numbers.
@@ -1050,4 +1050,4 @@ Mutaflow centralizes that behavior in flow definitions and gives you a more insp
 
 ## Status
 
-`v0.7` is the current release line; 0.8 is the last minor release before 1.0, which freezes the stable APIs ([roadmap](https://github.com/javaquasar/mutaflow/blob/main/docs/ROADMAP.md)). The entry points listed in [docs/STABILITY.md](https://github.com/javaquasar/mutaflow/blob/main/docs/STABILITY.md) are experimental. See the [changelog](https://github.com/javaquasar/mutaflow/blob/main/CHANGELOG.md) for what changed in each release.
+`v0.8` is the current release line, and `1.0.0-rc.0` (`npm install mutaflow@next`) is the release candidate of 1.0, which freezes the stable APIs ([roadmap](https://github.com/javaquasar/mutaflow/blob/main/docs/ROADMAP.md)). The entry points listed in [docs/STABILITY.md](https://github.com/javaquasar/mutaflow/blob/main/docs/STABILITY.md) are experimental. See the [changelog](https://github.com/javaquasar/mutaflow/blob/main/CHANGELOG.md) for what changed in each release.

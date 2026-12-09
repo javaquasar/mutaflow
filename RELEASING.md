@@ -12,14 +12,9 @@ A Mutaflow release is considered ready only when:
 
 ## v0.8.0 Scope
 
-`v0.8.0` is the last minor release before 1.0 (see [CHANGELOG.md](CHANGELOG.md) and [docs/ROADMAP.md](docs/ROADMAP.md)):
-- `defineMutation` is stable
-- the changes from the API review ([docs/API-REVIEW-1.0.md](docs/API-REVIEW-1.0.md)), with what 1.0 removes deprecated and listed in [Migrating to 1.0](docs/migration/to-1.0.md)
-- Node.js 24 or later (`engines.node`)
+`v1.0.0-rc.0` is the first release candidate of 1.0 (see [CHANGELOG.md](CHANGELOG.md) and [docs/ROADMAP.md](docs/ROADMAP.md)): it removes every API that 0.8 deprecated ([Migrating to 1.0](docs/migration/to-1.0.md)) and changes nothing else.
 
-All four packages move to 0.8.0: `devtools` and `testkit` because the peer range `^0.7.0` does not accept `mutaflow` 0.8, and `@mutaflow/eslint-plugin` so that its published version declares Node 24 too.
-
-This is the first release with `actions/setup-node` v7, which no longer sets a placeholder `NODE_AUTH_TOKEN`. Publishing uses Trusted Publishing and does not need it; if the publish step fails on authentication, that is the place to look.
+All four packages move to 1.0.0-rc.0, and `devtools` and `testkit` require `mutaflow` `^1.0.0-rc.0` (which 1.0.0 and later 1.x versions satisfy too). The version has a hyphen, so the workflow publishes it under the `next` dist-tag and `latest` stays at 0.8.0. Create the GitHub release with `--prerelease`, so it is not shown as the latest release either.
 
 ## Before Publish
 
@@ -48,7 +43,7 @@ Releases are published by GitHub Actions ([.github/workflows/release.yml](.githu
 2. Create the release from `main`, with a tag matching the `mutaflow` version:
 
    ```powershell
-   gh release create v0.8.0 --target main --title "v0.8.0" --notes-file <notes.md>
+   gh release create v1.0.0-rc.0 --target main --title "v1.0.0-rc.0" --prerelease --notes-file <notes.md>
    ```
 
 3. The `Release` workflow first runs the `Security` workflow ([.github/workflows/security.yml](.github/workflows/security.yml)): the security tests ([tests/security.test.mjs](tests/security.test.mjs)), `npm audit` (moderate and above fails) with `npm audit signatures`, and CodeQL with the `security-extended` queries (a finding of medium severity or above fails, see [scripts/check-sarif.mjs](scripts/check-sarif.mjs)). Only when all of them pass does it check that the tag matches the version, run typecheck, build, tests and the security tests again, and publish `mutaflow`, `@mutaflow/devtools`, `@mutaflow/testkit` and `@mutaflow/eslint-plugin` in that order. A package whose version is already on npm is skipped, so bump only what changed.

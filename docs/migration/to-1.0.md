@@ -1,6 +1,6 @@
 # Migrating to 1.0
 
-1.0 removes the APIs that 0.8 deprecated. In 0.8 they all still work, and editors strike them through (`@deprecated since 0.8: use ...`), so you can move one at a time. Once nothing in your code is struck through, 1.0 needs no other change.
+1.0 removes the APIs that 0.8 deprecated, starting with 1.0.0-rc.0. In 0.8 they all still work, and editors strike them through (`@deprecated since 0.8: use ...`), so you can move one at a time. Once nothing in your code is struck through, 1.0 needs no other change.
 
 The experimental entry points (`mutaflow/realtime`, `saga`, `query`, `swr`, `postgres`, `react-native`) are not part of this list: they may still change after 1.0, as each release's changelog says.
 

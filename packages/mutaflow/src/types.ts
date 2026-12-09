@@ -380,12 +380,8 @@ export type FlowConfig<
    * `invalidations`, `consistency`, `redirectTo`). An error thrown here fails the run.
    */
   onSuccess?: (ctx: FlowSuccessHookContext<TInput, TResult, TMeta>) => void | Promise<void>;
-  /** @deprecated since 0.8: use onSuccess, which gets the same context. Removed in 1.0. */
-  afterSuccess?: (ctx: FlowSuccessHookContext<TInput, TResult, TMeta>) => void | Promise<void>;
   /** After the run failed or was cancelled (`cancelled`), with the error, the input and the run. */
   onError?: (ctx: FlowErrorHookContext<TInput, TResult, TMeta>) => void | Promise<void>;
-  /** @deprecated since 0.8: use onError, which gets the same context. Removed in 1.0. */
-  afterError?: (ctx: FlowErrorHookContext<TInput, TResult, TMeta>) => void | Promise<void>;
   onSettled?: (ctx: FlowSettledHookContext<TInput, TResult, TMeta>) => void | Promise<void>;
 };
 
@@ -487,31 +483,31 @@ export type FlowRunOptions<TMeta extends FlowMeta = FlowMeta> = {
   signal?: AbortSignal;
   meta?: Partial<TMeta> & FlowMeta;
   /**
-   * Applies `optimistic.apply` outside the resource store, for example through
-   * React's `useOptimistic`. When set, the store is not used for the optimistic
-   * update and nothing is written back on rollback: the owner of the optimistic
-   * state (React) discards it when the transition ends.
-   * `useOptimisticFlow` from `mutaflow/react` sets this for you.
-   *
-   * @deprecated since 0.8: use useOptimisticFlow from mutaflow/react, which passes it. It leaves the public FlowRunOptions type in 1.0.
-   */
-  applyOptimistic?: (input: unknown) => void;
-  /**
    * Records the run until the server answers (see `createMutationOutbox`).
    * A run that fails without an answer, e.g. offline, ends with `queued: true`
    * and is sent again later with the same mutation id.
    */
   outbox?: FlowRunJournal;
-  /**
-   * Replaces `undo.delayMs` of the flow for this run; the outbox sends queued runs with `0`.
-   *
-   * @deprecated since 0.8: use the flow's undo option. The outbox and testkit pass this one; it leaves the public FlowRunOptions type in 1.0.
-   */
-  undoDelayMs?: number;
   /** The registry of temporary ids. Default: the shared one `createTempId` uses. */
   ids?: IdRegistry;
   /** Injects faults into the action for development (`createFaultInjector`). Default: the one `installFaultInjector` installed. */
   faults?: FaultInjector;
+};
+
+/**
+ * Run options that only mutaflow's own modules pass (`useOptimisticFlow`, the
+ * outbox, `@mutaflow/testkit`). Not exported from an entry point.
+ */
+export type FlowRunInternalOptions<TMeta extends FlowMeta = FlowMeta> = FlowRunOptions<TMeta> & {
+  /**
+   * Applies `optimistic.apply` outside the resource store, for example through
+   * React's `useOptimistic`. When set, the store is not used for the optimistic
+   * update and nothing is written back on rollback: the owner of the optimistic
+   * state (React) discards it when the transition ends.
+   */
+  applyOptimistic?: (input: unknown) => void;
+  /** Replaces `undo.delayMs` of the flow for this run; the outbox sends queued runs with `0`. */
+  undoDelayMs?: number;
 };
 
 export type FlowRunStatus = "success" | "error" | "cancelled";
@@ -634,8 +630,6 @@ export type UseFlowFormOptions<TInput, TState, TMeta extends FlowMeta = FlowMeta
   mapError?(error: unknown): { fieldErrors?: { [field: string]: string[] | undefined }; formErrors?: string[] } | undefined;
 };
 
-/** @deprecated since 0.8: use UseFlowFormOptions, where parse is optional too. Removed in 1.0. */
-export type UseFormFlowOptions<TInput, TState, TMeta extends FlowMeta = FlowMeta> = UseFlowFormOptions<TInput, TState, TMeta>;
 
 export type UseFlowFormResult<TInput, TResult, TState, TMeta extends FlowMeta = FlowMeta> =
   UseFlowResult<TInput, TResult, TMeta> & {

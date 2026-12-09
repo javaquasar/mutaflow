@@ -1,9 +1,4 @@
-export {
-  createNextSafeActionAdapter,
-  createServerActionAdapter,
-  isNextSafeActionError,
-  NextSafeActionError,
-} from "./adapters.js";
+export { createServerActionAdapter } from "./adapters.js";
 
 import type { ConsistencyPreset, InvalidateEntry } from "../types.js";
 

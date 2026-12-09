@@ -8,7 +8,7 @@ import {
   type ConcurrencySlot,
 } from "./concurrency.js";
 import { resolveFlowContract } from "./contract.js";
-import { defaultIdRegistry, isDependencyError } from "./tempIds.js";
+import { defaultIdRegistry, idRegistryInternals, isDependencyError } from "./tempIds.js";
 import { joinCoalesced, settleCoalesced, waitForQuiet, type CoalescedOutcome, type CoalesceJoin } from "./coalesce.js";
 import { acquireLock, type LockHandle } from "./locks.js";
 import type {
@@ -17,6 +17,7 @@ import type {
   FlowDefinition,
   FlowMeta,
   FlowMiddleware,
+  FlowRunInternalOptions,
   FlowRunOptions,
   FlowRunResult,
   FlowSettledHookContext,
@@ -172,12 +173,14 @@ type EmittedEvent = Omit<MutationEvent, "flowName" | "timestamp" | "flowId" | "m
 export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(
   flow: FlowDefinition<TInput, TResult, TMeta>,
   input: TInput,
-  options: FlowRunOptions<TMeta> = {},
+  publicOptions: FlowRunOptions<TMeta> = {},
 ): Promise<FlowRunResult<TResult, TMeta>> {
+  // useOptimisticFlow, the outbox and testkit pass options apps do not see.
+  const options: FlowRunInternalOptions<TMeta> = publicOptions;
   const startedAt = Date.now();
   const action = resolveFlowAction(flow.config.action);
   const { store, events, signal, retries = 0, outbox } = options;
-  const ids = options.ids ?? defaultIdRegistry;
+  const ids = options.ids ? idRegistryInternals(options.ids) : defaultIdRegistry;
   // Claimed before anything is awaited, so a run started right after this one sees it.
   const createdTempId = flow.config.tempId?.from(input);
   let tempIdSettled = false;
@@ -382,7 +385,6 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
 
     const errorContext = { ...contextFor(attempt), error, cancelled };
     await callHook(() => flow.config.onError?.(errorContext));
-    await callHook(() => flow.config.afterError?.(errorContext));
 
     if (!cancelled) {
       emit({
@@ -853,7 +855,6 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
       };
 
       await flow.config.onSuccess?.(successContext);
-      await flow.config.afterSuccess?.(successContext);
     } catch (error) {
       return await settleWithError(error, {
         attempt: attempts,

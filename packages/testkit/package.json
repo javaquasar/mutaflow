@@ -1,6 +1,6 @@
 {
   "name": "@mutaflow/testkit",
-  "version": "0.8.0",
+  "version": "1.0.0-rc.0",
   "description": "Testing helpers for Mutaflow optimistic flows",
   "license": "MIT",
   "repository": {
@@ -46,7 +46,7 @@
     "prepublishOnly": "npm run build"
   },
   "peerDependencies": {
-    "mutaflow": "^0.8.0"
+    "mutaflow": "^1.0.0-rc.0"
   },
   "devDependencies": {
     "mutaflow": "file:../mutaflow"

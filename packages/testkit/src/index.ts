@@ -1,3 +1,4 @@
+import type { InternalRunOptions } from "./internal.js";
 import {
   createMutationEventStore,
   createResourceStore,
@@ -964,7 +965,7 @@ export async function replayRecording(
     const hadUndoWindow = recorded.events.some((event) => event.type === "flow:undo-window");
     controllers.set(flowId, controller);
 
-    const run = runFlow(flow, first.input, {
+    const runOptions: InternalRunOptions = {
       store,
       events,
       flowId,
@@ -973,7 +974,8 @@ export async function replayRecording(
       retries: retrying,
       signal: controller.signal,
       undoDelayMs: hadUndoWindow ? 1 : 0,
-    }).then(
+    };
+    const run = runFlow(flow, first.input, runOptions).then(
       (result) => result,
       (error: unknown) => {
         differences.push(`${recorded.flowName} (${flowId}): runFlow threw ${String(error)}`);

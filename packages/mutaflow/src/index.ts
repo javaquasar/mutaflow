@@ -1,4 +1,3 @@
-export { resolveFlowAction, isFlowActionAdapter } from "./core/action.js";
 export {
   actionFailure,
   conflictFailure,
@@ -6,7 +5,6 @@ export {
   getConflict,
   isActionFailure,
   isFlowActionError,
-  unwrapActionResult,
   withActionFailures,
 } from "./core/actionFailure.js";
 export type { ActionFailure, ActionFailureInit, ActionResult, MutationConflict, MutationVersion } from "./core/actionFailure.js";
@@ -28,7 +26,6 @@ export { reviveMutationError, serializeMutationEvent } from "./core/serialize.js
 export { createRecording, parseRecording } from "./core/recording.js";
 export {
   createFaultInjector,
-  getInstalledFaultInjector,
   installFaultInjector,
   InjectedFaultError,
   type Fault,
@@ -40,12 +37,11 @@ export { FlowFormValidationError, formDataToObject, formParser, isFlowFormValida
 export type { FormFieldErrors, StandardSchemaIssue, StandardSchemaLike, StandardSchemaResult } from "./core/form.js";
 export type { SerializedError, SerializedMutationEvent, SerializeMutationEventOptions } from "./core/serialize.js";
 export { getFlowName, runFlow } from "./core/runFlow.js";
-export { deepEqual, mergeChanges, mergeStrategies, mergeText, unresolved } from "./core/merge.js";
+export { mergeChanges, mergeStrategies, mergeText, unresolved } from "./core/merge.js";
 export type { FieldConflict, MergeOptions, MergeResult, MergeStrategy } from "./core/merge.js";
 export {
   createIdRegistry,
   createTempId,
-  defaultIdRegistry,
   DependencyError,
   isDependencyError,
   resolveTempId,
@@ -105,7 +101,6 @@ export type {
   SuccessContext,
   UseFlowFormOptions,
   UseFlowFormResult,
-  UseFormFlowOptions,
   UseFlowOptions,
   UseFlowResult,
   UseFlowRunOptions,
@@ -113,15 +108,3 @@ export type {
   UseOptimisticFlowResult,
 } from "./types.js";
 
-// next-safe-action has one home, mutaflow/next-safe-action; these names stay
-// here, deprecated, for one minor release.
-import type * as NextSafeActionTypes from "./types.js";
-
-/** @deprecated since 0.8: use NextSafeActionLike from mutaflow/next-safe-action. Removed from mutaflow in 1.0. */
-export type NextSafeActionLike<TInput, TResult> = NextSafeActionTypes.NextSafeActionLike<TInput, TResult>;
-/** @deprecated since 0.8: use NextSafeActionResult from mutaflow/next-safe-action. Removed from mutaflow in 1.0. */
-export type NextSafeActionResult<TResult> = NextSafeActionTypes.NextSafeActionResult<TResult>;
-/** @deprecated since 0.8: use NextSafeActionErrorKind from mutaflow/next-safe-action. Removed from mutaflow in 1.0. */
-export type NextSafeActionErrorKind = NextSafeActionTypes.NextSafeActionErrorKind;
-/** @deprecated since 0.8: use NextSafeActionAdapterOptions from mutaflow/next-safe-action. Removed from mutaflow in 1.0. */
-export type NextSafeActionAdapterOptions = NextSafeActionTypes.NextSafeActionAdapterOptions;

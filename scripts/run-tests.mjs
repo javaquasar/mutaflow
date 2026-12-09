@@ -30,20 +30,19 @@ import { optimistic } from "../packages/mutaflow/dist/optimistic.js";
 import {
   consistency,
   createInvalidationRegistry,
-  createNextSafeActionAdapter,
   createServerActionAdapter,
   defineMutation,
   definePaths,
   defineTags,
-  NextSafeActionError,
   paths,
   tags,
 } from "../packages/mutaflow/dist/next.js";
 import {
+  createNextSafeActionAdapter,
   createNextSafeActionFlow,
   getNextSafeActionErrorKind,
   isNextSafeActionError,
-  nextSafeAction,
+  NextSafeActionError,
   unwrapNextSafeActionResult,
 } from "../packages/mutaflow/dist/next-safe-action.js";
 import {
@@ -52,7 +51,6 @@ import {
   applyNextServerConsistency,
   createMemoryIdempotencyStore,
   createMutationAction,
-  createNextServerHelpers,
   withFlowContract,
 } from "../packages/mutaflow/dist/next/server.js";
 import { useFlow } from "../packages/mutaflow/dist/react/useFlow.js";
@@ -956,7 +954,7 @@ const tests = [
             todo.title === result.title ? { ...todo, id: result.id, pending: false } : todo
           )),
         },
-        afterSuccess: () => {
+        onSuccess: () => {
           throw new Error("analytics failed");
         },
         onSettled: ({ error, result }) => {
@@ -1011,7 +1009,6 @@ const tests = [
           throw new Error("guard");
         },
         onError: () => hooks.push("onError"),
-        afterError: () => hooks.push("afterError"),
         onSettled: ({ error }) => hooks.push(`onSettled:${error.message}`),
       });
       const result = await runFlow(flow, {}, { store, events });
@@ -1019,7 +1016,7 @@ const tests = [
       assert.equal(result.status, "error");
       assert.equal(result.attempts, 0);
       assert.equal(result.error.message, "guard");
-      assert.deepEqual(hooks, ["onError", "afterError", "onSettled:guard"]);
+      assert.deepEqual(hooks, ["onError", "onSettled:guard"]);
       assert.deepEqual(store.get("todos:list"), ["existing"]);
       assert.deepEqual(events.getEvents().map((event) => event.type), ["flow:error"]);
     },
@@ -1035,9 +1032,6 @@ const tests = [
         onError: () => {
           throw new Error("onError failed");
         },
-        afterError: () => {
-          throw new Error("afterError failed");
-        },
         onSettled: () => {
           settledCalled = true;
         },
@@ -1046,7 +1040,7 @@ const tests = [
       assert.equal(settledCalled, true);
       assert.equal(result.status, "error");
       assert.equal(result.error.message, "boom");
-      assert.deepEqual(result.hookErrors.map((error) => error.message), ["onError failed", "afterError failed"]);
+      assert.deepEqual(result.hookErrors.map((error) => error.message), ["onError failed"]);
     },
   },
   {
@@ -1137,7 +1131,7 @@ const tests = [
   {
     name: "next-safe-action helper creates adapters with readable names",
     run: async () => {
-      const adapter = nextSafeAction(async () => ({ data: { id: "safe-helper" } }), {
+      const adapter = createNextSafeActionAdapter(async () => ({ data: { id: "safe-helper" } }), {
         name: "createSafePost",
       });
       assert.equal(adapter.name, "createSafePost");
@@ -1215,8 +1209,8 @@ const tests = [
             return result;
           },
         ],
-        afterSuccess: ({ result, meta }) => {
-          calls.push(`afterSuccess:${meta.feature}:${meta.requestId}:${result.id}`);
+        onSuccess: ({ result, meta }) => {
+          calls.push(`onSuccess:${meta.feature}:${meta.requestId}:${result.id}`);
         },
         onSettled: ({ cancelled, meta }) => {
           calls.push(`onSettled:${meta.feature}:${meta.requestId}:${cancelled}`);
@@ -1227,14 +1221,14 @@ const tests = [
         "beforeRun:todos:req-1:Hooks",
         "middleware:before:1:todos:req-1",
         "middleware:after:todo:Hooks",
-        "afterSuccess:todos:req-1:todo:Hooks",
+        "onSuccess:todos:req-1:todo:Hooks",
         "onSettled:todos:req-1:false",
       ]);
       assert.deepEqual(result.meta, { feature: "todos", requestId: "req-1" });
     },
   },
   {
-    name: "runFlow executes afterError and onSettled hooks on failure",
+    name: "runFlow executes onError and onSettled hooks on failure",
     run: async () => {
       const calls = [];
       const flow = createFlow({
@@ -1257,8 +1251,8 @@ const tests = [
             }
           },
         ],
-        afterError: ({ cancelled, meta, error }) => {
-          calls.push(`afterError:${meta.feature}:${cancelled}:${error instanceof Error ? error.message : "unknown"}`);
+        onError: ({ cancelled, meta, error }) => {
+          calls.push(`onError:${meta.feature}:${cancelled}:${error instanceof Error ? error.message : "unknown"}`);
         },
         onSettled: ({ cancelled, meta, error }) => {
           calls.push(`onSettled:${meta.feature}:${cancelled}:${error instanceof Error ? error.message : "unknown"}`);
@@ -1270,7 +1264,7 @@ const tests = [
         "beforeRun:todos",
         "middleware:before:1",
         "middleware:finally:1",
-        "afterError:todos:false:boom",
+        "onError:todos:false:boom",
         "onSettled:todos:false:boom",
       ]);
     },
@@ -1626,12 +1620,13 @@ const tests = [
       });
       assert.deepEqual(calls, ["updateTag:todos.byId.todo-7", "revalidatePath:/todos/inbox:page"]);
 
-      // The server helpers bind it too, and it returns what was applied.
+      // It returns what was applied.
       calls.length = 0;
-      const summary = await createNextServerHelpers(bindings).applyContract(
+      const summary = await applyFlowContract(
         defineFlowContract({ invalidate: [tags.todos.list()] }),
         {},
         "ok",
+        bindings,
       );
       assert.deepEqual(calls, ["revalidateTag:todos.list"]);
       assert.equal(summary.strategy, "manual");
@@ -1663,13 +1658,13 @@ const tests = [
     name: "withFlowContract uses revalidateTag for plain invalidate entries",
     run: async () => {
       const calls = [];
-      const helpers = createNextServerHelpers({
-        updateTag: async (tag) => calls.push(`updateTag:${tag}`),
-        revalidateTag: async (tag, profile) => calls.push(`revalidateTag:${tag}:${JSON.stringify(profile)}`),
-      });
-      const action = helpers.withContract(
+      const action = withFlowContract(
         defineFlowContract({ invalidate: [tags.todos.list()] }),
         async () => "ok",
+        {
+          updateTag: async (tag) => calls.push(`updateTag:${tag}`),
+          revalidateTag: async (tag, profile) => calls.push(`revalidateTag:${tag}:${JSON.stringify(profile)}`),
+        },
       );
       assert.equal(await action({}), "ok");
       // Expire now, like the one-argument call that Next.js 16 deprecates.
@@ -1853,16 +1848,15 @@ const tests = [
     },
   },
   {
-    name: "next/server helpers can execute stale-while-revalidate invalidations directly",
+    name: "applyNextInvalidations can execute stale-while-revalidate invalidations directly",
     run: async () => {
-      const helpers = createNextServerHelpers({
-        revalidateTag: async () => {},
-        revalidatePath: async () => {},
-      });
-      const summary = await helpers.applyInvalidations([
+      const summary = await applyNextInvalidations([
         { kind: "tag", value: "todos.list" },
         { kind: "path", value: "/todos/1" },
       ], {
+        revalidateTag: async () => {},
+        revalidatePath: async () => {},
+      }, {
         strategy: "stale-while-revalidate",
         readYourOwnWrites: false,
       });
