@@ -415,9 +415,42 @@ export type PostgresInvalidationTransportOptions = {
 
 const CHANNEL = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+/** NOTIFY payloads must be shorter than 8000 bytes; leave room for the encoding. */
+const NOTIFY_LIMIT = 7900;
+const byteLength = (text: string) => new TextEncoder().encode(text).length;
+
+/**
+ * The payloads for one message: itself, or, when it is too large, parts with
+ * some of its invalidations each and ids `id#1`, `id#2`, ... Receivers apply
+ * each part; together they invalidate the same.
+ */
+export function splitForNotify(message: InvalidationMessage, limit = NOTIFY_LIMIT): string[] {
+  const whole = JSON.stringify(message);
+  if (byteLength(whole) < limit) return [whole];
+
+  const parts: string[] = [];
+  let batch: InvalidationMessage["invalidations"] = [];
+  const encode = (invalidations: InvalidationMessage["invalidations"]) =>
+    JSON.stringify({ ...message, id: `${message.id}#${parts.length + 1}`, invalidations });
+
+  for (const entry of message.invalidations) {
+    if (batch.length > 0 && byteLength(encode([...batch, entry])) >= limit) {
+      parts.push(encode(batch));
+      batch = [];
+    }
+    if (byteLength(encode([entry])) >= limit) {
+      throw new RangeError(`createPostgresInvalidationTransport: one invalidation of ${message.action} is over the ${limit}-byte NOTIFY limit.`);
+    }
+    batch.push(entry);
+  }
+  if (batch.length > 0) parts.push(encode(batch));
+  return parts;
+}
+
 /**
  * Carries invalidations between server instances with Postgres
  * LISTEN/NOTIFY, for `createInvalidationHub({ transport })`: no Redis needed.
+ * A message over NOTIFY's 8000-byte limit is sent in parts (`splitForNotify`).
  * `client` sends (any client, a pool too); `listener` is a connection kept
  * open to LISTEN on, so this suits long-running servers. Pass a function
  * that connects, so a dropped connection is replaced: the hub then tells its
@@ -454,7 +487,9 @@ export function createPostgresInvalidationTransport(
 
   return {
     async publish(message) {
-      await query("SELECT pg_notify($1, $2)", [channel, JSON.stringify(message)]);
+      for (const part of splitForNotify(message)) {
+        await query("SELECT pg_notify($1, $2)", [channel, part]);
+      }
     },
 
     subscribe(deliver, onGap) {

@@ -277,3 +277,29 @@ if (POSTGRES_URL) {
     }
   });
 }
+
+if (POSTGRES_URL) {
+  test("on a real server, a message over the NOTIFY limit arrives in full", async () => {
+    const { default: pg } = await import("pg");
+    const { createInvalidationHub } = await import("../packages/mutaflow/dist/realtime.js");
+    const { createPostgresInvalidationTransport } = await import("../packages/mutaflow/dist/postgres.js");
+    const pool = new pg.Pool({ connectionString: POSTGRES_URL, max: 2 });
+    const listener = new pg.Client({ connectionString: POSTGRES_URL });
+    await listener.connect();
+    try {
+      const hub = createInvalidationHub({ transport: createPostgresInvalidationTransport(pool, listener, { channel: `it_big_${run}` }) });
+      const received = [];
+      hub.subscribe((message) => received.push(...message.invalidations));
+      await sleep(100);
+      const many = Array.from({ length: 1000 }, (_, index) => ({ kind: "tag", value: `todos:${index}:${"y".repeat(20)}` }));
+      await hub.publish({ action: "importTodos", invalidations: many });
+      for (let i = 0; i < 100 && received.length < many.length; i += 1) await sleep(10);
+      assert.deepEqual(received, many);
+      hub.close();
+      await sleep(50);
+    } finally {
+      await listener.end();
+      await pool.end();
+    }
+  });
+}

@@ -1438,6 +1438,7 @@ function createPostgresSagaStore(client: PostgresClientLike, options?: PostgresS
 function ensurePostgresSchema(client: PostgresClientLike, tables?: PostgresTables): Promise<void>;
 function postgresSchema(tables?: PostgresTables): string[];
 function prunePostgresStores(client: PostgresClientLike, tables?: PostgresTables, options?: PrunePostgresOptions): Promise<number>;
+function splitForNotify(message: InvalidationMessage, limit?: number): string[];
 ```
 
 ## mutaflow/query (experimental)

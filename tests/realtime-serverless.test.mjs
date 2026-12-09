@@ -330,3 +330,20 @@ test("WebSocket clients get a reset frame when the hub's transport lost messages
   assert.equal(resets, 1);
   stop();
 });
+
+test("a message over NOTIFY's 8000-byte limit is sent in parts that together invalidate the same", async () => {
+  const { splitForNotify } = await import("../packages/mutaflow/dist/postgres.js");
+  const many = Array.from({ length: 600 }, (_, index) => ({ kind: "tag", value: `todos:item:${index}:${"x".repeat(10)}` }));
+  const message = { id: "big", action: "importTodos", invalidations: many, mutationId: "m-1", at: 1 };
+
+  const parts = splitForNotify(message).map((text) => JSON.parse(text));
+  assert.ok(parts.length > 1);
+  for (const [index, part] of parts.entries()) {
+    assert.ok(Buffer.byteLength(JSON.stringify(part)) < 7900);
+    assert.equal(part.id, `big#${index + 1}`);
+    assert.equal(part.mutationId, "m-1", "the browser that made it still skips every part");
+  }
+  assert.deepEqual(parts.flatMap((part) => part.invalidations), many);
+  assert.deepEqual(splitForNotify({ ...message, invalidations: todos }), [JSON.stringify({ ...message, invalidations: todos })]);
+  assert.throws(() => splitForNotify({ ...message, invalidations: [{ kind: "tag", value: "x".repeat(9000) }] }), /over the 7900-byte NOTIFY limit/);
+});
