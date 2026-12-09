@@ -672,7 +672,7 @@ useEffect(() => outbox.start({ triggers: [netInfoTrigger(NetInfo), appStateTrigg
 - `createAsyncStorageOutboxStorage(AsyncStorage)` or `createMmkvOutboxStorage(new MMKV())` keep the entries, one key per entry, when the app is closed. Inputs must be JSON. `prefix` separates outboxes.
 - `netInfoTrigger(NetInfo)` flushes when the device goes from offline to online; `appStateTrigger(AppState)` when the app comes back to the foreground, since timers do not run in the background. Either sends entries without waiting for their backoff.
 - Queued changes stay on screen after a restart, as in the browser.
-- Hermes has no `crypto.randomUUID`: mutation ids fall back to `crypto.getRandomValues` (add `react-native-get-random-values`) or, without it, `Math.random`.
+- Hermes has no `crypto.randomUUID`: mutation ids fall back to `crypto.getRandomValues`. Add `react-native-get-random-values` (imported first): without it ids come from `Math.random`, which may repeat across devices, and mutaflow warns once.
 
 ## Several Tabs
 

@@ -87,8 +87,19 @@ export function createMutationId(): string {
     return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   }
 
+  if (!warnedWeakIds) {
+    warnedWeakIds = true;
+    console.warn(
+      "[mutaflow] No crypto.getRandomValues here (React Native's Hermes without a polyfill?): mutation ids come from Math.random, " +
+        "which may repeat across devices and make the server answer one mutation with another's saved result. " +
+        "Add react-native-get-random-values (import it first) or another crypto polyfill.",
+    );
+  }
+
   return Array.from({ length: 4 }, () => Math.random().toString(16).slice(2, 10).padEnd(8, "0")).join("");
 }
+
+let warnedWeakIds = false;
 
 /** Resolves after `ms`, or rejects with an AbortError when the signal aborts first. */
 function holdFor(ms: number, signal: AbortSignal): Promise<void> {

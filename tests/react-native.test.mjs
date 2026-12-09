@@ -174,3 +174,24 @@ test("offline, the app restarts, the network comes back: the change is sent once
   assert.deepEqual(store.get("notes"), [{ title: "Buy milk" }]);
   assert.equal(netInfo.listeners.size, 0, "stop() removes the triggers");
 });
+
+test("without crypto (Hermes without a polyfill), mutation ids still work and a warning says how to fix it, once", async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  const warn = console.warn;
+  const warnings = [];
+  Object.defineProperty(globalThis, "crypto", { value: undefined, configurable: true, writable: true });
+  console.warn = (message) => warnings.push(String(message));
+  try {
+    const ids = [];
+    const flow = createFlow({ name: "saveNote", action: async (_, context) => { ids.push(context.mutationId); return {}; } });
+    await runFlow(flow, {});
+    await runFlow(flow, {});
+
+    assert.equal(new Set(ids).size, 2);
+    assert.ok(ids.every((id) => /^[0-9a-f]{32}$/.test(id)));
+    assert.equal(warnings.filter((message) => message.includes("react-native-get-random-values")).length, 1);
+  } finally {
+    console.warn = warn;
+    Object.defineProperty(globalThis, "crypto", descriptor);
+  }
+});
