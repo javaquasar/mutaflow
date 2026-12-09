@@ -39,7 +39,20 @@ export type MutationOutboxOptions = {
   flows: FlowDefinition<any, any, any, any>[];
   /** Passed to the runs the outbox sends, like `runFlow` options. */
   events?: MutationEventStore;
+  /**
+   * The store of the optimistic updates. With a store, a queued run keeps its
+   * optimistic update on screen until it is sent (see `keepOptimistic`), and
+   * after a reload the outbox shows the updates of its entries again.
+   */
   store?: ResourceStore;
+  /**
+   * Whether a run queued for later keeps its optimistic update in `store`
+   * until the outbox sends it, instead of rolling it back. The update is
+   * removed when the server answers with a failure, or when the entry is
+   * discarded or dropped. Runs must use the same `store` as the outbox.
+   * Default: `true` when `store` is given.
+   */
+  keepOptimistic?: boolean;
   /**
    * The name of the outbox, part of its Web Lock: only one tab sends the
    * entries at a time. Default: `"default"`.
@@ -158,6 +171,10 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
   const inFlight = new Set<string>();
 
   const ids = options.ids ?? defaultIdRegistry;
+  const keepOptimistic = Boolean(store?.addLayer && store.removeLayer) && options.keepOptimistic !== false;
+  // Optimistic updates of queued entries this outbox keeps in `store`, by mutation id.
+  const kept = new Map<string, { flowId: string; target: string }>();
+  let restored = false;
   let snapshot: readonly OutboxEntry[] = [];
   let flushing: Promise<OutboxFlushResult> | undefined;
 
@@ -190,8 +207,64 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
     }
   }
 
+  /** Where a flow shows its optimistic update as a store layer, if it does. */
+  function layerTarget(flowName: string): string | undefined {
+    const optimistic = flows.get(flowName)?.config.optimistic;
+    // A custom `rollback` makes `runFlow` write the store directly, without layers.
+    return optimistic?.apply && optimistic.target && !optimistic.rollback ? optimistic.target : undefined;
+  }
+
+  function dropLayer(mutationId: string) {
+    const layer = kept.get(mutationId);
+
+    if (layer) {
+      kept.delete(mutationId);
+      store?.removeLayer?.(layer.target, layer.flowId);
+    }
+  }
+
+  /**
+   * After a reload, shows the optimistic updates of the queued entries again;
+   * removes the updates of entries that are gone (sent by another tab, or
+   * deleted from storage).
+   */
+  function syncLayers(entries: readonly OutboxEntry[]) {
+    if (!keepOptimistic || !store) {
+      return;
+    }
+
+    const present = new Set(entries.map((entry) => entry.mutationId));
+
+    if (!restored) {
+      restored = true;
+
+      for (const entry of entries) {
+        const target = layerTarget(entry.flowName);
+        const apply = flows.get(entry.flowName)?.config.optimistic?.apply;
+
+        if (!target || !apply || kept.has(entry.mutationId) || inFlight.has(entry.mutationId)) {
+          continue;
+        }
+
+        try {
+          store.addLayer!(target, entry.flowId, (current) => apply(current, entry.input));
+          kept.set(entry.mutationId, { flowId: entry.flowId, target });
+        } catch (error) {
+          console.error(`[mutaflow] outbox could not show the queued change of ${entry.flowName} again`, error);
+        }
+      }
+    }
+
+    for (const mutationId of [...kept.keys()]) {
+      if (!present.has(mutationId) && !inFlight.has(mutationId)) {
+        dropLayer(mutationId);
+      }
+    }
+  }
+
   async function refresh() {
     snapshot = Object.freeze([...(await storage.list())].sort(byCreatedAt));
+    syncLayers(snapshot);
     notify();
     return snapshot;
   }
@@ -223,6 +296,7 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
       for (const entry of entries) {
         if (now() - entry.createdAt > maxAgeMs) {
           await storage.delete(entry.mutationId);
+          dropLayer(entry.mutationId);
           options.onDrop?.(entry, "expired");
           result.dropped += 1;
           continue;
@@ -288,6 +362,8 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
 
     async finish(mutationId) {
       inFlight.delete(mutationId);
+      // The run settled its optimistic update itself: committed, or rolled back.
+      kept.delete(mutationId);
       await storage.delete(mutationId);
       await refresh();
     },
@@ -299,6 +375,11 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
       if (entry) {
         const attempts = entry.attempts + 1;
         await storage.put({ ...entry, attempts, nextAttemptAt: now() + retryDelayMs(attempts), lastError: errorMessage(error) });
+        const target = keepOptimistic ? layerTarget(entry.flowName) : undefined;
+
+        if (target) {
+          kept.set(mutationId, { flowId: entry.flowId, target });
+        }
       }
 
       await refresh();
@@ -355,8 +436,13 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
       };
     },
 
+    keepsOptimistic(runStore) {
+      return keepOptimistic && runStore === store;
+    },
+
     async discard(mutationId) {
       await storage.delete(mutationId);
+      dropLayer(mutationId);
       await refresh();
     },
   };

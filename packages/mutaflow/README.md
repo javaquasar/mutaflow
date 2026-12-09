@@ -370,14 +370,16 @@ export const outbox = createMutationOutbox({
   storage: createIndexedDbOutboxStorage(),
   flows: [createTodoFlow, deleteTodoFlow], // found again by name after a reload
   events,
+  store, // queued changes stay on screen until they are sent
 });
 if (typeof window !== "undefined") outbox.start(); // now, when back online, and every 30 s
 
 // component
-const create = useFlow(createTodoFlow, { outbox });
+const create = useFlow(createTodoFlow, { store, outbox });
 const { pending, flush } = useOutbox(outbox); // "3 changes not saved yet. Retry"
 ```
 
+- With `store`, a queued run keeps its optimistic update on screen until the outbox sends it: the list shows the change made offline, under a "not saved yet" badge if you like (`store.pendingLayers(target)`). After a reload the outbox shows the updates of its entries again. The update goes away only when the server answers with a failure, or the entry is discarded or dropped. Runs must use the outbox's `store`; `keepOptimistic: false` rolls queued runs back instead.
 - Only errors without an answer are queued. An answer, such as `actionFailure(...)`, invalid input or a conflict, ends the run as before: sending it again would fail the same way.
 - One tab sends the entries at a time (a Web Lock), so two open tabs do not send the same change twice.
 - With an undo window, the entry is recorded when the window opens and sent after it: a change the user did not take back is saved even if the page was closed within the window.

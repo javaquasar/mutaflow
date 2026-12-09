@@ -69,7 +69,11 @@ export type ResourceStore = {
   getConfirmed?<TValue>(target: ResourceKey<TValue>): TValue | undefined;
   /** How many runs have an optimistic layer on the resource. */
   pendingLayers?(target: string): number;
-  /** Adds the optimistic update of a run as a layer over the confirmed value. Throws if `apply` throws. */
+  /**
+   * Adds the optimistic update of a run as a layer over the confirmed value.
+   * A run that already has a layer gets it replaced in place. Throws if
+   * `apply` throws, and then changes nothing.
+   */
   addLayer?<TValue>(target: ResourceKey<TValue>, id: string, apply: (current: TValue | undefined) => TValue): void;
   /** Takes a run's layer away (rollback). Other layers stay. */
   removeLayer?(target: string, id: string): boolean;
@@ -426,6 +430,12 @@ export type FlowRunJournal = {
   finish(mutationId: string): void | Promise<void>;
   /** The action failed without an answer from the server (e.g. offline). Keep it for later. */
   defer(mutationId: string, error: unknown): void | Promise<void>;
+  /**
+   * Whether a run this journal keeps for later also keeps its optimistic
+   * update in `store` until it is sent, instead of rolling it back. The
+   * journal then removes the update if the run is never sent.
+   */
+  keepsOptimistic?(store: ResourceStore): boolean;
 };
 
 /** What a journal keeps of a run. `input` must survive structured cloning (or JSON, for some storages). */

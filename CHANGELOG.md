@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Added
+
+- **Queued changes stay on screen**: with `store`, `createMutationOutbox` keeps the optimistic update of a queued run until it sends it, instead of rolling it back, and shows the updates of its entries again after a reload. The update is removed when the server answers with a failure, or the entry is discarded, dropped or sent by another tab. `keepOptimistic: false` keeps the old behavior. `FlowRunJournal` has a new optional method, `keepsOptimistic(store)`.
+- `store.addLayer` with the id of a layer that exists replaces it in place, keeping the order of the runs.
+
+### Upgrading from 0.6
+
+- An outbox created with `store` now keeps queued updates on screen. A run queued with it ends with `rolledBack: false`. Pass `keepOptimistic: false` to roll queued runs back as in 0.6.
+
 ## 0.6.0
 
 Mutations that survive what users do: go offline, open a second tab, edit a record someone else changed. Plus a test for the cache contract, replays of recorded races, and mutations over HTTP for React Router 7 and TanStack Start. `mutaflow`, `@mutaflow/devtools` and `@mutaflow/testkit` are released at 0.6.0, together with a new package, `@mutaflow/eslint-plugin` 0.6.0.

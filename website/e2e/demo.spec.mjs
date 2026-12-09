@@ -42,11 +42,11 @@ test("a lost answer is retried and answered from the idempotency store, so it is
 
 test("offline changes wait in the outbox and are sent when the network is back", async ({ page }) => {
   await page.getByRole("button", { name: "Offline" }).click();
-  await page.getByLabel("Done: Water the plants").click(); // not check(): the change rolls back at once
+  await page.getByLabel("Done: Water the plants").check();
 
   await expect(outbox(page)).toHaveText("1 change waiting in the outbox.");
   await expect(todo(page, "Water the plants")).toContainText("waiting");
-  await expect(page.getByLabel("Done: Water the plants")).not.toBeChecked();
+  await expect(page.getByLabel("Done: Water the plants")).toBeChecked(); // kept on screen while it waits
 
   await page.getByRole("button", { name: "Normal" }).click();
   await page.getByRole("button", { name: "Send now" }).click();

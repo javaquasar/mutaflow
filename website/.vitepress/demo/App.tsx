@@ -10,7 +10,7 @@ type PendingConflict = { input: { id: string; done: boolean }; conflict: Mutatio
 /** Quick switches for the faults people try first; the full panel is under "Devtools". */
 const PRESETS: Array<{ label: string; fault: Fault | null; hint: string }> = [
   { label: "Normal", fault: null, hint: "Every request is answered." },
-  { label: "Offline", fault: { offline: true }, hint: "Requests fail without an answer: changes wait in the outbox." },
+  { label: "Offline", fault: { offline: true }, hint: "Requests fail without an answer: changes stay on screen and wait in the outbox." },
   { label: "Lost answer", fault: { lostResponse: true, times: 1 }, hint: "The next request is saved, but its answer is lost: the retry gets the saved answer." },
   { label: "Server error", fault: { serverError: 503, times: 2 }, hint: "The next two attempts fail with 503: the flow retries once, then the outbox sends it later." },
   { label: "Slow network", fault: { latencyMs: 2500 }, hint: "Every request waits 2.5 s more: the list does not." },
@@ -115,7 +115,8 @@ function DemoApp({ demo }: { demo: Demo }) {
           <ul className="mf-list">
             {todos.map((todo) => {
               const saved = confirmed.find((item) => item.id === todo.id);
-              const pending = todo.pending || savingIds.has(todo.id) || (saved !== undefined && saved.done !== todo.done);
+              const queued = queuedIds.has(todo.id);
+              const pending = !queued && (todo.pending || savingIds.has(todo.id) || (saved !== undefined && saved.done !== todo.done));
               return (
                 <li key={todo.id} data-testid="todo" className={pending ? "mf-pending" : undefined}>
                   <label>
@@ -124,7 +125,7 @@ function DemoApp({ demo }: { demo: Demo }) {
                   </label>
                   <span className="mf-badges">
                     {pending ? <span className="mf-badge">saving…</span> : null}
-                    {queuedIds.has(todo.id) ? <span className="mf-badge mf-warn">waiting</span> : null}
+                    {queued ? <span className="mf-badge mf-warn">waiting</span> : null}
                     <button type="button" className="mf-link" disabled={todo.pending} onClick={() => server.editAsOtherUser(todo.id)} title="Rename this todo on the server, as another user would">
                       Ann edits
                     </button>

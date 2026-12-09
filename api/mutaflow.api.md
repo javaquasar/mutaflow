@@ -198,6 +198,7 @@ type FlowRunJournal = {
     begin(entry: FlowJournalEntry): void | Promise<void>;
     finish(mutationId: string): void | Promise<void>;
     defer(mutationId: string, error: unknown): void | Promise<void>;
+    keepsOptimistic?(store: ResourceStore): boolean;
 };
 type FlowRunOptions<TMeta extends FlowMeta = FlowMeta> = {
     store?: ResourceStore;
@@ -1013,6 +1014,7 @@ type FlowRunJournal = {
     begin(entry: FlowJournalEntry): void | Promise<void>;
     finish(mutationId: string): void | Promise<void>;
     defer(mutationId: string, error: unknown): void | Promise<void>;
+    keepsOptimistic?(store: ResourceStore): boolean;
 };
 type LockManagerLike = {
     request(name: string, options: {
@@ -1038,6 +1040,7 @@ type MutationOutboxOptions = {
     flows: FlowDefinition<any, any, any, any>[];
     events?: MutationEventStore;
     store?: ResourceStore;
+    keepOptimistic?: boolean;
     name?: string;
     locks?: LockManagerLike;
     retryDelayMs?: (attempts: number) => number;

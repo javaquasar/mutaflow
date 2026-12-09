@@ -274,6 +274,14 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
     };
   }
 
+  /**
+   * A run queued by an outbox that keeps optimistic updates: its layer stays
+   * on screen until the outbox sends it (and removes it if it never does).
+   */
+  function keepsQueuedLayer(): boolean {
+    return Boolean(layered && store && optimisticTarget && optimisticApplied && outbox?.keepsOptimistic?.(store));
+  }
+
   function rollbackOptimistic(error: unknown, cancelled: boolean, attempt: number): boolean {
     if (externalOptimistic) {
       // Nothing to write back: the owner of the optimistic state discards it
@@ -555,7 +563,7 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
           emit({ type: "flow:queued", attempt: 1, stage: "error", error, target: optimisticTarget });
         }
 
-        const rolledBack = rollbackOptimistic(error, cancelled, 1);
+        const rolledBack = queued && keepsQueuedLayer() ? false : rollbackOptimistic(error, cancelled, 1);
         const settled = await settleWithError(error, { attempt: 1, attempts: 0, cancelled, rolledBack });
         return queued ? { ...settled, queued: true } : settled;
       }
@@ -712,7 +720,7 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
             });
           }
 
-          const rolledBack = rollbackOptimistic(error, cancelled, attempt);
+          const rolledBack = queued && keepsQueuedLayer() ? false : rollbackOptimistic(error, cancelled, attempt);
           const settled = await settleWithError(error, {
             attempt,
             attempts,
