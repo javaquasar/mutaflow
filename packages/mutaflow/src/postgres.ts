@@ -382,18 +382,35 @@ export function createPostgresInvalidationLog(client: PostgresClientLike, option
   };
 }
 
-/** A connection to LISTEN on: a `pg` `Client` (not a `Pool`), or PGlite. */
+type Notification = { channel: string; payload?: string };
+
+/** A `pg` `Client` (not a `Pool`): a connection to LISTEN on. */
+export type PostgresListenClient = {
+  query(text: string): Promise<unknown>;
+  on(event: "notification", listener: (notification: Notification) => void): unknown;
+  on(event: "error" | "end", listener: (error?: unknown) => void): unknown;
+  removeListener(event: "notification", listener: (notification: Notification) => void): unknown;
+  removeListener(event: "error" | "end", listener: (error?: unknown) => void): unknown;
+  end?(): Promise<unknown> | unknown;
+};
+
+/**
+ * Where to LISTEN:
+ * - a function that opens a new connection, e.g. `async () => { const c = new pg.Client(url); await c.connect(); return c; }`:
+ *   when the connection drops, the transport opens another one and reports a gap;
+ * - one `pg` `Client`: when it drops, LISTEN stops (logged);
+ * - PGlite (`listen(channel, callback)`).
+ */
 export type PostgresListenerLike =
-  | { listen(channel: string, callback: (payload: string) => void): Promise<() => Promise<void> | void> }
-  | {
-    query(text: string): Promise<unknown>;
-    on(event: "notification", listener: (notification: { channel: string; payload?: string }) => void): unknown;
-    removeListener(event: "notification", listener: (notification: { channel: string; payload?: string }) => void): unknown;
-  };
+  | (() => Promise<PostgresListenClient>)
+  | PostgresListenClient
+  | { listen(channel: string, callback: (payload: string) => void): Promise<() => Promise<void> | void> };
 
 export type PostgresInvalidationTransportOptions = {
   /** The NOTIFY channel. Default: `mutaflow_invalidations`. */
   channel?: string;
+  /** Waits before opening a new LISTEN connection: doubles from this, up to 30 s. Default: 1000 ms. */
+  reconnectMs?: number;
 };
 
 const CHANNEL = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -401,14 +418,18 @@ const CHANNEL = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /**
  * Carries invalidations between server instances with Postgres
  * LISTEN/NOTIFY, for `createInvalidationHub({ transport })`: no Redis needed.
- * `client` sends (any client, a pool too); `listener` is one connection kept
- * open to LISTEN on, so this suits long-running servers. A message must stay
- * under Postgres' 8000-byte NOTIFY limit.
+ * `client` sends (any client, a pool too); `listener` is a connection kept
+ * open to LISTEN on, so this suits long-running servers. Pass a function
+ * that connects, so a dropped connection is replaced: the hub then tells its
+ * clients to refresh, since messages sent meanwhile are lost.
  *
  * ```ts
- * const listener = new pg.Client({ connectionString });
- * await listener.connect();
- * const hub = createInvalidationHub({ transport: createPostgresInvalidationTransport(pool, listener) });
+ * const listen = async () => {
+ *   const client = new pg.Client({ connectionString });
+ *   await client.connect();
+ *   return client;
+ * };
+ * const hub = createInvalidationHub({ transport: createPostgresInvalidationTransport(pool, listen) });
  * ```
  */
 export function createPostgresInvalidationTransport(
@@ -418,6 +439,7 @@ export function createPostgresInvalidationTransport(
 ): InvalidationTransport {
   const query = toQuery(client);
   const channel = options.channel ?? "mutaflow_invalidations";
+  const firstDelay = options.reconnectMs ?? 1000;
   if (!CHANNEL.test(channel)) {
     throw new TypeError(`createPostgresInvalidationTransport: "${channel}" is not a valid channel name.`);
   }
@@ -435,33 +457,105 @@ export function createPostgresInvalidationTransport(
       await query("SELECT pg_notify($1, $2)", [channel, JSON.stringify(message)]);
     },
 
-    subscribe(deliver) {
+    subscribe(deliver, onGap) {
       let stopped = false;
-      let stop: () => unknown = () => {};
       const onPayload = (payload: string | undefined) => {
         const message = parse(payload);
         if (message && !stopped) deliver(message);
       };
 
-      const ready = "listen" in listener
-        ? listener.listen(channel, onPayload).then((unlisten) => { stop = unlisten; })
-        : (async () => {
-          const onNotification = (notification: { channel: string; payload?: string }) => {
-            if (notification.channel === channel) onPayload(notification.payload);
-          };
-          listener.on("notification", onNotification);
-          await listener.query(`LISTEN "${channel}"`);
-          stop = async () => {
-            listener.removeListener("notification", onNotification);
-            await listener.query(`UNLISTEN "${channel}"`);
-          };
-        })();
+      // PGlite: in the same process, it does not drop.
+      if (typeof listener === "object" && "listen" in listener) {
+        let unlisten: () => unknown = () => {};
+        const ready = listener.listen(channel, onPayload).then((stop) => { unlisten = stop; });
+        ready.catch((error: unknown) => console.error("[mutaflow] LISTEN failed", error));
+        return () => {
+          stopped = true;
+          void ready.then(() => unlisten()).catch(() => {});
+        };
+      }
 
-      ready.catch((error: unknown) => console.error("[mutaflow] LISTEN failed", error));
+      const reconnects = typeof listener === "function";
+      let current: { client: PostgresListenClient; detach(): void } | undefined;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let delay = firstDelay;
+
+      const attach = async (connection: PostgresListenClient, isRetry: boolean) => {
+        let dropped = false;
+        const onNotification = (notification: Notification) => {
+          if (notification.channel === channel) onPayload(notification.payload);
+        };
+        const onDrop = (error?: unknown) => {
+          if (dropped || stopped) return;
+          dropped = true;
+          current?.detach();
+          current = undefined;
+          onGap?.();
+          if (reconnects) {
+            console.warn("[mutaflow] LISTEN connection lost; opening a new one", error ?? "");
+            schedule();
+          } else {
+            console.error("[mutaflow] LISTEN connection lost: invalidations from other instances stop. Pass a function that connects, to reconnect.", error ?? "");
+          }
+        };
+        const detach = () => {
+          connection.removeListener("notification", onNotification);
+          connection.removeListener("error", onDrop);
+          connection.removeListener("end", onDrop);
+        };
+
+        connection.on("notification", onNotification);
+        connection.on("error", onDrop);
+        connection.on("end", onDrop);
+        current = { client: connection, detach };
+        await connection.query(`LISTEN "${channel}"`);
+        delay = firstDelay;
+        // Messages sent while it was down are lost.
+        if (isRetry && !stopped) onGap?.();
+      };
+
+      const open = async (isRetry: boolean) => {
+        if (stopped) return;
+        try {
+          const connection = await (listener as () => Promise<PostgresListenClient>)();
+          if (stopped) {
+            await connection.end?.();
+            return;
+          }
+          await attach(connection, isRetry);
+        } catch (error) {
+          console.warn("[mutaflow] LISTEN connection failed; trying again", error);
+          current?.detach();
+          current = undefined;
+          schedule();
+        }
+      };
+
+      const schedule = () => {
+        if (stopped) return;
+        clearTimeout(timer);
+        timer = setTimeout(() => void open(true), delay);
+        delay = Math.min(delay * 2, 30_000);
+      };
+
+      const ready = reconnects
+        ? open(false)
+        : attach(listener as PostgresListenClient, false).catch((error: unknown) => console.error("[mutaflow] LISTEN failed", error));
 
       return () => {
         stopped = true;
-        void ready.then(() => stop()).catch(() => {});
+        clearTimeout(timer);
+        void ready.then(async () => {
+          const held = current;
+          current = undefined;
+          if (!held) return;
+          held.detach();
+          if (reconnects) {
+            await held.client.end?.();
+          } else {
+            await held.client.query(`UNLISTEN "${channel}"`);
+          }
+        }).catch(() => {});
       };
     },
   };

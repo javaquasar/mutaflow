@@ -22,8 +22,12 @@ export type InvalidationMessage = {
 /** Carries messages between server instances, e.g. Redis pub/sub. */
 export type InvalidationTransport = {
   publish(message: InvalidationMessage): void | Promise<void>;
-  /** Delivers every message, from this instance too. Returns a function that stops. */
-  subscribe(listener: (message: InvalidationMessage) => void): () => void;
+  /**
+   * Delivers every message, from this instance too. Calls `onGap` when
+   * messages may have been lost, e.g. while a connection was down. Returns a
+   * function that stops.
+   */
+  subscribe(listener: (message: InvalidationMessage) => void, onGap?: () => void): () => void;
 };
 
 export type InvalidationHubOptions = {
@@ -79,8 +83,11 @@ export type SseOptions = {
 export type InvalidationHub = {
   /** Broadcasts an invalidation: pass it as `broadcast` to `createMutationAction`. */
   publish(message: Omit<InvalidationMessage, "id" | "at"> & { id?: string; at?: number }): Promise<void>;
-  /** Called for every message, from any instance. */
-  subscribe(listener: (message: InvalidationMessage) => void): () => void;
+  /**
+   * Called for every message, from any instance; `onReset` when the
+   * transport may have lost messages: refresh everything.
+   */
+  subscribe(listener: (message: InvalidationMessage) => void, onReset?: () => void): () => void;
   /**
    * A `text/event-stream` response with the messages, for a route handler:
    * `export const GET = (request: Request) => hub.sseResponse(request)`.
@@ -91,7 +98,8 @@ export type InvalidationHub = {
   /**
    * Streams the messages over a WebSocket the runtime has accepted (Bun,
    * Deno, Cloudflare, `ws`): one JSON text frame per message,
-   * `{ "type": "invalidate", "message": ... }`. Returns a function that stops.
+   * `{ "type": "invalidate", "message": ... }`, and `{ "type": "reset" }` when
+   * messages were lost. Returns a function that stops.
    */
   webSocket(socket: WebSocketLike, options?: { filter?: (message: InvalidationMessage) => boolean }): () => void;
   /**
@@ -187,17 +195,27 @@ export function createInvalidationHub(options: InvalidationHubOptions = {}): Inv
   const keep = options.replay ?? 100;
   const recent: InvalidationMessage[] = [];
   const listeners = new Set<(message: InvalidationMessage) => void>();
+  const resetListeners = new Set<() => void>();
 
-  const stop = transport.subscribe((message) => {
-    recent.push(message);
-    if (recent.length > keep) {
-      recent.splice(0, recent.length - keep);
-    }
+  const stop = transport.subscribe(
+    (message) => {
+      recent.push(message);
+      if (recent.length > keep) {
+        recent.splice(0, recent.length - keep);
+      }
 
-    for (const listener of [...listeners]) {
-      listener(message);
-    }
-  });
+      for (const listener of [...listeners]) {
+        listener(message);
+      }
+    },
+    () => {
+      // Messages were lost: the replay buffer has a hole, and clients must refresh.
+      recent.length = 0;
+      for (const listener of [...resetListeners]) {
+        listener();
+      }
+    },
+  );
 
   const hub: InvalidationHub = {
     async publish(message) {
@@ -210,10 +228,12 @@ export function createInvalidationHub(options: InvalidationHubOptions = {}): Inv
       await transport.publish(full);
     },
 
-    subscribe(listener) {
+    subscribe(listener, onReset) {
       listeners.add(listener);
+      if (onReset) resetListeners.add(onReset);
       return () => {
         listeners.delete(listener);
+        if (onReset) resetListeners.delete(onReset);
       };
     },
 
@@ -251,7 +271,7 @@ export function createInvalidationHub(options: InvalidationHubOptions = {}): Inv
             }
           }
 
-          const unsubscribe = hub.subscribe(sendMessage);
+          const unsubscribe = hub.subscribe(sendMessage, () => send("event: reset\ndata: {}\n\n"));
           const heartbeat = setInterval(() => send(": ping\n\n"), heartbeatMs);
           const onAbort = () => {
             cleanup();
@@ -286,14 +306,20 @@ export function createInvalidationHub(options: InvalidationHubOptions = {}): Inv
     },
 
     webSocket(socket, socketOptions = {}) {
-      const unsubscribe = hub.subscribe((message) => {
-        if (socketOptions.filter && !socketOptions.filter(message)) return;
+      const sendFrame = (frame: unknown) => {
         try {
-          socket.send(JSON.stringify({ type: "invalidate", message }));
+          socket.send(JSON.stringify(frame));
         } catch {
           unsubscribe();
         }
-      });
+      };
+      const unsubscribe = hub.subscribe(
+        (message) => {
+          if (socketOptions.filter && !socketOptions.filter(message)) return;
+          sendFrame({ type: "invalidate", message });
+        },
+        () => sendFrame({ type: "reset" }),
+      );
       socket.addEventListener("close", unsubscribe);
       return unsubscribe;
     },
@@ -399,8 +425,9 @@ export function webSocketSource(url: string, options: WebSocketSourceOptions = {
         socket = (options.createWebSocket ?? ((target) => new WebSocket(target) as unknown as ClientWebSocketLike))(url);
         if (reconnecting) onReset();
         socket.addEventListener("message", (event) => {
-          // `{ type: "invalidate", message }` from hub.webSocket.
+          // `{ type: "invalidate", message }` or `{ type: "reset" }` from hub.webSocket.
           const frame = typeof event.data === "string" ? safeJson(event.data) : undefined;
+          if (frame?.type === "reset") onReset();
           const message = frame?.type === "invalidate" ? parseMessage(frame.message) : undefined;
           if (message) onMessage(message);
         });

@@ -213,32 +213,120 @@ test("Postgres LISTEN/NOTIFY carries messages between hubs", async () => {
   assert.throws(() => createPostgresInvalidationTransport(async () => [], { listen: async () => () => {} }, { channel: "bad-name;" }), /not a valid channel name/);
 });
 
-test("Postgres LISTEN/NOTIFY with a pg-style client: on('notification') and LISTEN", async () => {
-  const handlers = new Set();
-  const statements = [];
-  const listener = {
-    query: async (text) => { statements.push(text); },
-    on: (event, handler) => handlers.add(handler),
-    removeListener: (event, handler) => handlers.delete(handler),
+/** A pg Client as the transport sees it: events by name, the statements it ran, and end(). */
+function createFakePgClient() {
+  const handlers = { notification: new Set(), error: new Set(), end: new Set() };
+  return {
+    statements: [],
+    ended: false,
+    handlers,
+    query: async function (text) { this.statements.push(text); },
+    on(event, handler) { handlers[event].add(handler); },
+    removeListener(event, handler) { handlers[event].delete(handler); },
+    async end() { this.ended = true; },
+    notify(channel, payload) { for (const handler of handlers.notification) handler({ channel, payload }); },
+    drop() { for (const handler of handlers.error) handler(new Error("Connection terminated unexpectedly")); for (const handler of handlers.end) handler(); },
   };
+}
+
+test("Postgres LISTEN/NOTIFY with a pg-style client: on('notification') and LISTEN", async () => {
+  const listener = createFakePgClient();
   const sent = [];
   const transport = createPostgresInvalidationTransport(async (text, values) => { sent.push(values); return []; }, listener, { channel: "todos_changes" });
 
   const seen = [];
   const stop = transport.subscribe((message) => seen.push(message.action));
   await sleep(5);
-  assert.deepEqual(statements, ['LISTEN "todos_changes"']);
+  assert.deepEqual(listener.statements, ['LISTEN "todos_changes"']);
 
   await transport.publish({ id: "1", action: "renameTodo", invalidations: todos, at: 1 });
   assert.equal(sent[0][0], "todos_changes");
-  for (const handler of handlers) {
-    handler({ channel: "todos_changes", payload: sent[0][1] });
-    handler({ channel: "other", payload: sent[0][1] });
-  }
+  listener.notify("todos_changes", sent[0][1]);
+  listener.notify("other", sent[0][1]);
   assert.deepEqual(seen, ["renameTodo"]);
 
   stop();
   await sleep(5);
-  assert.deepEqual(statements, ['LISTEN "todos_changes"', 'UNLISTEN "todos_changes"']);
-  assert.equal(handlers.size, 0);
+  assert.deepEqual(listener.statements, ['LISTEN "todos_changes"', 'UNLISTEN "todos_changes"']);
+  assert.equal(listener.handlers.notification.size + listener.handlers.error.size + listener.handlers.end.size, 0);
+  assert.equal(listener.ended, false, "a client it was given is not closed");
+});
+
+test("a dropped LISTEN connection is replaced, and the hub tells its clients to refresh", async () => {
+  const clients = [];
+  let failNext = false;
+  const connect = async () => {
+    if (failNext) { failNext = false; throw new Error("ECONNREFUSED"); }
+    const client = createFakePgClient();
+    clients.push(client);
+    return client;
+  };
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    const hub = createInvalidationHub({ transport: createPostgresInvalidationTransport(async () => [], connect, { reconnectMs: 5 }) });
+    const seen = [];
+    let resets = 0;
+    hub.subscribe((message) => seen.push(message.action), () => { resets += 1; });
+    const response = hub.sseResponse(new Request("http://app.test/events"));
+    const reader = response.body.getReader();
+    await until(() => clients.length === 1 && clients[0].statements.length === 1, "LISTEN");
+
+    clients[0].notify("mutaflow_invalidations", JSON.stringify({ id: "1", action: "renameTodo", invalidations: todos, at: 1 }));
+    failNext = true; // the first reconnect fails too
+    clients[0].drop();
+    assert.equal(resets, 1, "a gap as soon as it drops");
+    await until(() => clients.length === 2 && clients[1].statements.length === 1, "a new connection");
+    assert.equal(resets, 2, "and again when it is back: messages sent meanwhile are lost");
+
+    clients[1].notify("mutaflow_invalidations", JSON.stringify({ id: "2", action: "deleteTodo", invalidations: todos, at: 2 }));
+    assert.deepEqual(seen, ["renameTodo", "deleteTodo"]);
+
+    let text = "";
+    while (!text.includes("event: reset")) text += new TextDecoder().decode((await reader.read()).value);
+    await reader.cancel();
+
+    hub.close();
+    await sleep(10);
+    assert.equal(clients[1].ended, true, "a connection it opened is closed");
+    await sleep(20);
+    assert.equal(clients.length, 2, "no reconnect after close");
+  } finally {
+    console.warn = warn;
+  }
+});
+
+test("a dropped pg Client that was passed in reports the gap and says how to reconnect", async () => {
+  const listener = createFakePgClient();
+  const errors = [];
+  const error = console.error;
+  console.error = (...args) => errors.push(args.join(" "));
+  try {
+    let gaps = 0;
+    createPostgresInvalidationTransport(async () => [], listener).subscribe(() => {}, () => { gaps += 1; });
+    await sleep(5);
+    listener.drop();
+    assert.equal(gaps, 1);
+    assert.match(errors.join(" "), /Pass a function that connects/);
+  } finally {
+    console.error = error;
+  }
+});
+
+test("WebSocket clients get a reset frame when the hub's transport lost messages", async () => {
+  let gap;
+  const transport = { publish() {}, subscribe(listener, onGap) { gap = onGap; return () => {}; } };
+  const hub = createInvalidationHub({ transport });
+  const frames = [];
+  hub.webSocket({ send: (text) => frames.push(JSON.parse(text)), addEventListener() {} });
+  gap();
+  assert.deepEqual(frames, [{ type: "reset" }]);
+
+  let resets = 0;
+  const listeners = [];
+  const socket = { addEventListener: (type, listener) => type === "message" && listeners.push(listener), close() {} };
+  const stop = webSocketSource("wss://app.test", { createWebSocket: () => socket }).listen(() => {}, () => { resets += 1; });
+  listeners[0]({ data: JSON.stringify({ type: "reset" }) });
+  assert.equal(resets, 1);
+  stop();
 });

@@ -28,8 +28,10 @@ export function listenWithPusher(channel: PusherChannelLike, refresh: () => void
 }
 
 // 3. Long-running servers: LISTEN/NOTIFY between instances, SSE to browsers.
-export async function createListeningHub() {
-  const listener = new pg.Client({ connectionString: process.env.DATABASE_URL });
-  await listener.connect();
-  return createInvalidationHub({ transport: createPostgresInvalidationTransport(pool, listener) });
-}
+// A function that connects: a dropped connection is replaced, and browsers get a reset.
+const listen = async () => {
+  const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  await client.connect();
+  return client;
+};
+export const listeningHub = createInvalidationHub({ transport: createPostgresInvalidationTransport(pool, listen) });

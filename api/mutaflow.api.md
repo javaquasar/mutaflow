@@ -1236,7 +1236,7 @@ type InvalidationHub = {
         id?: string;
         at?: number;
     }): Promise<void>;
-    subscribe(listener: (message: InvalidationMessage) => void): () => void;
+    subscribe(listener: (message: InvalidationMessage) => void, onReset?: () => void): () => void;
     sseResponse(request: Request, options?: SseOptions): Response;
     webSocket(socket: WebSocketLike, options?: {
         filter?: (message: InvalidationMessage) => boolean;
@@ -1278,7 +1278,7 @@ type InvalidationSubscriptionOptions = {
 };
 type InvalidationTransport = {
     publish(message: InvalidationMessage): void | Promise<void>;
-    subscribe(listener: (message: InvalidationMessage) => void): () => void;
+    subscribe(listener: (message: InvalidationMessage) => void, onGap?: () => void): () => void;
 };
 type PollOptions = {
     filter?: (message: InvalidationMessage) => boolean;
@@ -1394,22 +1394,22 @@ type PostgresClientLike = {
 }>);
 type PostgresInvalidationLogOptions = {
     tables?: PostgresTables;
+    maxAgeMs?: number;
 };
 type PostgresInvalidationTransportOptions = {
     channel?: string;
+    reconnectMs?: number;
 };
-type PostgresListenerLike = {
-    listen(channel: string, callback: (payload: string) => void): Promise<() => Promise<void> | void>;
-} | {
+type PostgresListenClient = {
     query(text: string): Promise<unknown>;
-    on(event: "notification", listener: (notification: {
-        channel: string;
-        payload?: string;
-    }) => void): unknown;
-    removeListener(event: "notification", listener: (notification: {
-        channel: string;
-        payload?: string;
-    }) => void): unknown;
+    on(event: "notification", listener: (notification: Notification) => void): unknown;
+    on(event: "error" | "end", listener: (error?: unknown) => void): unknown;
+    removeListener(event: "notification", listener: (notification: Notification) => void): unknown;
+    removeListener(event: "error" | "end", listener: (error?: unknown) => void): unknown;
+    end?(): Promise<unknown> | unknown;
+};
+type PostgresListenerLike = (() => Promise<PostgresListenClient>) | PostgresListenClient | {
+    listen(channel: string, callback: (payload: string) => void): Promise<() => Promise<void> | void>;
 };
 type PostgresSerializer = {
     stringify(value: unknown): string;

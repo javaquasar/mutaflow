@@ -232,3 +232,48 @@ if (POSTGRES_URL) {
     }
   });
 }
+
+if (POSTGRES_URL) {
+  test("on a real server, a LISTEN connection that is killed is replaced, with a reset", async () => {
+    const { default: pg } = await import("pg");
+    const { createInvalidationHub } = await import("../packages/mutaflow/dist/realtime.js");
+    const { createPostgresInvalidationTransport } = await import("../packages/mutaflow/dist/postgres.js");
+    const pool = new pg.Pool({ connectionString: POSTGRES_URL, max: 2 });
+    const channel = `it_reconnect_${run}`;
+    const opened = [];
+    const connect = async () => {
+      const client = new pg.Client({ connectionString: POSTGRES_URL });
+      client.on("error", () => {}); // the transport listens too; keep Node from throwing
+      await client.connect();
+      opened.push(client);
+      return client;
+    };
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+      const hub = createInvalidationHub({ transport: createPostgresInvalidationTransport(pool, connect, { channel, reconnectMs: 50 }) });
+      const seen = [];
+      let resets = 0;
+      hub.subscribe((message) => seen.push(message.action), () => { resets += 1; });
+      for (let i = 0; i < 100 && opened.length === 0; i += 1) await sleep(10);
+      await sleep(100);
+
+      // What a failover or an idle timeout does to the connection.
+      await pool.query("SELECT pg_terminate_backend($1)", [opened[0].processID]);
+      for (let i = 0; i < 200 && (opened.length < 2 || resets < 2); i += 1) await sleep(10);
+      assert.equal(opened.length, 2);
+      assert.equal(resets, 2, "when it dropped, and when it was back");
+
+      await sleep(50);
+      await hub.publish({ action: "renameTodo", invalidations: [{ kind: "tag", value: "todos" }] });
+      for (let i = 0; i < 100 && seen.length === 0; i += 1) await sleep(10);
+      assert.deepEqual(seen, ["renameTodo"]);
+      hub.close();
+      await sleep(50);
+    } finally {
+      console.warn = warn;
+      await Promise.all(opened.map((client) => client.end().catch(() => {})));
+      await pool.end();
+    }
+  });
+}

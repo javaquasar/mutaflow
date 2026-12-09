@@ -633,7 +633,7 @@ export const hub = createInvalidationHub({
 });
 ```
 
-Or without Redis, with Postgres LISTEN/NOTIFY: `createPostgresInvalidationTransport(pool, listenerClient)` from `mutaflow/postgres`, where `listenerClient` is one `pg.Client` kept open.
+Or without Redis, with Postgres LISTEN/NOTIFY: `createPostgresInvalidationTransport(pool, connect)` from `mutaflow/postgres`, where `connect` opens a `pg.Client`. When that connection drops, the transport opens a new one, and the hub sends browsers a `reset`, since messages sent meanwhile are lost.
 
 ### On Serverless Hosts
 
