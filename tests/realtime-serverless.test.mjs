@@ -1,7 +1,7 @@
 // Realtime beyond one long-running server: polling from a log (memory or
 // Postgres), WebSockets, Pusher and Ably channels, and Postgres LISTEN/NOTIFY
 // between instances.
-import test from "node:test";
+import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 
 import { PGlite } from "@electric-sql/pglite";
@@ -82,7 +82,7 @@ test("WebSocket: the hub sends JSON frames; the client reconnects and asks for a
   const hub = createInvalidationHub();
   const sockets = [];
   const createWebSocket = () => {
-    const listeners = { message: [], close: [] };
+    const listeners = { open: [], message: [], close: [] };
     // The server end of the same socket, as hub.webSocket sees it.
     const server = {
       send: (text) => listeners.message.forEach((listener) => listener({ data: text })),
@@ -346,4 +346,97 @@ test("a message over NOTIFY's 8000-byte limit is sent in parts that together inv
   assert.deepEqual(parts.flatMap((part) => part.invalidations), many);
   assert.deepEqual(splitForNotify({ ...message, invalidations: todos }), [JSON.stringify({ ...message, invalidations: todos })]);
   assert.throws(() => splitForNotify({ ...message, invalidations: [{ kind: "tag", value: "x".repeat(9000) }] }), /over the 7900-byte NOTIFY limit/);
+});
+
+describe("sources back off and share one poller", () => {
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  test("a WebSocket that keeps failing waits longer each time, and starts over once it opens", async () => {
+    const opened = [];
+    let accept = false;
+    const createWebSocket = () => {
+      const listeners = { open: [], message: [], close: [] };
+      opened.push(Date.now());
+      setTimeout(() => (accept ? listeners.open : listeners.close).forEach((listener) => listener()), 0);
+      return { addEventListener: (type, listener) => listeners[type].push(listener), close() {} };
+    };
+    const stop = webSocketSource("wss://app.test/ws", { createWebSocket, reconnectMs: 10, maxReconnectMs: 80 }).listen(() => {}, () => {});
+    await sleep(400);
+    stop();
+    const gaps = opened.slice(1).map((time, i) => time - opened[i]);
+    assert.ok(gaps.length >= 4 && gaps.length <= 8, `tries: ${gaps.length}`);
+    assert.ok(gaps[3] > gaps[0] * 2, `the waits grow: ${gaps}`);
+    assert.ok(Math.max(...gaps) < 80 * 1.2 + 30, `capped: ${gaps}`);
+  });
+
+  test("failed polls wait longer each time, and an answer brings the interval back", async () => {
+    const times = [];
+    let failing = true;
+    const fetch = async () => {
+      times.push(Date.now());
+      if (failing) return new Response("busy", { status: 503 });
+      return Response.json({ messages: [], cursor: "c", reset: false });
+    };
+    const stop = pollingSource("/poll", { intervalMs: 10, maxIntervalMs: 80, fetch, tabs: false }).listen(() => {}, () => {});
+    await sleep(350);
+    const failedGaps = times.slice(1).map((time, i) => time - times[i]);
+    assert.ok(failedGaps.length <= 8, `not every 10 ms: ${failedGaps.length} polls`);
+    failing = false;
+    await sleep(250);
+    const count = times.length;
+    await sleep(100);
+    stop();
+    assert.ok(times.length - count >= 5, `back to every 10 ms: ${times.length - count}`);
+  });
+
+  test("tabs of one browser make one request per interval, and all of them get the messages", async () => {
+    const { createMemoryLockManager } = await import("./helpers/web-locks.mjs");
+    const locks = createMemoryLockManager();
+    const channels = new Set();
+    const createChannel = (name) => {
+      const channel = {
+        listeners: [],
+        postMessage(data) { for (const other of channels) if (other !== channel && other.name === name) other.listeners.forEach((listener) => listener({ data: structuredClone(data) })); },
+        addEventListener(type, listener) { channel.listeners.push(listener); },
+        close() { channels.delete(channel); },
+        name,
+      };
+      channels.add(channel);
+      return channel;
+    };
+
+    const log = createMemoryInvalidationLog();
+    const hub = createInvalidationHub({ log });
+    let requests = 0;
+    const fetch = routeFetch((request) => { requests += 1; return hub.pollResponse(request); });
+    const received = [[], [], []];
+    const stops = received.map((messages) =>
+      pollingSource("/poll", { intervalMs: 20, fetch, tabs: { locks, createChannel } }).listen((message) => messages.push(message.action), () => {}),
+    );
+
+    await sleep(60);
+    await hub.publish({ action: "m-1", invalidations: todos });
+    await sleep(80);
+    assert.deepEqual(received, [["m-1"], ["m-1"], ["m-1"]]);
+    assert.ok(requests <= 8, `one poller, not three: ${requests} requests`);
+
+    // The polling tab closes: another one takes over and nothing is missed.
+    stops[0]();
+    await hub.publish({ action: "m-2", invalidations: todos });
+    await sleep(100);
+    assert.deepEqual(received.slice(1), [["m-1", "m-2"], ["m-1", "m-2"]]);
+    stops.slice(1).forEach((stop) => stop());
+  });
+});
+
+test("polling an empty memory log does not lose the first message", async () => {
+  const hub = createInvalidationHub({ log: createMemoryInvalidationLog() });
+  const seen = [];
+  const stop = pollingSource("/poll", { intervalMs: 10, fetch: routeFetch((request) => hub.pollResponse(request)), tabs: false })
+    .listen((message) => seen.push(message.action), () => seen.push("reset"));
+  await sleep(40);
+  await hub.publish({ action: "first", invalidations: todos });
+  await until(() => seen.length === 1, "the first message");
+  stop();
+  assert.deepEqual(seen, ["first"]);
 });

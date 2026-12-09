@@ -1221,7 +1221,7 @@ type ClientWebSocketLike = {
     addEventListener(type: "message", listener: (event: {
         data: unknown;
     }) => void): void;
-    addEventListener(type: "close", listener: () => void): void;
+    addEventListener(type: "open" | "close", listener: () => void): void;
     close(): void;
 };
 type EventSourceLike = {
@@ -1280,13 +1280,25 @@ type InvalidationTransport = {
     publish(message: InvalidationMessage): void | Promise<void>;
     subscribe(listener: (message: InvalidationMessage) => void, onGap?: () => void): () => void;
 };
+type PollChannelLike = {
+    postMessage(message: unknown): void;
+    addEventListener(type: "message", listener: (event: {
+        data: unknown;
+    }) => void): void;
+    close(): void;
+};
 type PollOptions = {
     filter?: (message: InvalidationMessage) => boolean;
     limit?: number;
 };
 type PollingSourceOptions = {
     intervalMs?: number;
+    maxIntervalMs?: number;
     fetch?: (url: string, init?: RequestInit) => Promise<Response>;
+    tabs?: boolean | {
+        locks?: LockManagerLike;
+        createChannel?: (name: string) => PollChannelLike;
+    };
 };
 type PusherChannelLike = {
     bind(event: string, callback: (data: unknown) => void): unknown;
@@ -1303,6 +1315,7 @@ type WebSocketLike = {
 type WebSocketSourceOptions = {
     createWebSocket?: (url: string) => ClientWebSocketLike;
     reconnectMs?: number;
+    maxReconnectMs?: number;
 };
 function ablySource(channel: AblyChannelLike): InvalidationSource;
 function createInvalidationHub(options?: InvalidationHubOptions): InvalidationHub;

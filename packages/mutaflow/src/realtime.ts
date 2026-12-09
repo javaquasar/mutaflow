@@ -1,4 +1,5 @@
-import type { InvalidateEntry, MutationEventStore } from "./types.js";
+import { defaultLockManager } from "./core/locks.js";
+import type { InvalidateEntry, LockManagerLike, MutationEventStore } from "./types.js";
 
 /**
  * Realtime invalidations: when a mutation succeeds on the server, the tags
@@ -158,9 +159,14 @@ export function createMemoryInvalidationLog(keep = 1000): InvalidationLog {
       }
     },
     read(after, limit) {
-      const newest = messages.at(-1)?.id ?? "";
+      // An empty log answers "start": before the first message it will keep.
+      const newest = messages.at(-1)?.id ?? START;
       if (!after) {
         return { messages: [], cursor: newest, reset: false };
+      }
+      if (after === START) {
+        const page = messages.slice(0, limit);
+        return { messages: page, cursor: page.at(-1)?.id ?? START, reset: dropped };
       }
 
       const index = messages.findIndex((message) => message.id === after);
@@ -174,6 +180,9 @@ export function createMemoryInvalidationLog(keep = 1000): InvalidationLog {
     },
   };
 }
+
+/** The cursor of an empty memory log. */
+const START = "start";
 
 /**
  * The server side: broadcasts the invalidations of mutations, and streams them
@@ -399,31 +408,50 @@ export function eventSourceSource(url: string, createEventSource?: (url: string)
 /** The part of a browser `WebSocket` the client uses. */
 export type ClientWebSocketLike = {
   addEventListener(type: "message", listener: (event: { data: unknown }) => void): void;
-  addEventListener(type: "close", listener: () => void): void;
+  addEventListener(type: "open" | "close", listener: () => void): void;
   close(): void;
 };
 
 export type WebSocketSourceOptions = {
   /** Default: `new WebSocket(url)`. */
   createWebSocket?: (url: string) => ClientWebSocketLike;
-  /** Wait before reconnecting after the socket closed. Default: 3000 ms. */
+  /**
+   * Wait before reconnecting after the socket closed: doubles after each
+   * failed try (with some jitter), up to `maxReconnectMs`, and starts over
+   * once a socket opens. Default: 1000 ms.
+   */
   reconnectMs?: number;
+  /** Default: 30 s. */
+  maxReconnectMs?: number;
 };
+
+/** A delay with ±20% jitter, so many clients do not come back in step. */
+function jitter(ms: number): number {
+  return Math.round(ms * (0.8 + Math.random() * 0.4));
+}
 
 /**
  * A WebSocket served with `hub.webSocket(socket)`. It reconnects when the
- * socket closes, and then reports a reset: messages sent meanwhile are lost.
+ * socket closes, waiting longer after each failed try, and then reports a
+ * reset: messages sent meanwhile are lost.
  */
 export function webSocketSource(url: string, options: WebSocketSourceOptions = {}): InvalidationSource {
+  const firstDelay = options.reconnectMs ?? 1000;
+  const maxDelay = options.maxReconnectMs ?? 30_000;
+
   return {
     listen(onMessage, onReset) {
       let stopped = false;
       let socket: ClientWebSocketLike | undefined;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let delay = firstDelay;
 
       const connect = (reconnecting: boolean) => {
         socket = (options.createWebSocket ?? ((target) => new WebSocket(target) as unknown as ClientWebSocketLike))(url);
         if (reconnecting) onReset();
+        socket.addEventListener("open", () => {
+          delay = firstDelay;
+        });
         socket.addEventListener("message", (event) => {
           // `{ type: "invalidate", message }` or `{ type: "reset" }` from hub.webSocket.
           const frame = typeof event.data === "string" ? safeJson(event.data) : undefined;
@@ -432,7 +460,9 @@ export function webSocketSource(url: string, options: WebSocketSourceOptions = {
           if (message) onMessage(message);
         });
         socket.addEventListener("close", () => {
-          if (!stopped) timer = setTimeout(() => connect(true), options.reconnectMs ?? 3000);
+          if (stopped) return;
+          timer = setTimeout(() => connect(true), jitter(delay));
+          delay = Math.min(delay * 2, maxDelay);
         });
       };
 
@@ -455,55 +485,121 @@ function safeJson(text: string): { type?: unknown; message?: unknown } | undefin
 }
 
 export type PollingSourceOptions = {
-  /** How often to ask. Default: 5000 ms. Polls pause while the page is hidden. */
+  /** How often to ask. Default: 5000 ms. */
   intervalMs?: number;
+  /** After failed polls the wait doubles (with jitter) up to this. Default: 60 s. */
+  maxIntervalMs?: number;
   /** Default: the global `fetch`, with cookies. */
   fetch?: (url: string, init?: RequestInit) => Promise<Response>;
+  /**
+   * One tab of the browser polls and passes the answers to the others, so N
+   * open tabs make one request per interval, not N. Needs Web Locks and
+   * BroadcastChannel; without them, or with `false`, every tab polls on its
+   * own and pauses while it is hidden. Default: true.
+   */
+  tabs?: boolean | { locks?: LockManagerLike; createChannel?: (name: string) => PollChannelLike };
 };
+
+/** The part of `BroadcastChannel` polling uses between tabs. */
+export type PollChannelLike = {
+  postMessage(message: unknown): void;
+  addEventListener(type: "message", listener: (event: { data: unknown }) => void): void;
+  close(): void;
+};
+
+type PollBroadcast = { type: "page"; messages: InvalidationMessage[]; cursor: string; reset: boolean; first: boolean };
 
 /**
  * Asks `hub.pollResponse` for new messages every `intervalMs`: works on any
  * host, serverless included, with a log such as `createPostgresInvalidationLog`.
- * The first answer only sets the cursor; failed polls are tried again later.
+ * The first answer only sets the cursor. Failed polls (offline, 5xx, 429)
+ * wait longer each time. One tab polls for all tabs of the browser.
  */
 export function pollingSource(url: string, options: PollingSourceOptions = {}): InvalidationSource {
+  const intervalMs = options.intervalMs ?? 5000;
+  const maxIntervalMs = options.maxIntervalMs ?? 60_000;
+
   return {
     listen(onMessage, onReset) {
       const doFetch = options.fetch ?? ((target: string, init?: RequestInit) => fetch(target, init));
+      const tabsOption = options.tabs ?? true;
+      const tabs = typeof tabsOption === "object" ? tabsOption : {};
+      const locks = tabsOption === false ? undefined : (tabs.locks ?? defaultLockManager());
+      const createChannel = tabs.createChannel
+        ?? (typeof BroadcastChannel === "function" ? (name: string) => new BroadcastChannel(name) as unknown as PollChannelLike : undefined);
+      const shared = Boolean(locks && createChannel && tabsOption !== false);
+      const name = `mutaflow:poll:${url}`;
+      const channel = shared ? createChannel!(name) : undefined;
+
       let cursor: string | undefined;
       let stopped = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let wake: (() => void) | undefined;
+      const controller = new AbortController();
       const hidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
 
-      const poll = async () => {
+      const apply = (page: { messages: InvalidationMessage[]; reset: boolean; cursor: string }, first: boolean) => {
         if (stopped) return;
-        if (!hidden()) {
-          try {
-            const target = cursor === undefined ? url : `${url}${url.includes("?") ? "&" : "?"}after=${encodeURIComponent(cursor)}`;
-            const response = await doFetch(target, {
-              credentials: "include",
-              headers: { accept: "application/json" },
-            });
-            if (response.ok) {
-              const page = (await response.json()) as InvalidationLogPage;
-              if (!stopped) {
-                if (page.reset && cursor !== undefined) onReset();
-                if (cursor !== undefined) page.messages.forEach((message) => onMessage(message));
-                cursor = page.cursor;
-              }
-            }
-          } catch {
-            // Offline or the server is down: try again at the next tick.
-          }
-        }
-
-        if (!stopped) timer = setTimeout(() => void poll(), options.intervalMs ?? 5000);
+        if (page.reset && !first) onReset();
+        if (!first) page.messages.forEach((message) => onMessage(message));
+        cursor = page.cursor;
       };
 
-      void poll();
+      // The tabs that do not poll take the answers of the one that does, and its cursor.
+      channel?.addEventListener("message", (event) => {
+        const data = event.data as PollBroadcast | undefined;
+        if (data?.type === "page") apply(data, data.first && cursor === undefined);
+      });
+
+      /** One request; true when it was answered. */
+      const pollOnce = async (): Promise<boolean> => {
+        try {
+          const target = cursor === undefined ? url : `${url}${url.includes("?") ? "&" : "?"}after=${encodeURIComponent(cursor)}`;
+          const response = await doFetch(target, { credentials: "include", headers: { accept: "application/json" } });
+          if (!response.ok) return false;
+          const page = (await response.json()) as InvalidationLogPage;
+          if (stopped) return true;
+          const first = cursor === undefined;
+          apply(page, first);
+          channel?.postMessage({ type: "page", messages: page.messages, cursor: page.cursor, reset: page.reset, first } satisfies PollBroadcast);
+          return true;
+        } catch {
+          return false; // Offline or the server is down.
+        }
+      };
+
+      const sleep = (ms: number) => new Promise<void>((resolve) => {
+        wake = resolve;
+        timer = setTimeout(resolve, ms);
+      });
+
+      /** Polls until stopped; `pauseWhenHidden` for a tab polling only for itself. */
+      const loop = async (pauseWhenHidden: boolean) => {
+        let wait = intervalMs;
+        while (!stopped) {
+          if (pauseWhenHidden && hidden()) {
+            await sleep(intervalMs);
+            continue;
+          }
+          const answered = await pollOnce();
+          wait = answered ? intervalMs : Math.min(wait * 2, maxIntervalMs);
+          if (!stopped) await sleep(answered ? wait : jitter(wait));
+        }
+      };
+
+      if (shared) {
+        // Whichever tab holds the lock polls; when it closes, the next one takes over.
+        locks!.request(name, { signal: controller.signal }, () => loop(false)).catch(() => {});
+      } else {
+        void loop(true);
+      }
+
       return () => {
         stopped = true;
         clearTimeout(timer);
+        wake?.();
+        controller.abort();
+        channel?.close();
       };
     },
   };
