@@ -13,15 +13,15 @@ export type DraftChange = Partial<Draft> & { id: string };
 export const events = createMutationEventStore();
 export const store = createResourceStore({ draft: { id: "d1", title: "", body: "" } as Draft });
 
-export function createSaveDraft(save: (change: DraftChange) => Promise<Draft>) {
+/** The flow, given how to save (tests pass their own, and shorter waits). */
+export function createSaveDraft(save: (change: DraftChange) => Promise<Draft>, wait = { delayMs: 800, maxWaitMs: 5_000 }) {
   return createFlow<DraftChange, Draft, Draft>({
     name: "saveDraft",
     action: (change) => save(change),
     coalesce: {
       key: (change) => change.id,
       merge: (earlier, later) => ({ ...earlier, ...later }), // later fields win
-      delayMs: 800,
-      maxWaitMs: 5_000,
+      ...wait,
     },
     optimistic: { target: "draft", apply: (draft, change) => ({ ...draft, ...change }) },
   });

@@ -1,76 +1,57 @@
 // The recipes and migration guides in docs/recipes and docs/migration: each
-// test runs what its page shows (examples/integrations/src/recipes and
-// src/migrate hold the typed versions).
+// test imports the typed example the page links to (examples/integrations/
+// src/recipes and src/migrate) and runs it, with a fake server.
 import test from "node:test";
 import assert from "node:assert/strict";
 
 import { QueryClient } from "@tanstack/query-core";
 
-import { actionFailure, createFlow, isMutationSkippedError, createMutationEventStore, createResourceStore, runFlow } from "../packages/mutaflow/dist/index.js";
+import { isMutationSkippedError, runFlow } from "../packages/mutaflow/dist/index.js";
 import { createMemoryOutboxStorage, createMutationOutbox } from "../packages/mutaflow/dist/outbox.js";
-import { defineMutation } from "../packages/mutaflow/dist/next.js";
-import { createMemoryIdempotencyStore, createMutationAction } from "../packages/mutaflow/dist/next/server.js";
-import { createNextSafeActionFlow, isNextSafeActionError } from "../packages/mutaflow/dist/next-safe-action.js";
-import { createQueryCacheStore, queryTarget } from "../packages/mutaflow/dist/query.js";
-import { createSagaRunner, defineSaga } from "../packages/mutaflow/dist/saga.js";
+import { isNextSafeActionError } from "../packages/mutaflow/dist/next-safe-action.js";
+import { createResourceStore } from "../packages/mutaflow/dist/index.js";
+import { loadExample } from "./helpers/load-example.mjs";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const deferred = () => { let resolve; let reject; const promise = new Promise((res, rej) => { resolve = res; reject = rej; }); return { promise, resolve, reject }; };
 
 test("file upload: the file shows at once, reports progress, and Cancel takes it out", async () => {
-  const store = createResourceStore({ uploads: [], progress: {} });
-  const setProgress = (id, fraction) => store.update("progress", (all = {}) => ({ ...all, [id]: fraction }));
-  const sendFile = (input, { signal, onProgress }) => new Promise((resolve, reject) => {
+  const { createUploadFlow, store, uploadsKey, progressKey } = await loadExample("recipes/upload.ts");
+  const send = (file, { signal, onProgress }) => new Promise((resolve, reject) => {
     let loaded = 0;
     const timer = setInterval(() => {
       loaded += 1;
       onProgress(loaded / 4);
-      if (loaded === 4) { clearInterval(timer); resolve({ url: `/files/${input.name}` }); }
+      if (loaded === 4) { clearInterval(timer); resolve({ url: `/files/${file.name}` }); }
     }, 5);
     signal.addEventListener("abort", () => { clearInterval(timer); reject(new DOMException("Upload cancelled", "AbortError")); }, { once: true });
   });
-  const uploadFile = createFlow({
-    name: "uploadFile",
-    concurrency: { mode: "drop", key: (input) => input.id },
-    action: async (input, { signal }) => ({ id: input.id, ...(await sendFile(input, { signal, onProgress: (fraction) => setProgress(input.id, fraction) })) }),
-    optimistic: {
-      target: "uploads",
-      apply: (uploads, input) => [...uploads, { id: input.id, name: input.name, pending: true }],
-      onSuccess: (uploads, result) => uploads.map((upload) => (upload.id === result.id ? { ...upload, url: result.url, pending: false } : upload)),
-    },
-  });
+  const uploadFile = createUploadFlow(send);
 
-  const done = runFlow(uploadFile, { id: "a", name: "cat.png" }, { store });
-  assert.deepEqual(store.get("uploads"), [{ id: "a", name: "cat.png", pending: true }]);
+  const done = runFlow(uploadFile, { id: "a", file: { name: "cat.png" } }, { store });
+  assert.deepEqual(store.get(uploadsKey), [{ id: "a", name: "cat.png", pending: true }]);
 
   const cancel = new AbortController();
-  const cancelled = runFlow(uploadFile, { id: "b", name: "dog.png" }, { store, signal: cancel.signal });
+  const cancelled = runFlow(uploadFile, { id: "b", file: { name: "dog.png" } }, { store, signal: cancel.signal });
   await sleep(12);
-  assert.ok(store.get("progress").b > 0, "progress arrives while uploading");
+  assert.ok(store.get(progressKey).b > 0, "progress arrives while uploading");
   cancel.abort();
 
   assert.equal((await cancelled).status, "cancelled");
   assert.equal((await done).status, "success");
-  assert.deepEqual(store.get("uploads"), [{ id: "a", name: "cat.png", pending: false, url: "/files/cat.png" }]);
-  assert.equal(store.get("progress").a, 1);
+  assert.deepEqual(store.get(uploadsKey), [{ id: "a", name: "cat.png", pending: false, url: "/files/cat.png" }]);
+  assert.equal(store.get(progressKey).a, 1);
 });
 
 test("infinite list: a change shows on the page that holds the item and survives the next page loading", async () => {
+  const { createInfiniteTodoFlows, todosKey: key } = await loadExample("recipes/infinite-list.ts");
   const queryClient = new QueryClient();
-  const key = ["todos", "infinite"];
   queryClient.setQueryData(key, { pages: [{ items: [{ id: "1", title: "Milk" }] }, { items: [{ id: "2", title: "Eggs" }] }], pageParams: [0, 1] });
-  const store = createQueryCacheStore(queryClient);
-  const mapItems = (data, change) => data && { ...data, pages: data.pages.map((page, index) => ({ ...page, items: change(page.items, index) })) };
   const server = deferred();
-  const renameTodo = createFlow({
-    name: "renameTodo",
-    action: () => server.promise,
-    optimistic: { target: queryTarget(key), apply: (data, input) => mapItems(data, (items) => items.map((todo) => (todo.id === input.id ? { ...todo, title: input.title } : todo))) },
-  });
-  const createTodo = createFlow({
-    name: "createTodo",
-    action: async (input) => input,
-    optimistic: { target: queryTarget(key), apply: (data, input) => mapItems(data, (items, index) => (index === 0 ? [input, ...items] : items)) },
+  const { store, renameTodo, createTodo } = createInfiniteTodoFlows(queryClient, {
+    rename: () => server.promise,
+    create: async (input) => input,
+    remove: async () => {},
   });
 
   const run = runFlow(renameTodo, { id: "2", title: "Free-range eggs" }, { store });
@@ -90,20 +71,14 @@ test("infinite list: a change shows on the page that holds the item and survives
 });
 
 test("autosave: many keystrokes are one request; offline they are one outbox entry", async () => {
+  const { createSaveDraft, store, events } = await loadExample("recipes/autosave.ts");
   const saved = [];
   let online = true;
-  const store = createResourceStore({ draft: { id: "d1", title: "", body: "" } });
-  const events = createMutationEventStore();
-  const saveDraft = createFlow({
-    name: "saveDraft",
-    action: async (change) => {
-      if (!online) throw new TypeError("Failed to fetch");
-      saved.push(change);
-      return change;
-    },
-    coalesce: { key: (change) => change.id, merge: (earlier, later) => ({ ...earlier, ...later }), delayMs: 30, maxWaitMs: 500 },
-    optimistic: { target: "draft", apply: (draft, change) => ({ ...draft, ...change }) },
-  });
+  const saveDraft = createSaveDraft(async (change) => {
+    if (!online) throw new TypeError("Failed to fetch");
+    saved.push(change);
+    return change;
+  }, { delayMs: 30, maxWaitMs: 500 });
   const outbox = createMutationOutbox({ storage: createMemoryOutboxStorage(), flows: [saveDraft], events, store });
 
   const runs = ["H", "He", "Hel", "Hell", "Hello"].map((body, index) => runFlow(saveDraft, { id: "d1", body, ...(index === 0 ? { title: "Greeting" } : {}) }, { store, events, outbox }));
@@ -123,7 +98,8 @@ test("autosave: many keystrokes are one request; offline they are one outbox ent
   assert.deepEqual(saved.at(-1), { id: "d1", body: "Hello world" });
 });
 
-function createPayment() {
+async function createPayment() {
+  const { createPayAction, createPayFlow } = await loadExample("recipes/payment.ts");
   const log = [];
   let charges = 0;
   const gateway = {
@@ -141,42 +117,16 @@ function createPayment() {
     async release(orderId) { log.push(`release ${orderId}`); },
     async markPaid(orderId) { if (this.failConfirm) throw new Error("db down"); log.push(`paid ${orderId}`); },
   };
-  const saga = defineSaga({
-    name: "pay",
-    steps: [
-      { name: "reserve", run: ({ input }) => orders.reserve(input.orderId), compensate: ({ input }) => orders.release(input.orderId) },
-      {
-        name: "charge",
-        run: async ({ input }) => {
-          const charge = await gateway.charge(input.amountCents, input.mutationId);
-          return "declined" in charge ? actionFailure({ code: "card_declined", message: charge.declined }) : charge.id;
-        },
-        compensate: ({ results }) => gateway.refund(results.charge),
-      },
-      { name: "confirm", run: async ({ input, results }) => { await orders.markPaid(input.orderId, results.charge); return { orderId: input.orderId, chargeId: results.charge }; } },
-    ],
-  });
-  const runCheckout = createSagaRunner(saga);
-  const payAction = createMutationAction(
-    defineMutation({ name: "pay" }),
-    async (input, context) => runCheckout({ ...input, mutationId: context.mutationId }, { mutationId: context.mutationId }),
-    { revalidateTag: () => {} },
-    { idempotency: { store: createMemoryIdempotencyStore() } },
-  );
-  return { log, gateway, orders, payAction, charges: () => charges };
+  return { log, gateway, orders, payAction: createPayAction(gateway, orders), createPayFlow, charges: () => charges };
 }
 
 test("payment: a lost answer is retried with the same mutation id and charges once; a double click is dropped", async () => {
-  const { log, payAction, charges } = createPayment();
+  const { log, payAction, createPayFlow, charges } = await createPayment();
   let lose = true;
-  const payFlow = createFlow({
-    name: "pay",
-    action: async (input, context) => {
-      const answer = await payAction(input, { mutationId: context.mutationId, flowId: context.flowId, attempt: context.attempt });
-      if (lose) { lose = false; throw new TypeError("Failed to fetch"); } // the answer is lost on the way back
-      return answer;
-    },
-    concurrency: { mode: "drop", key: (input) => input.orderId, tabs: true },
+  const payFlow = createPayFlow(async (input, context) => {
+    const answer = await payAction(input, context);
+    if (lose) { lose = false; throw new TypeError("Failed to fetch"); } // the answer is lost on the way back
+    return answer;
   });
 
   const [first, second] = await Promise.all([
@@ -193,7 +143,7 @@ test("payment: a lost answer is retried with the same mutation id and charges on
 });
 
 test("payment: a declined card releases the order; a failure after the charge refunds it", async () => {
-  const { log, orders, payAction } = createPayment();
+  const { log, orders, payAction } = await createPayment();
   const declined = await payAction({ orderId: "o2", amountCents: 666 }, { mutationId: "m-2", flowId: "f", attempt: 1 });
   assert.equal(declined.code, "card_declined");
   assert.deepEqual(log, ["reserve o2", "release o2"]);
@@ -206,16 +156,10 @@ test("payment: a declined card releases the order; a failure after the charge re
 });
 
 test("from TanStack useMutation: a failed change rolls back alone, not the snapshot of the whole list", async () => {
-  const queryClient = new QueryClient();
+  const { createToggleTodo, queryClient, store } = await loadExample("migrate/from-tanstack-mutation.tsx");
   queryClient.setQueryData(["todos"], [{ id: "1", done: false }, { id: "2", done: false }]);
-  const store = createQueryCacheStore(queryClient);
   const answers = { 1: deferred(), 2: deferred() };
-  const toggleTodo = createFlow({
-    name: "toggleTodo",
-    action: (input) => answers[input.id].promise,
-    concurrency: { mode: "latest", key: (input) => input.id },
-    optimistic: { target: queryTarget(["todos"]), apply: (todos = [], input) => todos.map((todo) => (todo.id === input.id ? { ...todo, done: input.done } : todo)) },
-  });
+  const toggleTodo = createToggleTodo((input) => answers[input.id].promise);
 
   const first = runFlow(toggleTodo, { id: "1", done: true }, { store });
   const second = runFlow(toggleTodo, { id: "2", done: true }, { store });
@@ -229,13 +173,10 @@ test("from TanStack useMutation: a failed change rolls back alone, not the snaps
 });
 
 test("from next-safe-action: the action stays, its errors become NextSafeActionError", async () => {
+  const { wrapSafeAction } = await loadExample("migrate/from-next-safe-action.ts");
   const store = createResourceStore({ todos: [{ id: "1", title: "Milk" }] });
   const safeAction = async (input) => (input.title ? { data: { id: input.id, title: input.title } } : { validationErrors: { title: { _errors: ["Required"] } } });
-  const renameTodo = createNextSafeActionFlow({
-    name: "renameTodo",
-    action: safeAction,
-    optimistic: { target: "todos", apply: (todos, input) => todos.map((todo) => (todo.id === input.id ? { ...todo, title: input.title } : todo)) },
-  });
+  const renameTodo = wrapSafeAction(safeAction);
 
   const ok = await runFlow(renameTodo, { id: "1", title: "Oat milk" }, { store });
   assert.deepEqual(ok.data, { id: "1", title: "Oat milk" });
@@ -244,4 +185,11 @@ test("from next-safe-action: the action stays, its errors become NextSafeActionE
   assert.equal(invalid.status, "error");
   assert.ok(isNextSafeActionError(invalid.error));
   assert.equal(store.get("todos")[0].title, "Oat milk", "rolled back to the confirmed title");
+});
+
+test("from next-safe-action, step 2: the createMutationAction version answers a retry from the store", async () => {
+  const { renameTodoFlow } = await loadExample("migrate/from-next-safe-action.ts");
+  const first = await runFlow(renameTodoFlow, { id: "1", title: "Oat milk" }, { mutationId: "m-1" });
+  const again = await runFlow(renameTodoFlow, { id: "1", title: "Oat milk" }, { mutationId: "m-1" });
+  assert.deepEqual([first.data, again.data], [{ id: "1", title: "Oat milk" }, { id: "1", title: "Oat milk" }]);
 });

@@ -35,22 +35,28 @@ export function sendFile(
   });
 }
 
-type UploadInput = { id: string; file: File };
+export type UploadInput = { id: string; file: Pick<File, "name"> & Blob };
+type Send = (file: Blob, options: { signal: AbortSignal; mutationId: string; onProgress: (fraction: number) => void }) => Promise<{ url: string }>;
 
-export const uploadFile = createFlow({
-  name: "uploadFile",
-  // Several files at once; a second upload of the same id is dropped.
-  concurrency: { mode: "drop", key: (input: UploadInput) => input.id },
-  action: async (input: UploadInput, { signal, mutationId }) => {
-    const { url } = await sendFile("/api/uploads", input.file, { signal, mutationId, onProgress: (fraction) => setProgress(input.id, fraction) });
-    return { id: input.id, url };
-  },
-  optimistic: {
-    target: uploadsKey,
-    apply: (uploads: Upload[], input: UploadInput): Upload[] => [...uploads, { id: input.id, name: input.file.name, pending: true }],
-    onSuccess: (uploads: Upload[], result: { id: string; url: string }) => uploads.map((upload) => (upload.id === result.id ? { ...upload, url: result.url, pending: false } : upload)),
-  },
-});
+/** The flow, given how to send a file (tests pass their own). */
+export function createUploadFlow(send: Send) {
+  return createFlow({
+    name: "uploadFile",
+    // Several files at once; a second upload of the same id is dropped.
+    concurrency: { mode: "drop", key: (input: UploadInput) => input.id },
+    action: async (input: UploadInput, { signal, mutationId }) => {
+      const { url } = await send(input.file, { signal, mutationId, onProgress: (fraction) => setProgress(input.id, fraction) });
+      return { id: input.id, url };
+    },
+    optimistic: {
+      target: uploadsKey,
+      apply: (uploads: Upload[], input: UploadInput): Upload[] => [...uploads, { id: input.id, name: input.file.name, pending: true }],
+      onSuccess: (uploads: Upload[], result: { id: string; url: string }) => uploads.map((upload) => (upload.id === result.id ? { ...upload, url: result.url, pending: false } : upload)),
+    },
+  });
+}
+
+export const uploadFile = createUploadFlow((file, options) => sendFile("/api/uploads", file, options));
 
 // In a component:
 //   const upload = useFlow(uploadFile, { store, retries: 1 });

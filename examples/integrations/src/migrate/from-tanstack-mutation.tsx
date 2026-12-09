@@ -32,16 +32,20 @@ export const store = createQueryCacheStore(queryClient);
 export const events = createMutationEventStore();
 invalidateQueriesOnSuccess(events, queryClient); // onSettled: invalidates the flow's tags
 
-export const toggleTodo = createFlow({
-  name: "toggleTodo",
-  action: toggleTodoAction,
-  concurrency: { mode: "latest", key: (input: { id: string; done: boolean }) => input.id },
-  optimistic: {
-    target: queryTarget(["todos"]),
-    apply: (todos: Todo[] = [], input: { id: string; done: boolean }) => todos.map((todo) => (todo.id === input.id ? { ...todo, done: input.done } : todo)),
-  },
-  invalidate: [{ kind: "tag", value: "todos" }],
-});
+export function createToggleTodo(action: (input: { id: string; done: boolean }) => Promise<Todo>) {
+  return createFlow({
+    name: "toggleTodo",
+    action,
+    concurrency: { mode: "latest", key: (input: { id: string; done: boolean }) => input.id },
+    optimistic: {
+      target: queryTarget(["todos"]),
+      apply: (todos: Todo[] = [], input: { id: string; done: boolean }) => todos.map((todo) => (todo.id === input.id ? { ...todo, done: input.done } : todo)),
+    },
+    invalidate: [{ kind: "tag", value: "todos" }],
+  });
+}
+
+export const toggleTodo = createToggleTodo(toggleTodoAction);
 
 export function TodoRow({ todo }: { todo: Todo }) {
   useQuery({ queryKey: ["todos"], queryFn: fetchTodos });

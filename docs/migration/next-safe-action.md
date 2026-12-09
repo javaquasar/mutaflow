@@ -45,4 +45,4 @@ export const renameTodoAction = createMutationAction(renameTodo, (input) => db.r
 export const renameTodoFlow = renameTodo.client(renameTodoAction); // "use client"
 ```
 
-Move actions one at a time; both kinds work side by side. The full example is [examples/integrations/src/migrate/from-next-safe-action.ts](../../examples/integrations/src/migrate/from-next-safe-action.ts).
+Move actions one at a time; both kinds work side by side. The full example is [examples/integrations/src/migrate/from-next-safe-action.ts](../../examples/integrations/src/migrate/from-next-safe-action.ts); `tests/recipes.test.mjs` runs it.

@@ -55,4 +55,4 @@ What changes for users:
 - **Retries are safe** with a server that keeps mutation ids (`createMutationAction` with `idempotency`).
 - **Offline**, add an outbox and the change stays on screen until it is sent.
 
-Migrate one mutation at a time: flows and `useMutation` share the same `QueryClient`. The full example is [examples/integrations/src/migrate/from-tanstack-mutation.tsx](../../examples/integrations/src/migrate/from-tanstack-mutation.tsx).
+Migrate one mutation at a time: flows and `useMutation` share the same `QueryClient`. The full example is [examples/integrations/src/migrate/from-tanstack-mutation.tsx](../../examples/integrations/src/migrate/from-tanstack-mutation.tsx); `tests/recipes.test.mjs` runs it.
