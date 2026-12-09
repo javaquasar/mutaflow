@@ -62,6 +62,12 @@ jobs:
       - name: Package exports resolve
         run: npm run check:exports
 
+      # What apps import, bundled and minified: each must stay within its
+      # gzip budget in scripts/bundle-budget.json, and leave out the code it
+      # does not import. Run `npm run size -- --update` after a deliberate change.
+      - name: Bundle size
+        run: npm run size
+
   redis:
     name: Redis idempotency store against Redis ${{ matrix.redis }}
     runs-on: ubuntu-latest

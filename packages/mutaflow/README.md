@@ -844,6 +844,22 @@ function Todos() {
 - By default a tag refreshes the query key it splits into at dots (`"todos.byId.t1"` → `["todos", "byId", "t1"]`), which TanStack Query matches as a prefix; SWR revalidates the key equal to the tag. Pass `queryKey(entry)` or `key(entry)` to map them yourself. Paths are skipped.
 - Both stores work with `useResource`, the outbox (queued changes stay in the cache until sent) and `useMutationState`. The modules do not import TanStack Query; `mutaflow/swr` needs `swr` 2.
 
+## Bundle Size
+
+The packages are ESM with `sideEffects: false`, and each feature is its own module, so an app pays only for what it imports. Measured minified and gzipped, with React as a peer:
+
+| Import | gzip |
+|---|---|
+| `createFlow`, `runFlow` | 5.5 kB |
+| `useFlow`, `createResourceStore`, `useResource` | 6.7 kB |
+| `useOptimisticFlow` | 6.3 kB |
+| `defineMutation`, `createServerActionAdapter` (`mutaflow/next`) | 1.6 kB |
+| `createMutationOutbox`, IndexedDB storage | 7.2 kB |
+| `createQueryCacheStore` (`mutaflow/query`) | 1.4 kB |
+| everything in `mutaflow` | 9.9 kB |
+
+CI bundles each of these and fails when one grows past its budget (`scripts/bundle-budget.json`) or pulls in a module it does not import, such as record and replay or three-way merge. Run `npm run size` to see the numbers.
+
 ## Why Mutaflow
 
 Mutaflow is aimed at teams that like Server Actions but do not want mutation logic to dissolve into ad hoc glue code.

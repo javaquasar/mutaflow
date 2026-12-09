@@ -1,0 +1,10 @@
+{
+  "core: createFlow + runFlow": 6300,
+  "react: useFlow + createResourceStore + useResource": 7600,
+  "react: useOptimisticFlow": 7100,
+  "next: defineMutation + server action adapter": 1800,
+  "outbox: createMutationOutbox + IndexedDB": 8100,
+  "query: createQueryCacheStore": 1700,
+  "devtools: MutationDevtoolsPanel": 5400,
+  "everything in mutaflow": 11200
+}
