@@ -18,6 +18,8 @@ Mutaflow helps with the layer after an action already exists:
 npm install mutaflow
 ```
 
+On the server it needs Node.js 24 or later. In the browser and in React Native it needs nothing beyond what React 19 needs.
+
 ## Quick Start
 
 Declare the cache effects of a mutation once, in a module shared by the server and the client:

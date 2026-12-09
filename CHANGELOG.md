@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Changed
 
 - **`defineMutation` is stable**, and with it `Mutation`, `createMutationAction` and `createMutationHandler`. It was experimental since 0.3 and has not changed in a breaking way since 0.4. Nothing changes in the code.
+- **Node.js 24 or later.** The packages declare `engines.node` `>=24`, and CI tests Node 24 only (it tested 20, 22 and 24). Node 24 is the active LTS line; Node 20 reached its end of life in April 2026, and Node 22 gets only maintenance fixes until April 2027. This affects only the server side (Next.js, the HTTP handler, the Redis and Postgres stores); in the browser and in React Native nothing changes.
 
 ## 0.7.0
 

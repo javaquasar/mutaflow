@@ -390,8 +390,7 @@ describe("sources back off and share one poller", () => {
   });
 
   test("tabs of one browser make one request per interval, and all of them get the messages", async () => {
-    const { createMemoryLockManager } = await import("./helpers/web-locks.mjs");
-    const locks = createMemoryLockManager();
+    const locks = navigator.locks; // Node's Web Locks: the tabs here share one process, like tabs share a browser
     const channels = new Set();
     const createChannel = (name) => {
       const channel = {
