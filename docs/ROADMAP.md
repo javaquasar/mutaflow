@@ -6,7 +6,7 @@ Where Mutaflow goes next. Everything this page planned up to 0.7 has shipped (se
 
 1.0 freezes the stable APIs and wire protocol version 1 under the rules in [STABILITY.md](STABILITY.md): after it, a stable API breaks only in a major release. So whatever should change before that has to change in 0.8.
 
-### 0.8: the last breaking minor before 1.0
+### 0.8: the last breaking minor before 1.0 (released)
 
 - **Stabilize `defineMutation`.** It has been experimental since 0.3 and has had no breaking change since 0.4 (three minor releases). It and `Mutation` become stable, together with `createMutationAction` and `createMutationHandler`, which take it.
 - **Review the public API** ([API-REVIEW-1.0.md](API-REVIEW-1.0.md), all eight proposals accepted and done): internals exported by accident, two names for one thing, options that only mutaflow's own modules pass. Each accepted change is a deprecation in 0.8 (`@deprecated since 0.8: use ...`, checked by `npm run api:check`), so apps get one release to move, and a removal in 1.0.
@@ -36,5 +36,6 @@ Where Mutaflow goes next. Everything this page planned up to 0.7 has shipped (se
 | 0.5 | Redis idempotency store, public API reports checked in CI |
 | 0.6 | Offline outbox, tab sync, conflicts and three-way merge, optimistic layers, temporary ids, coalescing and batching, server guards, sagas, realtime invalidation over SSE, fault injection, record and replay, cache coverage, the ESLint plugin, the documentation site and its live demo |
 | 0.7 | Queued changes stay on screen, TanStack Query and SWR stores, Postgres stores, realtime on serverless hosts, React Native, the devtools overlay, recipes and migration guides, stability tiers, deprecations and protocol version 1, bundle budgets |
+| 0.8 | `defineMutation` stable, the API review for 1.0 (deprecations listed in [Migrating to 1.0](migration/to-1.0.md)), Node.js 24 |
 
 The [changelog](../CHANGELOG.md) has the details of each release.

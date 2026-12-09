@@ -4,10 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
-The public API as 1.0 will freeze it: every change from the [API review](docs/API-REVIEW-1.0.md) is in, and what 1.0 removes is deprecated. [Migrating to 1.0](docs/migration/to-1.0.md) lists each deprecated API and what replaces it.
+## 0.8.0
+
+The last minor release before 1.0, and the public API as 1.0 will freeze it: `defineMutation` is stable, every change from the [API review](docs/API-REVIEW-1.0.md) is in, and what 1.0 removes is deprecated. [Migrating to 1.0](docs/migration/to-1.0.md) lists each deprecated API and what replaces it.
+
+All four packages are released at 0.8.0. `@mutaflow/eslint-plugin` changes only in requiring Node.js 24.
 
 ### Upgrading from 0.7
 
+- Update `mutaflow`, `@mutaflow/devtools` and `@mutaflow/testkit` together: devtools and testkit 0.8.0 require `mutaflow` ^0.8.0.
 - `optimistic.insert`, `update`, `remove` and `replace` no longer take the unused third type argument `TResult`. Only a call that passed all three type arguments by hand needs a change: pass the first two.
 - The server side needs Node.js 24 or later (below).
 
