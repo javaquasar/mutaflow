@@ -40,7 +40,7 @@
   },
   "peerDependencies": {
     "mutaflow": "^1.0.0-rc.0",
-    "react": ">=19.0.0"
+    "react": "^19.0.0"
   },
   "devDependencies": {
     "mutaflow": "file:../mutaflow"

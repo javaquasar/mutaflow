@@ -20,9 +20,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Node 24, the LTS line the packages require (engines.node). A newer
-        # line goes here when it becomes LTS.
-        node: [24.x]
+        # The LTS lines: 24, the oldest the packages support (engines.node),
+        # and 26. A newer line goes here when it becomes LTS.
+        node: [24.x, 26.x]
     steps:
       - uses: actions/checkout@v7
 
@@ -35,6 +35,53 @@ jobs:
 
       - name: Typecheck
         run: npm run typecheck
+
+      # The tests of npm test, with coverage of packages/*/src: under the
+      # thresholds in scripts/coverage.mjs, the job fails.
+      - name: Build and test, with coverage
+        run: npm run test:coverage
+
+  typescript-next:
+    name: Typecheck with TypeScript ${{ matrix.typescript }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The version in package-lock.json is checked by the test job; this is
+        # the next major line, which users may already have.
+        typescript: ["7"]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: npm
+
+      - run: npm ci
+      - run: npm install --no-save typescript@${{ matrix.typescript }}
+
+      # The packages, their declaration files, the type tests and the examples.
+      - name: Typecheck
+        run: npm run typecheck
+
+  minimum-versions:
+    name: Tests on the oldest supported React, SWR and ESLint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: npm
+
+      - run: npm ci
+
+      # The lowest versions the peerDependencies allow. Keep them in step with
+      # packages/*/package.json when a range changes.
+      - name: Install the oldest supported versions
+        run: npm install --no-save react@19.0.0 react-dom@19.0.0 swr@2.3.0 eslint@9.0.0
 
       - name: Build and test
         run: npm test

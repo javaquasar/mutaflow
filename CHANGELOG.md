@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ## 1.0.0-rc.0
 
-The first release candidate of 1.0, published under the `next` dist-tag: `npm install mutaflow@next`. It removes the APIs that 0.8 deprecated and fixes the two bugs below; nothing else changes. 1.0.0 follows when it has been used in real apps and nothing in the stable API needs to change ([roadmap](docs/ROADMAP.md)).
+The first release candidate of 1.0, published under the `next` dist-tag: `npm install mutaflow@next`. It removes the APIs that 0.8 deprecated, fixes the bugs below and sets upper bounds on the peer dependencies. 1.0.0 follows when it has been used in real apps and nothing in the stable API needs to change ([roadmap](docs/ROADMAP.md)).
 
 All four packages are released at 1.0.0-rc.0; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0-rc.0`.
 
@@ -14,6 +14,12 @@ All four packages are released at 1.0.0-rc.0; `@mutaflow/devtools` and `@mutaflo
 
 - A run queued behind another with the same `concurrency` key started as soon as the one before it had an answer, before that answer was part of the confirmed state. Its action could read the old state, such as an old version, and the server refused it as a conflict nobody made. The next run now starts once the result is confirmed.
 - The devtools timeline showed `duration: pending` for a finished run when its last two events had the same timestamp.
+- `createSwrStore`: before `useSwrStore` connected it to an `SWRConfig` (on the first render), an optimistic update was applied twice and the confirmed value took the optimistic one, so a toggle showed the old state.
+- `createTabSync`: a message on the channel with `type: "event"` and no event, from another script or another version, threw in the message handler. Messages without the fields of a run are now ignored.
+
+### Changed
+
+- Peer dependencies have upper bounds: `react` `^19.0.0` (was `>=19.0.0`), `swr` `^2.3.0` (was `>=2.0.0`; 2.3.0 is the first SWR that supports React 19) and, for `@mutaflow/eslint-plugin`, `eslint` `^9.0.0 || ^10.0.0` (was `>=9`). CI runs the tests on the oldest of each, on Node 24 and 26, and type-checks with TypeScript 7.
 
 ### Removed
 

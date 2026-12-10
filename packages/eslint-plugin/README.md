@@ -9,7 +9,7 @@ npm install -D @mutaflow/eslint-plugin
 ```
 
 ```js
-// eslint.config.js (flat config, ESLint 9 or later)
+// eslint.config.js (flat config, ESLint 9 or 10)
 import mutaflow from "@mutaflow/eslint-plugin";
 import tsParser from "@typescript-eslint/parser";
 
