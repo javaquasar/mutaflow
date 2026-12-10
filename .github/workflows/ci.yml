@@ -59,7 +59,9 @@ jobs:
           cache: npm
 
       - run: npm ci
-      - run: npm install --no-save typescript@${{ matrix.typescript }}
+      # typescript-eslint caps its TypeScript peer below the next major; lint is
+      # not run here, so the cap does not apply.
+      - run: npm install --no-save --legacy-peer-deps typescript@${{ matrix.typescript }}
 
       # The packages, their declaration files, the type tests and the examples.
       - name: Typecheck

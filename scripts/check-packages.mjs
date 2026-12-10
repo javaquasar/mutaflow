@@ -10,7 +10,7 @@
 // Run by CI and by the release workflow before publishing.
 //
 //   npm run build && node scripts/check-packages.mjs
-import { execFileSync, execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -25,16 +25,17 @@ const PLACEHOLDER_WORDS = /\b(prototype|todo|tbd|lorem|wip)\b/i;
 const problems = [];
 const fail = (message) => problems.push(message);
 
+// npm's own script, run by this Node with no shell between: npm_execpath when
+// an npm script started this one, else where Node's installers put it.
+const npmCli = process.env.npm_execpath?.endsWith(".js")
+  ? process.env.npm_execpath
+  : process.platform === "win32"
+    ? path.join(path.dirname(process.execPath), "node_modules/npm/bin/npm-cli.js")
+    : null;
+
 function npm(args, cwd) {
-  // npm is a .cmd script on Windows, which only a shell can start; the
-  // arguments are paths and fixed flags from this script.
-  return process.platform === "win32"
-    ? execSync(`npm ${args.map((arg) => (/[\s"]/.test(arg) ? `"${arg}"` : arg)).join(" ")}`, {
-        cwd,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-      })
-    : execFileSync("npm", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const options = { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] };
+  return npmCli ? execFileSync(process.execPath, [npmCli, ...args], options) : execFileSync("npm", args, options);
 }
 
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
@@ -60,7 +61,7 @@ for (const { dir, json } of manifests) {
   if (!json.files?.includes("dist") || !json.files?.includes("src"))
     fail(`${name}: "files" must hold dist and src (the source maps point to src)`);
   if (json.sideEffects !== false) fail(`${name}: sideEffects is not false`);
-  if (!new RegExp(`^## ${json.version.replace(/[.]/g, "\\.")}\\s*$`, "m").test(changelog))
+  if (!new RegExp(`^## ${json.version.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}\\s*$`, "m").test(changelog))
     fail(`${name}: CHANGELOG.md has no "## ${json.version}" section`);
   const readme = readFileSync(path.join(root, dir, "README.md"), "utf8");
   if (!readme.startsWith(`# ${name}`)) fail(`${name}: README.md does not start with "# ${name}"`);

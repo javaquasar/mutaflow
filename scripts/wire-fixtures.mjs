@@ -7,7 +7,7 @@
 //
 // Run it once per release whose formats are new, before publishing it:
 //   npm run build && node scripts/wire-fixtures.mjs
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { PGlite } from "@electric-sql/pglite";
@@ -41,12 +41,9 @@ const root = path.join(import.meta.dirname, "..");
 const { version } = JSON.parse(readFileSync(path.join(root, "packages/mutaflow/package.json"), "utf8"));
 const target = path.join(root, "tests/fixtures/wire", `${version}.json`);
 
-if (existsSync(target) && !process.argv.includes("--force")) {
-  console.error(
-    `${path.relative(root, target)} exists. What a published version wrote does not change; pass --force only before it is published.`,
-  );
-  process.exit(1);
-}
+const force = process.argv.includes("--force");
+const exists = () =>
+  `${path.relative(root, target)} exists. What a published version wrote does not change; pass --force only before it is published.`;
 
 const offline = () => new TypeError("Failed to fetch");
 const todos = [{ kind: "tag", value: "todos" }];
@@ -253,6 +250,14 @@ const fixture = {
 };
 
 mkdirSync(path.dirname(target), { recursive: true });
-writeFileSync(target, `${JSON.stringify(fixture, null, 2)}\n`);
+try {
+  // "wx" fails if the file is there, so no check can go stale before the write.
+  writeFileSync(target, `${JSON.stringify(fixture, null, 2)}\n`, { flag: force ? "w" : "wx" });
+} catch (error) {
+  await pg.close();
+  if (error.code !== "EEXIST") throw error;
+  console.error(exists());
+  process.exit(1);
+}
 console.log(`Wrote ${path.relative(root, target)}.`);
 await pg.close();

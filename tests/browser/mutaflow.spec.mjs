@@ -84,9 +84,10 @@ test("two tabs with one outbox: back online, each change is sent by one tab only
 });
 
 test("a tab sees the runs of another, and the runs in flight of a tab that closes end there", async ({ context, browserName }) => {
-  // Playwright's WebKit on Windows keeps running the scripts of a closed page: its
-  // request goes on and it keeps its Web Lock, so to the other tabs it is not closed.
-  test.fixme(browserName === "webkit" && process.platform === "win32", "a closed page keeps running in WebKit on Windows");
+  // Playwright's WebKit (on Windows and on Linux in CI) keeps running the scripts of a
+  // page closed with a request in flight: the request goes on and the page keeps its
+  // Web Lock, so to the other tabs it is not closed.
+  test.fixme(browserName === "webkit", "a page closed mid-request keeps running in Playwright's WebKit");
   const first = await open(context, "a");
   const second = await open(context, "b");
   await first.evaluate(() => window.app.start("save", { key: "slow", value: 1, delayMs: 5_000 }));
