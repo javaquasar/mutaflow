@@ -1,0 +1,38 @@
+name: Mutation testing
+
+# Stryker changes the core one small way at a time and runs the tests: a change
+# no test notices is code whose behavior the tests do not pin. Too slow for
+# every pull request, so it runs weekly and on demand (stryker.config.mjs).
+on:
+  schedule:
+    - cron: "41 3 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mutation:
+    name: Mutation testing of the core
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: npm
+
+      - run: npm ci
+
+      - name: Mutation tests
+        run: npm run test:mutation
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mutation-report
+          path: reports/mutation/
+          retention-days: 30

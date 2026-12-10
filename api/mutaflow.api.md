@@ -1082,6 +1082,7 @@ type TabSyncOptions = {
     channel?: string;
     tabId?: string;
     createChannel?: (name: string) => BroadcastChannelLike;
+    locks?: LockManagerLike | false;
 };
 function createTabSync(options: TabSyncOptions): TabSync;
 ```

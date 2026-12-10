@@ -316,6 +316,35 @@ jobs:
           path: examples/next-app/playwright-report/
           retention-days: 7
 
+  browser:
+    name: Browser tests (Chromium, Firefox, WebKit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: npm
+
+      - run: npm ci
+
+      - name: Install the Playwright browsers
+        run: npx playwright install --with-deps chromium firefox webkit
+
+      # The outbox, tab sync, tabs: true and shared polling with each engine's
+      # own IndexedDB, BroadcastChannel, Web Locks and offline mode.
+      - name: Browser tests
+        run: npm run test:browser
+
+      - name: Upload the Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-test-results
+          path: test-results/
+          retention-days: 7
+
   published-example:
     name: Build the published-packages example
     runs-on: ubuntu-latest

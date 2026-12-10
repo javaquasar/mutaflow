@@ -695,7 +695,7 @@ export const payFlow = pay.client(payAction, {
 
 - With `"drop"`, a payment in flight in one tab skips a click in another (`MutationSkippedError` with reason `"busy"`). With `"queue"` and `"latest"`, tabs take turns.
 - Runs of other tabs have `origin` set to that tab's id. They are added to the log without going through this tab's sinks, so OpenTelemetry and Sentry see each run once.
-- A new tab learns the runs in flight in the others. When a tab is closed, the others end its runs in flight as cancelled.
+- A new tab learns the runs in flight in the others. When a tab is closed, the others end its runs in flight as cancelled (`TabClosedError`). Each tab holds a Web Lock while it is open, and the browser lets it go however the tab ends, so this also happens when a tab crashes or the browser discards it and it never said goodbye.
 - Inputs and results are sent to the other tabs of the same origin, as they are kept in each tab's log.
 
 ## Conflicts

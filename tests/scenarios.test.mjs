@@ -203,6 +203,92 @@ test("queue: a signal already aborted cancels the run before it takes a turn", a
   assert.equal((await runFlow(flow, {})).status, "success");
 });
 
+for (const mode of ["queue", "latest"]) {
+  test(
+    `${mode}: a run cancelled after it got in line leaves the line, and the runs after it still get their turn`,
+    { timeout: 5_000 },
+    async () => {
+      const gate = deferred();
+      const calls = [];
+      const flow = createFlow({
+        name: "save",
+        concurrency: { mode, key: () => "one" },
+        action: async (input) => {
+          calls.push(input.n);
+          if (input.n === 1) await gate.promise;
+          return input.n;
+        },
+      });
+
+      const first = runFlow(flow, { n: 1 });
+      const controller = new AbortController();
+      const second = runFlow(flow, { n: 2 }, { signal: controller.signal });
+      // Let it reach the line before it is cancelled.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      controller.abort();
+      const cancelled = await second;
+      assert.equal(cancelled.status, "cancelled", "ends at once, not when its turn comes");
+      assert.equal(cancelled.error.name, "AbortError");
+      assert.equal(cancelled.error.message, "Mutation cancelled");
+
+      const third = runFlow(flow, { n: 3 });
+      gate.resolve();
+      assert.equal((await first).status, "success");
+      assert.equal((await third).status, "success");
+      // And the line is free afterwards.
+      assert.equal((await runFlow(flow, { n: 4 })).status, "success");
+      assert.deepEqual(calls, [1, 3, 4]);
+    },
+  );
+}
+
+test('the mode alone (concurrency: "queue") puts every run of the flow in one line', async () => {
+  const gate = deferred();
+  let inFlight = 0;
+  let most = 0;
+  const flow = createFlow({
+    name: "save",
+    concurrency: "queue",
+    action: async (input) => {
+      inFlight += 1;
+      most = Math.max(most, inFlight);
+      if (input.n === 1) await gate.promise;
+      inFlight -= 1;
+      return input.n;
+    },
+  });
+  const runs = [runFlow(flow, { n: 1 }), runFlow(flow, { n: 2 }), runFlow(flow, { n: 3 })];
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(most, 1);
+  gate.resolve();
+  assert.deepEqual(
+    (await Promise.all(runs)).map((result) => result.data),
+    [1, 2, 3],
+  );
+  assert.equal(most, 1);
+
+  const drop = createFlow({ name: "pay", concurrency: "drop", action: () => gate.promise });
+  const paying = runFlow(drop, { orderId: "a" });
+  const skipped = await runFlow(drop, { orderId: "b" });
+  assert.equal(skipped.error.reason, "busy", "without a key, every run has the same one");
+  assert.equal(skipped.error.message, "Mutation skipped: a run with the same key is in flight");
+  await paying;
+});
+
+test("the skipped errors say why", async () => {
+  const gate = deferred();
+  const flow = createFlow({ name: "search", concurrency: "latest", action: () => gate.promise });
+  const first = runFlow(flow, {});
+  const superseded = runFlow(flow, {});
+  const newest = runFlow(flow, {});
+  const result = await superseded;
+  assert.equal(result.error.reason, "superseded");
+  assert.match(result.error.message, /newer run/);
+  assert.notEqual(result.error.message, "Mutation skipped: a run with the same key is in flight");
+  gate.resolve();
+  await Promise.all([first, newest]);
+});
+
 // --- Faults ------------------------------------------------------------------
 
 test("a fault with times is used up, one attempt at a time, and a fault for one flow wins over *", async () => {

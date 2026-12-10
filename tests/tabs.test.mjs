@@ -293,3 +293,204 @@ test("a tab gets an id of its own, ignores stray messages, and passes on only it
   await waitFor(() => getMutationState(c.getEvents(), flow).pendingRuns.length === 1, "tab b's run to end in tab c");
   assert.equal(getMutationState(c.getEvents(), flow).pendingRuns[0].input.from, "a");
 });
+
+test("a tab that ends without saying bye (crashed, discarded, its pagehide cut short) still has its runs ended, through its Web Lock", async (t) => {
+  const channel = uniqueChannel();
+  const quiet = createMutationEventStore();
+  // The tab's "bye" never reaches the others.
+  const quietSync = createTabSync({
+    events: quiet,
+    channel,
+    tabId: "quiet",
+    createChannel: (name) => {
+      const real = new BroadcastChannel(name);
+      return {
+        postMessage: (message) => message.type !== "bye" && real.postMessage(message),
+        addEventListener: (type, listener) => real.addEventListener(type, listener),
+        removeEventListener: (type, listener) => real.removeEventListener(type, listener),
+        close: () => real.close(),
+      };
+    },
+  });
+  const other = createMutationEventStore();
+  const otherSync = createTabSync({ events: other, channel, tabId: "other" });
+  t.after(() => otherSync.close());
+
+  const gate = deferred();
+  const flow = createFlow({ name: "save", action: () => gate.promise });
+  void runFlow(flow, {}, { events: quiet, flowId: "f-quiet" });
+  await waitFor(() => other.getEvents().some((event) => event.flowId === "f-quiet"), "the run in the other tab");
+
+  quietSync.close(); // the lock goes; the bye is lost
+  await waitFor(() => other.getEvents().at(-1)?.type === "flow:cancelled", "the run ended by the lock");
+  assert.equal(other.getEvents().at(-1).error.name, "TabClosedError");
+  gate.resolve();
+});
+
+test("with locks: false, only bye ends the runs of another tab", async (t) => {
+  const tabs = openTabs(t, 2, { locks: false });
+  const gate = deferred();
+  void runFlow(createFlow({ name: "save", action: () => gate.promise }), {}, { events: tabs[0].events, flowId: "f-1" });
+  await waitFor(() => tabs[1].events.getEvents().some((event) => event.flowId === "f-1"), "the run in the other tab");
+  tabs[0].sync.close();
+  await waitFor(() => tabs[1].events.getEvents().at(-1)?.type === "flow:cancelled", "the run ended by bye");
+  gate.resolve();
+});
+
+test("each malformed message is ignored; a well-formed one is taken", async (t) => {
+  const channel = uniqueChannel();
+  const events = createMutationEventStore();
+  const sync = createTabSync({ events, channel, tabId: "me", locks: false });
+  t.after(() => sync.close());
+  const stray = new BroadcastChannel(channel);
+  t.after(() => stray.close());
+  const event = { type: "flow:start", flowId: "f-1", flowName: "save", stage: "start", timestamp: 1 };
+  for (const message of [
+    { type: "event", tabId: 7, event },
+    { type: "event", event },
+    { type: "event", tabId: "x", event: null },
+    { type: "event", tabId: "x", event: "flow:start" },
+    { type: "event", tabId: "x", event: { ...event, type: 1 } },
+    { type: "event", tabId: "x", event: { ...event, flowId: 1 } },
+    { type: "event", tabId: "x", event: { ...event, flowName: undefined } },
+    { type: "shout", tabId: "x", event },
+    { type: "event", tabId: "me", event }, // its own id: an echo
+  ]) {
+    stray.postMessage(message);
+  }
+  stray.postMessage({ type: "event", tabId: "x", event: { ...event, flowId: "f-ok" } });
+  await waitFor(() => events.getEvents().length > 0, "the well-formed message");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(
+    events.getEvents().map((item) => [item.flowId, item.origin]),
+    [["f-ok", "x"]],
+  );
+});
+
+test("another tab's run carries its input and result, and its error as an Error", async (t) => {
+  const [a, b] = openTabs(t, 2, { locks: false });
+  await runFlow(
+    createFlow({ name: "save", action: async (input) => ({ saved: input.title }) }),
+    { title: "Milk" },
+    { events: a.events, flowId: "f-ok" },
+  );
+  await runFlow(
+    createFlow({
+      name: "save",
+      action: async () => {
+        throw new RangeError("too long");
+      },
+    }),
+    { title: "x".repeat(5) },
+    { events: a.events, flowId: "f-bad" },
+  );
+  await waitFor(() => b.events.getEvents().filter((event) => event.type === "flow:error").length === 1, "the error in tab b");
+  const remote = b.events.getEvents();
+  assert.deepEqual(remote.find((event) => event.flowId === "f-ok" && event.type === "flow:start").input, { title: "Milk" });
+  assert.deepEqual(remote.find((event) => event.type === "flow:success").result, { saved: "Milk" });
+  const failed = remote.find((event) => event.type === "flow:error");
+  assert.ok(failed.error instanceof Error);
+  assert.equal(failed.error.message, "too long");
+  assert.equal(
+    remote.filter((event) => event.type !== "flow:error").some((event) => "error" in event && event.error !== undefined),
+    false,
+    "events without an error get none",
+  );
+});
+
+test("a closed tab says bye once, ends its runs once in the others, and no longer shares", async (t) => {
+  const channel = uniqueChannel();
+  const posted = [];
+  const quiet = createMutationEventStore();
+  const quietSync = createTabSync({
+    events: quiet,
+    channel,
+    tabId: "closing",
+    locks: false,
+    createChannel: (name) => {
+      const real = new BroadcastChannel(name);
+      return {
+        postMessage: (message) => {
+          posted.push(message.type);
+          real.postMessage(message);
+        },
+        addEventListener: (type, listener) => real.addEventListener(type, listener),
+        removeEventListener: (type, listener) => real.removeEventListener(type, listener),
+        close: () => real.close(),
+      };
+    },
+  });
+  const other = createMutationEventStore();
+  const otherSync = createTabSync({ events: other, channel, tabId: "other", locks: false });
+  t.after(() => otherSync.close());
+
+  const gate = deferred();
+  void runFlow(createFlow({ name: "save", action: () => gate.promise }), {}, { events: quiet, flowId: "f-1" });
+  await waitFor(() => other.getEvents().some((event) => event.flowId === "f-1"), "the run in the other tab");
+  quietSync.close();
+  quietSync.close();
+  assert.deepEqual(
+    posted.filter((type) => type === "bye"),
+    ["bye"],
+  );
+  await waitFor(() => other.getEvents().at(-1)?.type === "flow:cancelled", "the run ended");
+  const ended = other.getEvents().at(-1);
+  assert.equal(ended.stage, "cancelled");
+  assert.equal(ended.error.message, "The tab that ran this mutation was closed");
+
+  // After close, its runs stay in its own tab.
+  const before = posted.length;
+  await runFlow(createFlow({ name: "save", action: async () => "ok" }), {}, { events: quiet });
+  gate.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(posted.length, before);
+  assert.equal(other.getEvents().filter((event) => event.type === "flow:cancelled").length, 1);
+});
+
+test("with locks: false, a tab whose bye is lost leaves its run in flight in the others", async (t) => {
+  const channel = uniqueChannel();
+  const quiet = createMutationEventStore();
+  const quietSync = createTabSync({
+    events: quiet,
+    channel,
+    tabId: "quiet",
+    locks: false,
+    createChannel: (name) => {
+      const real = new BroadcastChannel(name);
+      return {
+        postMessage: (message) => message.type !== "bye" && real.postMessage(message),
+        addEventListener: (type, listener) => real.addEventListener(type, listener),
+        removeEventListener: (type, listener) => real.removeEventListener(type, listener),
+        close: () => real.close(),
+      };
+    },
+  });
+  const other = createMutationEventStore();
+  const otherSync = createTabSync({ events: other, channel, tabId: "other", locks: false });
+  t.after(() => otherSync.close());
+  const gate = deferred();
+  void runFlow(createFlow({ name: "save", action: () => gate.promise }), {}, { events: quiet, flowId: "f-1" });
+  await waitFor(() => other.getEvents().some((event) => event.flowId === "f-1"), "the run in the other tab");
+  quietSync.close();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(other.getEvents().at(-1).type, "flow:start", "nothing tells it the tab is gone");
+  gate.resolve();
+});
+
+test("a tab that watches another through its lock stops when it closes first", async (t) => {
+  const channel = uniqueChannel();
+  const first = createMutationEventStore();
+  const firstSync = createTabSync({ events: first, channel, tabId: "first" });
+  t.after(() => firstSync.close());
+  const second = createMutationEventStore();
+  const secondSync = createTabSync({ events: second, channel, tabId: "second" });
+  const gate = deferred();
+  void runFlow(createFlow({ name: "save", action: () => gate.promise }), {}, { events: first, flowId: "f-1" });
+  await waitFor(() => second.getEvents().some((event) => event.flowId === "f-1"), "the run in the second tab");
+  const count = second.getEvents().length;
+  secondSync.close();
+  firstSync.close();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(second.getEvents().length, count, "a closed tab takes no more events, not even the ended runs");
+  gate.resolve();
+});

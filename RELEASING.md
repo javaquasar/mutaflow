@@ -34,6 +34,7 @@ All four packages move to 1.0.0-rc.0, and `devtools` and `testkit` require `muta
 9. Confirm `dist` output exists after build
 10. Confirm GitHub URLs and npm metadata are correct
 11. Pack the packages and build `examples/published-next-app` against the tarballs, as its README describes
+12. Run `npm run wire:fixtures` and commit `tests/fixtures/wire/<version>.json`: what this version writes, which every later version must read. Publishing fails without it.
 
 ## Publish
 

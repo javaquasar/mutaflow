@@ -1,5 +1,6 @@
+import { acquireLock, defaultLockManager } from "./core/locks.js";
 import { reviveMutationError, serializeMutationEvent, type SerializedMutationEvent } from "./core/serialize.js";
-import type { MutationEvent, MutationEventStore } from "./types.js";
+import type { LockManagerLike, MutationEvent, MutationEventStore } from "./types.js";
 
 /** The part of `BroadcastChannel` the tab sync uses. */
 export type BroadcastChannelLike = {
@@ -18,6 +19,14 @@ export type TabSyncOptions = {
   tabId?: string;
   /** Creates the channel. Default: `new BroadcastChannel(name)`. */
   createChannel?: (name: string) => BroadcastChannelLike;
+  /**
+   * Tells when another tab is gone. Each tab holds a Web Lock while it is open,
+   * and the browser lets it go however the tab ends: closed, crashed, or
+   * discarded in the background, when it had no time to say so. Default:
+   * `navigator.locks`; `false`, or without it, a tab that ends without
+   * `pagehide` leaves its runs in flight in the other tabs.
+   */
+  locks?: LockManagerLike | false;
 };
 
 export type TabSync = {
@@ -81,9 +90,14 @@ function isMessage(value: unknown): value is Message {
 export function createTabSync(options: TabSyncOptions): TabSync {
   const { events } = options;
   const tabId = options.tabId ?? randomTabId();
-  const channel = (options.createChannel ?? ((name) => new BroadcastChannel(name) as unknown as BroadcastChannelLike))(
-    options.channel ?? "mutaflow",
-  );
+  const channelName = options.channel ?? "mutaflow";
+  const channel = (options.createChannel ?? ((name) => new BroadcastChannel(name) as unknown as BroadcastChannelLike))(channelName);
+  const locks = options.locks === false ? undefined : (options.locks ?? defaultLockManager());
+  const lifeLock = (id: string) => `mutaflow:tab:${channelName}:${id}`;
+  // Held while this tab is open. Requested before the first message, so a tab
+  // that hears of this one asks for the lock after it.
+  const alive = locks ? acquireLock(locks, lifeLock(tabId)).catch(() => null) : undefined;
+  const watching = new Map<string, AbortController>();
   const seen = new WeakSet<MutationEvent>();
   // Runs of other tabs that have not ended, so a closed tab's runs can be ended here.
   const remoteRuns = new Map<string, { tabId: string; last: MutationEvent }>();
@@ -155,12 +169,35 @@ export function createTabSync(options: TabSyncOptions): TabSync {
     }
   }
 
+  /** Ends the runs of another tab once the browser lets go of its lock, however it ended. */
+  function watch(otherTabId: string) {
+    if (!locks || watching.has(otherTabId)) {
+      return;
+    }
+
+    const controller = new AbortController();
+    watching.set(otherTabId, controller);
+    acquireLock(locks, lifeLock(otherTabId), { signal: controller.signal })
+      .then((lock) => {
+        lock?.release();
+        watching.delete(otherTabId);
+
+        if (!closed) {
+          endRunsOf(otherTabId);
+        }
+      })
+      .catch(() => {
+        // Aborted: this tab closed first.
+      });
+  }
+
   const onMessage = ({ data }: { data: unknown }) => {
     if (closed || !isMessage(data) || data.tabId === tabId) {
       return;
     }
 
     if (data.type === "hello") {
+      watch(data.tabId);
       for (const event of ownRunsInFlight()) {
         share(event);
       }
@@ -182,6 +219,7 @@ export function createTabSync(options: TabSyncOptions): TabSync {
       remoteRuns.delete(event.flowId);
     } else {
       remoteRuns.set(event.flowId, { tabId: data.tabId, last: event });
+      watch(data.tabId);
     }
 
     ingest(event);
@@ -207,6 +245,9 @@ export function createTabSync(options: TabSyncOptions): TabSync {
       channel.removeEventListener("message", onMessage);
       channel.close();
       target.removeEventListener?.("pagehide", onPageHide);
+      for (const controller of watching.values()) controller.abort();
+      watching.clear();
+      void alive?.then((lock) => lock?.release());
     },
   };
 

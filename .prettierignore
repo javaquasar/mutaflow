@@ -10,3 +10,5 @@ website/packages/
 website/api/
 playwright-report/
 test-results/
+.stryker-tmp/
+reports/
