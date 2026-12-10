@@ -1,7 +1,17 @@
 {
   "name": "@mutaflow/devtools",
   "version": "1.0.0-rc.0",
-  "description": "Devtools prototype for Mutaflow mutation timelines",
+  "description": "Devtools for Mutaflow: every mutation run on a timeline, fault injection, time travel through recordings and the offline outbox, in a floating panel for development",
+  "keywords": [
+    "mutaflow",
+    "react",
+    "devtools",
+    "mutations",
+    "optimistic-ui",
+    "fault-injection",
+    "time-travel",
+    "debugging"
+  ],
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -28,6 +38,7 @@
   },
   "files": [
     "dist",
+    "src",
     "README.md",
     "LICENSE"
   ],

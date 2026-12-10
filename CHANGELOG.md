@@ -20,6 +20,8 @@ All four packages are released at 1.0.0-rc.0; `@mutaflow/devtools` and `@mutaflo
 ### Changed
 
 - Peer dependencies have upper bounds: `react` `^19.0.0` (was `>=19.0.0`), `swr` `^2.3.0` (was `>=2.0.0`; 2.3.0 is the first SWR that supports React 19) and, for `@mutaflow/eslint-plugin`, `eslint` `^9.0.0 || ^10.0.0` (was `>=9`). CI runs the tests on the oldest of each, on Node 24 and 26, and type-checks with TypeScript 7.
+- The packages ship their TypeScript sources next to `dist`. The source maps and declaration maps pointed to `src`, which was not published: bundlers warned about missing sources, and "go to definition" did not reach the code. A stack trace now leads to `node_modules/mutaflow/src/...`. `mutaflow` is 257 kB packed (was 190 kB); what an app bundles does not change.
+- `@mutaflow/devtools` and `@mutaflow/testkit` describe what they do in `package.json` and have keywords.
 
 ### Removed
 

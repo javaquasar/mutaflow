@@ -1,6 +1,6 @@
 # @mutaflow/testkit
 
-Testing helpers for Mutaflow optimistic flows.
+Testing helpers for Mutaflow: assertions on events, optimistic state, rollbacks and cache invalidation, race fuzzing, recording replay and contract coverage.
 
 ## Install
 

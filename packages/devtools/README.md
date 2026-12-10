@@ -1,6 +1,6 @@
 # @mutaflow/devtools
 
-Devtools package for inspecting Mutaflow mutation timelines.
+Devtools for Mutaflow: every mutation run on a timeline, fault injection, time travel through recordings and the offline outbox, in a floating panel you add in development.
 
 ## Current Components
 

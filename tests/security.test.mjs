@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, posix, relative } from "node:path";
 
 import { createFlow } from "../packages/mutaflow/dist/core/createFlow.js";
 import { createMutationEventStore } from "../packages/mutaflow/dist/core/events.js";
@@ -176,10 +176,13 @@ test("events sent to logs, OpenTelemetry and Sentry leave out input and result b
   assert.equal(JSON.stringify(recorded).includes(secret), false);
 });
 
-const ALLOWED_PACKAGE_FILES = /^(package\.json|README\.md|LICENSE|dist\/.+\.(js|d\.ts|js\.map|d\.ts\.map))$/;
+// The sources ship too, so the source maps and declaration maps lead to them;
+// tests and fixtures do not.
+const ALLOWED_PACKAGE_FILES = /^(package\.json|README\.md|LICENSE|dist\/.+\.(js|d\.ts|js\.map|d\.ts\.map)|src\/.+\.tsx?)$/;
+const TEST_FILES = /(\.test\.|\.spec\.|__tests__|fixtures?\/)/;
 
 for (const pkg of ["mutaflow", "devtools", "testkit", "eslint-plugin"]) {
-  test(`the published ${pkg} package contains only built code, docs and the license`, () => {
+  test(`the published ${pkg} package contains only built code, its sources, docs and the license`, () => {
     const cwd = join(root, "packages", pkg);
     const output = execFileSync(process.platform === "win32" ? "npm.cmd" : "npm", ["pack", "--dry-run", "--json"], {
       cwd,
@@ -195,6 +198,20 @@ for (const pkg of ["mutaflow", "devtools", "testkit", "eslint-plugin"]) {
     assert.ok(files.length > 0);
     for (const file of files) {
       assert.match(file, ALLOWED_PACKAGE_FILES, `unexpected file in the package: ${file}`);
+      assert.doesNotMatch(file, TEST_FILES, `a test file in the package: ${file}`);
+    }
+
+    // Every source of every map is in the package: debuggers and "go to
+    // definition" open it instead of warning about a missing file.
+    const shipped = new Set(files);
+    const maps = files.filter((file) => file.endsWith(".map"));
+    assert.ok(maps.length > 0);
+    for (const map of maps) {
+      const { sources } = JSON.parse(readFileSync(join(cwd, map), "utf8"));
+      for (const source of sources) {
+        const resolved = posix.normalize(posix.join(posix.dirname(map), source));
+        assert.ok(shipped.has(resolved), `${map} points to ${source}, which is not in the package`);
+      }
     }
   });
 }
