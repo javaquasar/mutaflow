@@ -203,3 +203,125 @@ test("SWR: an optimistic update shows in useSWR, survives a revalidation, and su
     await view.cleanup();
   }
 });
+
+// The ResourceStore contract of both adapters, without a run: what the app
+// and the outbox call directly, for resources with and without layers.
+async function checkStoreContract(store, { readCache, writeFromServer, name }) {
+  // Without a layer: reads and writes go straight to the cache.
+  store.register("todos", [{ id: "1", done: false }]);
+  store.register("todos", [{ id: "ignored" }]);
+  assert.deepEqual(store.get("todos"), [{ id: "1", done: false }], `${name}: register keeps a value already there`);
+  assert.equal(store.has("todos"), true);
+  assert.equal(store.has("nothing"), false);
+
+  let calls = 0;
+  const stop = store.subscribe("todos", () => { calls += 1; });
+  assert.deepEqual(store.set("todos", [{ id: "1", done: true }]), [{ id: "1", done: true }]);
+  assert.deepEqual(store.update("todos", (todos) => [...todos, { id: "2", done: false }]), [{ id: "1", done: true }, { id: "2", done: false }]);
+  await sleep(0);
+  assert.deepEqual(readCache("todos"), [{ id: "1", done: true }, { id: "2", done: false }], `${name}: set and update write the cache`);
+  assert.deepEqual(store.getConfirmed("todos"), store.get("todos"));
+  assert.equal(store.pendingLayers("todos"), 0);
+  assert.equal(calls > 0, true, `${name}: subscribers hear writes`);
+  assert.equal(store.removeLayer("todos", "none"), false);
+  assert.equal(store.commitLayer("todos", "none"), false);
+
+  // A failing layer leaves the resource as it was, not tracked.
+  assert.throws(() => store.addLayer("todos", "bad", () => { throw new Error("apply failed"); }), /apply failed/);
+  assert.equal(store.pendingLayers("todos"), 0);
+
+  // With a layer: writes change the confirmed value and the layer stays on top.
+  store.addLayer("todos", "run-1", (todos) => todos.map((todo) => ({ ...todo, done: !todo.done })));
+  assert.equal(store.pendingLayers("todos"), 1);
+  assert.deepEqual(store.get("todos"), [{ id: "1", done: false }, { id: "2", done: true }]);
+  store.set("todos", [{ id: "1", done: true }]);
+  assert.deepEqual(store.getConfirmed("todos"), [{ id: "1", done: true }]);
+  assert.deepEqual(store.get("todos"), [{ id: "1", done: false }]);
+  store.update("todos", (todos) => [...todos, { id: "3", done: true }]);
+  assert.deepEqual(store.getConfirmed("todos"), [{ id: "1", done: true }, { id: "3", done: true }]);
+  assert.deepEqual(store.get("todos"), [{ id: "1", done: false }, { id: "3", done: false }]);
+  assert.equal("todos" in store.snapshot(), true);
+
+  // Fresh data from the server lands under the layer.
+  await writeFromServer("todos", [{ id: "9", done: false }]);
+  assert.deepEqual(store.getConfirmed("todos"), [{ id: "9", done: false }], `${name}: fresh data is the confirmed value`);
+  assert.deepEqual(store.get("todos"), [{ id: "9", done: true }]);
+
+  // A rollback takes the layer away and stops tracking.
+  assert.equal(store.removeLayer("todos", "run-1"), true);
+  assert.equal(store.pendingLayers("todos"), 0);
+  assert.deepEqual(store.get("todos"), [{ id: "9", done: false }]);
+
+  // A commit folds the layer in and reconciles it.
+  store.addLayer("todos", "run-2", (todos) => [...todos, { id: "temp", done: false }]);
+  assert.equal(store.commitLayer("todos", "run-2", (todos) => todos.map((todo) => (todo.id === "temp" ? { id: "10", done: false } : todo))), true);
+  assert.deepEqual(store.get("todos"), [{ id: "9", done: false }, { id: "10", done: false }]);
+  assert.equal(store.pendingLayers("todos"), 0);
+
+  stop();
+  const before = calls;
+  store.set("todos", []);
+  await sleep(0);
+  assert.equal(calls, before, `${name}: an unsubscribed listener hears nothing`);
+}
+
+test("TanStack Query: the store reads and writes the cache, with and without layers", async () => {
+  const queryClient = new QueryClient();
+  const store = createQueryCacheStore(queryClient);
+  try {
+    await checkStoreContract(store, {
+      name: "TanStack Query",
+      readCache: (key) => queryClient.getQueryData([key]),
+      // A fetch that succeeds, as a refetch would.
+      writeFromServer: (key, data) => queryClient.fetchQuery({ queryKey: [key], queryFn: async () => data, staleTime: 0 }),
+    });
+    assert.deepEqual(queryClient.getQueryData(["todos"]), []);
+  } finally {
+    store.dispose();
+  }
+  // After dispose, fresh data no longer goes through the store.
+  store.addLayer("todos", "late", (todos) => [...todos, { id: "x" }]);
+  await queryClient.fetchQuery({ queryKey: ["todos"], queryFn: async () => [], staleTime: 0 });
+  assert.deepEqual(queryClient.getQueryData(["todos"]), []);
+  queryClient.clear();
+});
+
+test("SWR: the store reads and writes the cache, with and without layers, connected or not", async () => {
+  const store = createSwrStore();
+  const cache = store.provider(new Map());
+  await checkStoreContract(store, {
+    name: "SWR (not connected)",
+    readCache: (key) => cache.get(key)?.data,
+    // A revalidation: SWR writes the cache.
+    writeFromServer: async (key, data) => cache.set(key, { ...cache.get(key), data }),
+  });
+
+  // Connected to an SWRConfig, writes go through its mutate.
+  const calls = [];
+  const disconnect = store.connect(async (key, value, options) => {
+    calls.push({ key, value, options });
+    cache.set(key, { ...cache.get(key), data: value });
+    return value;
+  });
+  store.set("other", [1]);
+  await sleep(0);
+  assert.deepEqual(calls, [{ key: "other", value: [1], options: { revalidate: false } }]);
+  assert.deepEqual(store.get("other"), [1]);
+  disconnect();
+  store.set("other", [2]);
+  assert.equal(calls.length, 1, "a disconnected store writes the cache itself");
+  assert.deepEqual(store.get("other"), [2]);
+
+  // A failing mutate is reported, not thrown.
+  const errors = [];
+  const original = console.error;
+  console.error = (...args) => errors.push(args.join(" "));
+  try {
+    store.connect(async () => { throw new Error("mutate failed"); });
+    store.set("other", [3]);
+    await sleep(0);
+  } finally {
+    console.error = original;
+  }
+  assert.equal(errors.some((line) => line.includes("SWR mutate failed")), true);
+});

@@ -225,3 +225,50 @@ test("tabs takes a lock manager of its own", async () => {
   assert.equal((await runFlow(flow, {}, {})).status, "success");
   assert.deepEqual(requested, [["mutaflow:save:k", true]]);
 });
+
+test("a tab gets an id of its own, ignores stray messages, and passes on only its own runs", async (t) => {
+  const channel = uniqueChannel();
+  const hang = () => new Promise(() => {});
+  const flow = createFlow({ name: "save", action: hang });
+
+  // An event from before the sync started is not sent to the other tabs.
+  const a = createMutationEventStore();
+  await runFlow(createFlow({ name: "early", action: async () => "ok" }), {}, { events: a });
+  const syncA = createTabSync({ events: a, channel });
+  t.after(() => syncA.close());
+  void runFlow(flow, { from: "a" }, { events: a });
+
+  const b = createMutationEventStore();
+  const syncB = createTabSync({ events: b, channel });
+  t.after(() => syncB.close());
+  void runFlow(flow, { from: "b" }, { events: b });
+  await waitFor(() => getMutationState(b.getEvents(), flow).pendingRuns.length === 2, "tab b to know both runs");
+  assert.equal(b.getEvents().some((event) => event.flowName === "early"), false);
+  const [origin] = getMutationState(b.getEvents(), flow).pendingRuns.filter((run) => run.origin).map((run) => run.origin);
+  assert.match(origin, /^tab_[a-z0-9]+$/, "a tab without a tabId gets a random one");
+
+  // Stray messages on the channel change nothing.
+  const stray = new BroadcastChannel(channel);
+  t.after(() => stray.close());
+  stray.postMessage("hello");
+  stray.postMessage({ type: "event", tabId: "nobody" });
+  stray.postMessage({ type: "event", tabId: "nobody", event: { type: "flow:start" } });
+  stray.postMessage({ type: "shout", tabId: "nobody" });
+  stray.postMessage(null);
+
+  // A third tab hears each run once, from the tab that runs it: tab b does
+  // not pass on the run of tab a it only knows about.
+  const c = createMutationEventStore();
+  const syncC = createTabSync({ events: c, channel, tabId: "c" });
+  t.after(() => syncC.close());
+  await waitFor(() => getMutationState(c.getEvents(), flow).pendingRuns.length === 2, "tab c to learn both runs");
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  const starts = c.getEvents().filter((event) => event.type === "flow:start");
+  assert.equal(starts.length, 2);
+  assert.deepEqual(starts.map((event) => event.input.from).sort(), ["a", "b"]);
+
+  // Tab b closes: only its run ends in tab c; tab a's run goes on.
+  syncB.close();
+  await waitFor(() => getMutationState(c.getEvents(), flow).pendingRuns.length === 1, "tab b's run to end in tab c");
+  assert.equal(getMutationState(c.getEvents(), flow).pendingRuns[0].input.from, "a");
+});

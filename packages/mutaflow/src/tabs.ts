@@ -38,10 +38,23 @@ function randomTabId() {
 }
 
 function isMessage(value: unknown): value is Message {
-  return Boolean(value)
-    && typeof value === "object"
-    && typeof (value as { tabId?: unknown }).tabId === "string"
-    && ["hello", "event", "bye"].includes((value as { type?: string }).type ?? "");
+  if (!value || typeof value !== "object" || typeof (value as { tabId?: unknown }).tabId !== "string") {
+    return false;
+  }
+
+  const { type, event } = value as { type?: unknown; event?: unknown };
+  if (type === "hello" || type === "bye") {
+    return true;
+  }
+
+  // Another script, or another version of this one, may post on the channel:
+  // an event without the fields a run needs is not ours.
+  return type === "event"
+    && Boolean(event)
+    && typeof event === "object"
+    && typeof (event as { type?: unknown }).type === "string"
+    && typeof (event as { flowId?: unknown }).flowId === "string"
+    && typeof (event as { flowName?: unknown }).flowName === "string";
 }
 
 /**
