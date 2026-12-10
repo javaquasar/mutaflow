@@ -35,6 +35,7 @@ All four packages move to 1.0.0-rc.0, and `devtools` and `testkit` require `muta
 10. Confirm GitHub URLs and npm metadata are correct
 11. Pack the packages and build `examples/published-next-app` against the tarballs, as its README describes
 12. Run `npm run wire:fixtures` and commit `tests/fixtures/wire/<version>.json`: what this version writes, which every later version must read. Publishing fails without it.
+13. In `website/`, run `npm run build` and `npm run check:links:external`: links to the repository on `main` and to other sites still work.
 
 ## Publish
 
@@ -87,7 +88,7 @@ npm publish --workspace @mutaflow/eslint-plugin --access public
 ## After Publish
 
 1. Verify the npm package pages, including the provenance badge
-2. Verify install from a clean sample app
+2. Verify install from a clean sample app: follow the Quick Start of the README in a new `create-next-app`, word for word
 3. Run `npm install` in `examples/published-next-app` to point its lockfile at the published version, then commit it
 4. Verify README images render correctly on GitHub and npm
 

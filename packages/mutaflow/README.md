@@ -17,12 +17,21 @@ On the server it needs Node.js 24 or later. In the browser and in React Native i
 
 ## Quick Start
 
+A Next.js page that creates posts. `Post` and `CreatePostInput` are your types, and `db` is your data layer:
+
+```ts
+// lib/posts.ts
+export type Post = { id: string; title: string; pending?: boolean };
+export type CreatePostInput = { title: string };
+```
+
 Declare the cache effects of a mutation once, in a module shared by the server and the client:
 
 ```ts
 // lib/post-contract.ts (no "use client" / "use server")
 import { defineFlowContract } from "mutaflow";
 import { consistency, tags, paths } from "mutaflow/next";
+import type { CreatePostInput, Post } from "./posts";
 
 export const createPostContract = defineFlowContract<CreatePostInput, Post>({
   consistency: ({ result }) =>
@@ -40,6 +49,9 @@ The server action applies the contract after it succeeds. `updateTag` exists fro
 "use server";
 import { revalidatePath, revalidateTag, updateTag } from "next/cache";
 import { withFlowContract } from "mutaflow/next/server";
+import { db } from "@/lib/db";
+import { createPostContract } from "@/lib/post-contract";
+import type { CreatePostInput } from "@/lib/posts";
 
 export const createPost = withFlowContract(
   createPostContract,
@@ -55,23 +67,49 @@ The client flow uses the same contract, so its events and devtools report exactl
 "use client";
 import { createFlow, optimistic } from "mutaflow";
 import { createServerActionAdapter } from "mutaflow/next";
+import { createPost } from "@/app/actions";
+import { createPostContract } from "./post-contract";
+import type { CreatePostInput, Post } from "./posts";
 
 export const createPostFlow = createFlow({
   name: "createPost",
   action: createServerActionAdapter(createPost),
   ...createPostContract,
-  optimistic: optimistic.insert({
+  optimistic: optimistic.insert<CreatePostInput, Post>({
     target: "posts:list",
     item: (input) => ({ id: `temp:${input.title}`, title: input.title, pending: true }),
   }),
 });
 ```
 
-Render it with `useOptimisticFlow`. The optimistic item is layered on top of the data from your Server Component and replaced by the real post when the revalidated data arrives; there is no client store to hydrate:
+The page caches the posts under the tag the contract invalidates, so after the action it reads them again, with the new post. This is `cacheComponents`, on in new Next.js 16 apps; without it, `unstable_cache(() => db.posts.list(), ["posts"], { tags: cacheTags(tags.posts.list()) })` does the same:
 
 ```tsx
+// app/posts/page.tsx
+import { cacheTag } from "next/cache";
+import { cacheTags, tags } from "mutaflow/next";
+import { db } from "@/lib/db";
+import { Posts } from "./posts-list";
+
+async function listPosts() {
+  "use cache";
+  cacheTag(...cacheTags(tags.posts.list()));
+  return db.posts.list();
+}
+
+export default async function PostsPage() {
+  return <Posts posts={await listPosts()} />;
+}
+```
+
+Render them with `useOptimisticFlow`. The optimistic item is layered on top of the data from the page and replaced by the real post when the revalidated data arrives; there is no client store to hydrate:
+
+```tsx
+// app/posts/posts-list.tsx
 "use client";
 import { useOptimisticFlow } from "mutaflow/react";
+import { createPostFlow } from "@/lib/flows";
+import type { Post } from "@/lib/posts";
 
 export function Posts({ posts }: { posts: Post[] }) {
   const createPost = useOptimisticFlow(createPostFlow, posts);
@@ -81,7 +119,13 @@ export function Posts({ posts }: { posts: Post[] }) {
       <button disabled={createPost.pending} onClick={() => createPost.run({ title: "Hello" })}>
         New post
       </button>
-      {createPost.state.map((post) => <PostRow key={post.id} post={post} />)}
+      <ul>
+        {createPost.state.map((post) => (
+          <li key={post.id} style={{ opacity: post.pending ? 0.5 : 1 }}>
+            {post.title}
+          </li>
+        ))}
+      </ul>
     </>
   );
 }

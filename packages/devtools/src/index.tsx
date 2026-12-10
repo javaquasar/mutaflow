@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { useMutationEvents } from "mutaflow/react";
 import { createRecording, parseRecording, serializeMutationEvent } from "mutaflow";
@@ -906,7 +906,12 @@ export function MutaflowDevtools({
   initialIsOpen = false,
   storageKey = "mutaflow-devtools",
 }: MutaflowDevtoolsProps) {
-  const [ui, setUi] = useState<DevtoolsUiState>(() => readUiState(storageKey, { open: initialIsOpen, tab: "timeline", seenAt: 0 }));
+  // The first render is the same on the server and in the browser, so the page
+  // hydrates; what the user chose before a reload is read once mounted.
+  const [ui, setUi] = useState<DevtoolsUiState>({ open: initialIsOpen, tab: "timeline", seenAt: 0 });
+  useLayoutEffect(() => {
+    setUi((current) => readUiState(storageKey, current));
+  }, [storageKey]);
   const events = useSyncExternalStore(store.subscribe, store.getEvents, store.getEvents);
   const badge = devtoolsBadge(events, ui.seenAt);
   const running = badge.running;

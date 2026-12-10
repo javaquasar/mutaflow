@@ -1,0 +1,13 @@
+/* Text contrast of at least 4.5:1 (WCAG 1.4.3) where the default theme has less. */
+
+/* The language label of a code block: #929295 on the code background is 2.9:1. */
+:root {
+  --vp-code-lang-color: var(--vp-c-text-2);
+}
+
+/* White on the light theme's brand-3 button is 4.48:1; brand-1 is 7:1. */
+:root:not(.dark) {
+  --vp-button-brand-bg: var(--vp-c-brand-1);
+  --vp-button-brand-hover-bg: var(--vp-c-brand-2);
+  --vp-button-brand-active-bg: var(--vp-c-brand-1);
+}

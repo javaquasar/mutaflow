@@ -46,6 +46,14 @@ npm run wire:fixtures  # before a release: what this version writes, for later v
 
 `tests/wire-compat.test.mjs` reads every fixture in `tests/fixtures/wire` with the current code. If a change breaks one, the format changed: keep reading the old one, or say so in the CHANGELOG as a breaking change. Never regenerate an old version's fixture.
 
+The documentation site (`website/`) has its own checks, after `npm run build` there:
+
+```sh
+npm run check:links           # links to pages and #headings, and images, of the built site
+npm run test:demo             # the live demo, axe on every page, and every page at the width of a phone
+npm run check:links:external  # before a release: every link to another site (slow, needs the network)
+```
+
 CI runs all of them on every pull request, and publishing runs `api:check`, `check:docs`, `check:packages` and `check:examples` again (`scripts/check-release.mjs`), so a release cannot go out with docs that name a missing export or a package that does not install.
 
 The code was reformatted with Prettier in one commit. To keep `git blame` pointing at real changes, run once:

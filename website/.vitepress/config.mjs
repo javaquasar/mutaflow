@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitepress";
 
+const base = process.env.DOCS_BASE ?? "/mutaflow/";
+
 // Written by scripts/sync.mjs, which `npm run dev` and `npm run build` run first.
 const generated = JSON.parse(readFileSync(new URL("./generated.json", import.meta.url), "utf8"));
 
@@ -14,10 +16,17 @@ export default defineConfig({
   description:
     "Mutations that survive real users: optimistic UI, retries, conflicts, offline queues and cache invalidation for React and Next.js, declared once and tested like code.",
   // Served at https://javaquasar.github.io/mutaflow/; DOCS_BASE overrides it, e.g. "/" for a custom domain.
-  base: process.env.DOCS_BASE ?? "/mutaflow/",
+  base,
   cleanUrls: true,
+  // Playwright writes Markdown reports there: they are not pages.
+  srcExclude: ["test-results/**", "playwright-report/**"],
+  // The default light theme (github-light) colors code below 4.5:1 contrast.
+  markdown: { theme: { light: "github-light-high-contrast", dark: "github-dark" } },
   lastUpdated: true,
-  head: [["meta", { name: "theme-color", content: "#2563eb" }]],
+  head: [
+    ["meta", { name: "theme-color", content: "#2563eb" }],
+    ["link", { rel: "icon", type: "image/svg+xml", href: `${base}favicon.svg` }],
+  ],
   vite: {
     // The live demo (demo.md) imports the packages from their sources, so the
     // site needs no build of the repository, and shows the code of this commit.
@@ -42,6 +51,8 @@ export default defineConfig({
       { text: "API", items: generated.api },
       { text: "Changelog", link: "https://github.com/javaquasar/mutaflow/blob/main/CHANGELOG.md" },
     ],
+    // No group is collapsible: the default theme makes a collapsible group's
+    // title a role="button" around its link, which screen readers cannot use.
     sidebar: {
       "/": [
         {
@@ -57,13 +68,12 @@ export default defineConfig({
         },
         ...groups.map((group) => ({
           text: group,
-          collapsed: false,
           items: generated.features.filter((page) => page.group === group).map(({ text, link }) => ({ text, link })),
         })),
-        { text: "Recipes", collapsed: false, items: generated.recipes },
-        { text: "Migration", collapsed: false, items: generated.migration },
+        { text: "Recipes", items: generated.recipes },
+        { text: "Migration", items: generated.migration },
         { text: "Packages", items: generated.packages },
-        { text: "API Reference", collapsed: true, items: generated.api },
+        { text: "API Reference", items: generated.api },
       ],
     },
     socialLinks: [{ icon: "github", link: "https://github.com/javaquasar/mutaflow" }],
