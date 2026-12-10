@@ -15,7 +15,8 @@ jobs:
   mutation:
     name: Mutation testing of the core
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    # About 3000 mutants; a few hours on a 4-core runner.
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v7
 
@@ -27,7 +28,7 @@ jobs:
       - run: npm ci
 
       - name: Mutation tests
-        run: npm run test:mutation
+        run: npm run test:mutation -- --concurrency 4
 
       - name: Upload the report
         if: always()
