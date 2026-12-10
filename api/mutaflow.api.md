@@ -721,6 +721,7 @@ type IdempotencyOptions<TInput = unknown> = {
     ttlMs?: number;
     scope?: (input: TInput) => string | Promise<string>;
     waitMs?: number;
+    pendingTtlMs?: number;
 };
 type IdempotencyRecord = {
     state: "pending";
@@ -961,7 +962,7 @@ type RedisSerializer = {
     stringify(value: unknown): string;
     parse(text: string): unknown;
 };
-type RedisSubscribe = (channel: string, listener: (text: string) => void) => () => void;
+type RedisSubscribe = (channel: string, listener: (text: string) => void, onGap: () => void) => () => void;
 function createRedisIdempotencyStore(client: RedisClientLike, options?: RedisIdempotencyStoreOptions): IdempotencyStore;
 function createRedisInvalidationTransport(client: RedisClientLike, subscribe: RedisSubscribe, options?: {
     channel?: string;

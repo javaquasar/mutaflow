@@ -41,6 +41,14 @@ export type IdempotencyOptions<TInput = unknown> = {
    * Default: 10 seconds.
    */
   waitMs?: number;
+  /**
+   * How long the id stays claimed while the first call runs. If the server
+   * dies mid-call, or the store fails before the result is stored, retries
+   * get `"mutation_in_progress"` until this passes, then run the handler
+   * again. Keep it longer than your slowest call (and your platform's
+   * function timeout). Default: 5 minutes, at most `ttlMs`.
+   */
+  pendingTtlMs?: number;
 };
 
 type Entry = { record: IdempotencyRecord; expiresAt: number };

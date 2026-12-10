@@ -35,11 +35,13 @@ npm run check:packages # the tarballs install, import and type-check as users ge
 
 The property tests (`tests/properties.test.mjs`) run 200 random cases per promise. A failure prints its seed; repeat it with `PROPERTY_SEED=<seed> PROPERTY_RUNS=1`, or look harder with `PROPERTY_RUNS=5000`.
 
-Three more kinds of tests run apart from `npm test`:
+More checks run apart from `npm test`:
 
 ```sh
 npx playwright install chromium firefox webkit  # once
 npm run test:browser   # the outbox, tabs and polling in Chromium, Firefox and WebKit (tests/browser)
+npm run check:bundlers # an app built with Vite and webpack, run in Chromium
+npm run bench          # costs against scripts/bench-budget.json (`-- --update` after a deliberate change)
 npm run test:mutation  # Stryker mutates the core and runs the tests; report in reports/mutation (slow, weekly in CI)
 npm run wire:fixtures  # before a release: what this version writes, for later versions to read (tests/fixtures/wire)
 ```

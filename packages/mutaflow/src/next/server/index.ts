@@ -307,6 +307,7 @@ async function checkAuthorization<TInput>(
 
 const DEFAULT_IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_IDEMPOTENCY_WAIT_MS = 10_000;
+const DEFAULT_IDEMPOTENCY_PENDING_TTL_MS = 5 * 60 * 1000;
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -520,8 +521,12 @@ export function withFlowContract<TInput, TResult>(
     const key = `mutaflow:${name}:${scope}${mutationId}`;
     const fingerprint = fingerprintInput(input);
     const deadline = Date.now() + (idempotency.waitMs ?? DEFAULT_IDEMPOTENCY_WAIT_MS);
+    // The claim holds while the handler runs. If the server dies mid-call, or
+    // the store fails before the result is in, it expires after this, not
+    // after ttlMs, and a retry runs the handler again.
+    const pendingTtlMs = Math.min(idempotency.pendingTtlMs ?? DEFAULT_IDEMPOTENCY_PENDING_TTL_MS, ttlMs);
 
-    let record = await store.claim(key, fingerprint, ttlMs);
+    let record = await store.claim(key, fingerprint, pendingTtlMs);
     let pollMs = 50;
 
     // A retry while the first call still runs: wait for its result. If the
@@ -529,7 +534,7 @@ export function withFlowContract<TInput, TResult>(
     while (record?.state === "pending" && record.fingerprint === fingerprint && Date.now() < deadline) {
       await sleep(Math.min(pollMs, Math.max(0, deadline - Date.now())));
       pollMs = Math.min(pollMs * 2, 500);
-      record = (await store.get(key)) ?? (await store.claim(key, fingerprint, ttlMs));
+      record = (await store.get(key)) ?? (await store.claim(key, fingerprint, pendingTtlMs));
     }
 
     if (record) {
@@ -565,17 +570,32 @@ export function withFlowContract<TInput, TResult>(
 
     let outcome: Awaited<ReturnType<typeof execute>>;
 
+    // The store failing after the handler ran (Redis restarting, say) must not
+    // turn the outcome into another one: the change was made, or it failed.
+    // The claim then expires after pendingTtlMs.
+    const release = async () => {
+      try {
+        await store.release(key);
+      } catch (error) {
+        console.error(`[mutaflow] idempotency: could not free ${key} after a failed call`, error);
+      }
+    };
+
     try {
       outcome = await execute(span, input, context);
     } catch (error) {
-      await store.release(key);
+      await release();
       throw error;
     }
 
     if (outcome.ok) {
-      await store.complete(key, { state: "done", fingerprint, result: outcome.value }, ttlMs);
+      try {
+        await store.complete(key, { state: "done", fingerprint, result: outcome.value }, ttlMs);
+      } catch (error) {
+        console.error(`[mutaflow] idempotency: could not store the result of ${key}; the change was made`, error);
+      }
     } else {
-      await store.release(key);
+      await release();
     }
 
     return outcome.value;

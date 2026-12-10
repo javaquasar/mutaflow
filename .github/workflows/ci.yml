@@ -120,6 +120,13 @@ jobs:
       - name: Bundle size
         run: npm run size
 
+      # The cost of a run, of subscribers and of the event log, in units of a
+      # fixed piece of JavaScript timed in the same run, against the budgets in
+      # scripts/bench-budget.json. Run `npm run bench -- --update` after a
+      # deliberate change.
+      - name: Benchmarks
+        run: npm run bench
+
       # The tarballs as npm would publish them: only dist, src and the docs,
       # metadata that holds together, source maps that resolve, and every entry
       # point importing in Node and type-checking strictly in an empty project.
@@ -185,6 +192,9 @@ jobs:
       # node-redis) sharing one Redis: idempotent retries over HTTP, the
       # shared rate limit, sagas resumed on the other instance, and realtime
       # invalidations over pub/sub. Skipped only when REDIS_URL is unset.
+      # Then the faults, through a proxy that cuts or slows every connection:
+      # Redis restarting before or during a call, a slow network, redelivery,
+      # and a pub/sub connection that drops.
       - name: Redis tests
         run: npm run test:redis
 
@@ -338,6 +348,12 @@ jobs:
       # own IndexedDB, BroadcastChannel, Web Locks and offline mode.
       - name: Browser tests
         run: npm run test:browser
+
+      # A small app built with Vite and with webpack, in production mode: it
+      # works in Chromium, holds no server code, and each bundler leaves out
+      # what the bundle-size scenarios do not import.
+      - name: Vite and webpack
+        run: npm run check:bundlers
 
       - name: Upload the Playwright report
         if: failure()

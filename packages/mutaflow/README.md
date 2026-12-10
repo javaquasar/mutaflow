@@ -312,6 +312,10 @@ What the server does with a call that has a mutation id:
 | still running (a retry arrived first) | waits up to `waitMs` (10 s) for the result, then returns `actionFailure` with code `"mutation_in_progress"` |
 | stored with another input | `actionFailure` with code `"idempotency_key_reused"` |
 
+- When the store fails:
+  - **Down when the call comes in:** the call throws and the handler does not run.
+  - **Fails after the handler ran:** the caller gets the handler's answer all the same, and the store error is logged. The change was made, and an error would make the client roll it back and retry.
+  - **The id while the handler runs:** it is claimed for `pendingTtlMs` (5 minutes), not `ttlMs`. If the server dies mid-call, or the result could not be stored, retries get `"mutation_in_progress"` until then, and the next one runs the handler again. Keep it longer than your slowest call.
 - A new run (a new click or submit) has a new id; only the attempts of one run share it. Pass `mutationId` to `runFlow` to choose it.
 - Calls without an id (a plain `action(input)`) run as before.
 - `createMemoryIdempotencyStore()` is for development, tests and a single server. With several instances, use the Redis store below, or implement `IdempotencyStore` (`claim`, `get`, `complete`, `release`) over a table; `claim` must be atomic. Check your own store with `idempotencyStoreConformance` from `@mutaflow/testkit`.
@@ -544,7 +548,7 @@ export const deleteTodoAction = createMutationAction(deleteTodo, (input) => db.d
 - Order: the rate limit first, on the raw input; then validation; then `authorize`, the precondition and the handler, on the validated input.
 - A call over the limit is answered with code `"rate_limited"` and `retryAfterMs`; the flow fails without retrying, and `error.retryAfterMs` says when to try again. Over HTTP it is a 429 with `Retry-After`, and `"forbidden"` is a 403.
 - Audit entries: `{ action, mutationId, outcome, code, at, durationMs, traceparent, input }`, where `outcome` is `success`, `replayed` (a retry answered from the idempotency store), `failure` (with its `code`, also `forbidden` and `rate_limited`) or `error` (the handler threw). A `write` that throws is logged and does not change the answer.
-- Limiters: `createMemoryRateLimiter()` for tests and one server, `createRedisRateLimiter(client)` from `mutaflow/redis` (one atomic script per call), or your own `RateLimiter` (`hit(key, limit, windowMs)`).
+- Limiters: `createMemoryRateLimiter()` for tests and one server, `createRedisRateLimiter(client)` from `mutaflow/redis` (one atomic script per call), or your own `RateLimiter` (`hit(key, limit, windowMs)`). A limiter that throws (Redis down) makes the call throw, and the handler does not run.
 
 ## Multi-step Mutations (Sagas)
 
@@ -666,14 +670,24 @@ const redis = new Redis(process.env.REDIS_URL!);
 const subscriber = new Redis(process.env.REDIS_URL!);
 
 export const hub = createInvalidationHub({
-  transport: createRedisInvalidationTransport(redis, (channel, listener) => {
+  transport: createRedisInvalidationTransport(redis, (channel, listener, onGap) => {
     const onMessage = (from: string, text: string) => { if (from === channel) listener(text); };
-    subscriber.on("message", onMessage);
-    void subscriber.subscribe(channel);
-    return () => { subscriber.off("message", onMessage); void subscriber.unsubscribe(channel); };
+    // Redis keeps nothing for a connection that is down: after a reconnect, browsers refresh.
+    let dropped = false;
+    const onClose = () => { dropped = true; };
+    const onReady = () => { if (dropped) { dropped = false; onGap(); } };
+    subscriber.on("message", onMessage).on("close", onClose).on("ready", onReady);
+    subscriber.subscribe(channel).catch(() => {});
+    return () => {
+      subscriber.off("message", onMessage).off("close", onClose).off("ready", onReady);
+      subscriber.unsubscribe(channel).catch(() => {});
+    };
   }),
 });
 ```
+
+- Messages published while the subscriber's connection is down are lost: Redis pub/sub keeps nothing. Call `onGap` once it is back, and the hub sends browsers a `reset` (refresh everything). `RedisSubscribe` shows the same for node-redis.
+- Catch the promises of `subscribe` and `unsubscribe`. One that rejects while Redis is down, unhandled, stops the Node process.
 
 Or without Redis, with Postgres LISTEN/NOTIFY: `createPostgresInvalidationTransport(pool, connect)` from `mutaflow/postgres`, where `connect` opens a `pg.Client`. When that connection drops, the transport opens a new one, and the hub sends browsers a `reset`, since messages sent meanwhile are lost. A message over NOTIFY's 8000-byte limit is sent in parts, each with some of its invalidations.
 
