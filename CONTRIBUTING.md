@@ -29,10 +29,13 @@ npm run api:check      # the public API matches api/
 npm run format:check   # Prettier (npm run format fixes it)
 npm run lint           # ESLint
 npm run check:docs     # every name the docs import from mutaflow is exported
+npm run check:examples # every ts/tsx example of the docs type-checks (```ts nocheck to opt out)
 npm run check:packages # the tarballs install, import and type-check as users get them
 ```
 
-CI runs all of them on every pull request, and publishing runs `api:check`, `check:docs` and `check:packages` again (`scripts/check-release.mjs`), so a release cannot go out with docs that name a missing export or a package that does not install.
+The property tests (`tests/properties.test.mjs`) run 200 random cases per promise. A failure prints its seed; repeat it with `PROPERTY_SEED=<seed> PROPERTY_RUNS=1`, or look harder with `PROPERTY_RUNS=5000`.
+
+CI runs all of them on every pull request, and publishing runs `api:check`, `check:docs`, `check:packages` and `check:examples` again (`scripts/check-release.mjs`), so a release cannot go out with docs that name a missing export or a package that does not install.
 
 The code was reformatted with Prettier in one commit. To keep `git blame` pointing at real changes, run once:
 

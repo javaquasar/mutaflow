@@ -9,7 +9,7 @@
  * and works with `QueryClient` 5 from any of its framework packages.
  */
 import { createResourceStore } from "./core/store.js";
-import type { InvalidateEntry, MutationEvent, MutationEventStore, ResourceKey, ResourceListener, ResourceStore } from "./types.js";
+import type { InvalidateEntry, LayeredResourceStore, MutationEvent, MutationEventStore, ResourceKey, ResourceListener } from "./types.js";
 
 /** A TanStack Query key. */
 export type QueryKeyLike = readonly unknown[];
@@ -80,7 +80,7 @@ export function queryKeyOf(target: string): QueryKeyLike {
  * const toggle = useFlow(toggleTodo, { store, events });
  * ```
  */
-export function createQueryCacheStore(queryClient: QueryClientLike): ResourceStore & { dispose(): void } {
+export function createQueryCacheStore(queryClient: QueryClientLike): LayeredResourceStore & { dispose(): void } {
   // Keeps the confirmed value and the layers of queries with runs in flight.
   const layers = createResourceStore();
   const tracked = new Set<string>();
@@ -104,7 +104,7 @@ export function createQueryCacheStore(queryClient: QueryClientLike): ResourceSto
   }
 
   function untrackIfSettled(target: string) {
-    if (tracked.has(target) && (layers.pendingLayers?.(target) ?? 0) === 0) {
+    if (tracked.has(target) && layers.pendingLayers(target) === 0) {
       tracked.delete(target);
     }
   }
@@ -162,11 +162,11 @@ export function createQueryCacheStore(queryClient: QueryClientLike): ResourceSto
     },
 
     getConfirmed(target) {
-      return (tracked.has(target) ? layers.getConfirmed!(target) : queryClient.getQueryData(queryKeyOf(target))) as never;
+      return (tracked.has(target) ? layers.getConfirmed(target) : queryClient.getQueryData(queryKeyOf(target))) as never;
     },
 
     pendingLayers(target) {
-      return tracked.has(target) ? layers.pendingLayers!(target) : 0;
+      return tracked.has(target) ? layers.pendingLayers(target) : 0;
     },
 
     addLayer(target, id, apply) {
@@ -174,7 +174,7 @@ export function createQueryCacheStore(queryClient: QueryClientLike): ResourceSto
       track(target);
 
       try {
-        layers.addLayer!(target, id, apply);
+        layers.addLayer(target, id, apply);
       } catch (error) {
         if (isNew) {
           untrackIfSettled(target);
@@ -186,7 +186,7 @@ export function createQueryCacheStore(queryClient: QueryClientLike): ResourceSto
     },
 
     removeLayer(target, id) {
-      if (!tracked.has(target) || !layers.removeLayer!(target, id)) {
+      if (!tracked.has(target) || !layers.removeLayer(target, id)) {
         return false;
       }
 
@@ -196,7 +196,7 @@ export function createQueryCacheStore(queryClient: QueryClientLike): ResourceSto
     },
 
     commitLayer(target, id, then) {
-      if (!tracked.has(target) || !layers.commitLayer!(target, id, then)) {
+      if (!tracked.has(target) || !layers.commitLayer(target, id, then)) {
         return false;
       }
 

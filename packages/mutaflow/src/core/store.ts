@@ -1,4 +1,4 @@
-import type { ResourceKey, ResourceListener, ResourceStore } from "../types.js";
+import type { LayeredResourceStore, ResourceKey, ResourceListener } from "../types.js";
 import { notifyListeners } from "./listeners.js";
 
 type Layer = { id: string; apply: (value: unknown) => unknown };
@@ -23,7 +23,7 @@ type Entry = {
  * only its own layer; a run that succeeds folds its layer into the confirmed
  * value.
  */
-export function createResourceStore(initialState: Record<string, unknown> = {}): ResourceStore {
+export function createResourceStore(initialState: Record<string, unknown> = {}): LayeredResourceStore {
   const entries = new Map<string, Entry>(
     Object.entries(initialState).map(([key, value]) => [key, { base: value, layers: [], view: value }]),
   );

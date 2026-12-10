@@ -91,6 +91,7 @@ export type {
   ResolvedFlowContract,
   ResourceKey,
   ResourceListener,
+  LayeredResourceStore,
   ResourceStore,
   SuccessContext,
   UseFlowFormOptions,

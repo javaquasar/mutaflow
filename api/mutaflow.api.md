@@ -274,6 +274,7 @@ type InvalidateEntry = {
     kind: "path";
     value: string;
 };
+type LayeredResourceStore = ResourceStore & Required<Pick<ResourceStore, "getConfirmed" | "pendingLayers" | "addLayer" | "removeLayer" | "commitLayer">>;
 type LockManagerLike = {
     request(name: string, options: {
         mode?: "exclusive" | "shared";
@@ -504,7 +505,7 @@ function createFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta, TState =
 function createIdRegistry(): IdRegistry;
 function createMutationEventStore(options?: MutationEventStoreOptions): MutationEventStore;
 function createRecording(source: MutationEventStore | readonly MutationEvent[], options?: CreateRecordingOptions): MutationRecording;
-function createResourceStore(initialState?: Record<string, unknown>): ResourceStore;
+function createResourceStore(initialState?: Record<string, unknown>): LayeredResourceStore;
 function createTempId(prefix?: string): string;
 function defineFlowContract<TInput, TResult>(contract: FlowContract<TInput, TResult>): FlowContract<TInput, TResult>;
 function defineResource<TValue>(key: string): ResourceKey<TValue>;
@@ -1451,7 +1452,7 @@ type QueryClientLike = {
     };
 };
 type QueryKeyLike = readonly unknown[];
-function createQueryCacheStore(queryClient: QueryClientLike): ResourceStore & {
+function createQueryCacheStore(queryClient: QueryClientLike): LayeredResourceStore & {
     dispose(): void;
 };
 function invalidateQueriesOnSuccess(events: MutationEventStore, queryClient: Pick<QueryClientLike, "invalidateQueries">, options?: InvalidateQueriesOptions): () => void;

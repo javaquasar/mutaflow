@@ -155,6 +155,7 @@ export const toggleTodoFlow = createFlow({
 - The optimistic update is shown at once; only the server call waits for its turn.
 - A Server Action cannot be stopped once it was sent, so no mode aborts a call in flight.
 - A skipped run ends as `cancelled` with a `MutationSkippedError` (`reason` is `"busy"` or `"superseded"`), and its optimistic update is rolled back. `isMutationSkippedError(result.error)` tells it apart from a cancellation by the user.
+- Cancelling a run whose action was already called aborts the `signal` the action got (`context.signal`). An action that stops on it, such as a `fetch` with that signal, ends the run as `cancelled` and rolls back its update. A Server Action cannot be stopped once sent: the run waits for its answer and ends with it, so a change the server made stays on screen.
 - Runs are scheduled per flow across all components, and runs with different keys never wait for each other.
 - `defineMutation(...).client(action, { concurrency })` takes the same option.
 - `useFlowForm` submissions of one form are already queued by React's `useActionState`; `concurrency` coordinates runs across forms and components.
@@ -163,7 +164,7 @@ export const toggleTodoFlow = createFlow({
 
 Four quick clicks on a checkbox: Next.js would send four calls, one after another. With `latest` per todo, only the call in flight and the newest click reach the server, and the end state is the last click. Other todos do not wait. This is the toggle in [`examples/next-app`](https://github.com/javaquasar/mutaflow/tree/main/examples/next-app); its end-to-end test clicks four times and counts two calls:
 
-```ts
+```tsx
 // lib/flows.ts
 export const toggleTodoFlow = toggleTodo.client(toggleTodoAction, {
   concurrency: { mode: "latest", key: (input) => input.id },
@@ -617,8 +618,8 @@ export function LiveRefresh() {
 import Redis from "ioredis";
 import { createRedisInvalidationTransport } from "mutaflow/redis";
 
-const redis = new Redis(process.env.REDIS_URL);
-const subscriber = new Redis(process.env.REDIS_URL);
+const redis = new Redis(process.env.REDIS_URL!);
+const subscriber = new Redis(process.env.REDIS_URL!);
 
 export const hub = createInvalidationHub({
   transport: createRedisInvalidationTransport(redis, (channel, listener) => {
@@ -821,6 +822,7 @@ Offline, 5xx and lost answers fail with `InjectedFaultError` (retried, and queue
 ```ts
 // app/routes/api.todos.rename.ts (React Router 7)
 import { createMutationHandler } from "mutaflow/http";
+import type { Route } from "./+types/api.todos.rename";
 
 const handle = createMutationHandler(renameTodo, (input) => db.renameTodo(input), {
   idempotency: { store },
@@ -865,6 +867,8 @@ const toggleTodo = useFlow(toggleTodoFlow, { store, events });
 
 ```tsx
 // SWR
+import { useEffect } from "react";
+import useSWR, { SWRConfig, useSWRConfig } from "swr";
 import { createSwrStore, revalidateOnSuccess, useSwrStore } from "mutaflow/swr";
 
 const store = createSwrStore();
@@ -876,6 +880,7 @@ function Todos() {
   useEffect(() => revalidateOnSuccess(events, mutate), [mutate]);
   const { data } = useSWR<Todo[]>("/api/todos", fetchTodos);
   const toggleTodo = useFlow(toggleTodoFlow, { store, events }); // optimistic.target: "/api/todos"
+  return <TodoList todos={data ?? []} onToggle={toggleTodo.run} />;
 }
 ```
 

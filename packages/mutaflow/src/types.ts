@@ -69,6 +69,13 @@ export type ResourceStore = {
   commitLayer?<TValue>(target: ResourceKey<TValue>, id: string, then?: (confirmed: TValue | undefined) => TValue): boolean;
 };
 
+/**
+ * A store that keeps optimistic updates as layers, as `createResourceStore` and
+ * `createQueryCacheStore` do: the layer methods, optional in `ResourceStore`, are there.
+ */
+export type LayeredResourceStore = ResourceStore &
+  Required<Pick<ResourceStore, "getConfirmed" | "pendingLayers" | "addLayer" | "removeLayer" | "commitLayer">>;
+
 export type MutationEventType =
   | "flow:start"
   | "flow:optimistic-applied"

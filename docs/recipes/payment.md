@@ -21,7 +21,7 @@ const pay = defineSaga({
 });
 
 export const payAction = createMutationAction(payMutation, async (input, context) =>
-  runCheckout({ ...input, mutationId: context.mutationId }, { mutationId: context.mutationId }),
+  runCheckout({ ...input, mutationId: context?.mutationId }, { mutationId: context?.mutationId }),
   { revalidateTag }, { idempotency: { store: idempotencyStore } });
 
 // Client: one payment per order at a time, across tabs.

@@ -178,7 +178,7 @@ The repo uses `packages/` intentionally so the runtime and ecosystem packages ca
 
 See also:
 - [POSITIONING.md](POSITIONING.md)
-- [MVP_API.md](MVP_API.md)
+- [MVP_API.md](MVP_API.md) (the v0.1 design, historical)
 - [ECOSYSTEM_ROADMAP.md](ECOSYSTEM_ROADMAP.md)
 - [CONTRIBUTING.md](CONTRIBUTING.md)
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)

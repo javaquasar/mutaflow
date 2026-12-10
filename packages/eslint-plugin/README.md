@@ -44,6 +44,12 @@ In a module that starts with `"use server"`, every exported function must be a `
 export async function renameTodo(input: RenameInput) {
   await db.todo.update(input);
 }
+```
+
+```ts
+"use server";
+import { createMutationAction } from "mutaflow/next/server";
+import { renameTodo } from "@/lib/mutations"; // defineMutation({ name: "renameTodo", ... })
 
 // ✓
 export const renameTodoAction = createMutationAction(renameTodo, (input) => db.todo.update(input), { revalidateTag, updateTag }, {

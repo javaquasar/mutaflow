@@ -42,7 +42,7 @@ import {
 } from "@mutaflow/testkit";
 
 const flow = createFlow({
-  action: async (input) => ({ id: `todo:${input.title}`, title: input.title }),
+  action: async (input: { title: string }) => ({ id: `todo:${input.title}`, title: input.title }),
   optimistic: optimistic.insert({
     target: "todos:list",
     item: (input) => ({ id: `temp:${input.title}`, title: input.title, pending: true }),
