@@ -74,10 +74,6 @@ function isStringLike(node: Node | undefined): boolean {
   return Boolean(value && ((value.type === "Literal" && typeof value.value === "string") || value.type === "TemplateLiteral"));
 }
 
-function programOf(context: RuleContext): Node {
-  return (context.sourceCode ?? context.getSourceCode!()).ast;
-}
-
 function hasUseServer(program: Node): boolean {
   for (const statement of program.body as Node[]) {
     if (statement.type !== "ExpressionStatement" || typeof statement.directive !== "string") {

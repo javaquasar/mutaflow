@@ -39,7 +39,7 @@ const profiles: NextRevalidateTagProfile[] = ["max", { expire: 0 }];
 const badProfile: NextRevalidateTagProfile = 60;
 
 // @ts-expect-error revalidateTag must accept a profile that is not a string
-const narrowBindings: NextCacheBindings = { revalidateTag: (tag: string, profile: string) => undefined };
+const narrowBindings: NextCacheBindings = { revalidateTag: (_tag: string, _profile: string) => undefined };
 
 export { next15, next16, action, next15Action, profiles, badProfile, narrowBindings };
 

@@ -2217,7 +2217,7 @@ const tests = [
       let setServerTodos;
       let mutation;
       const flow = createFlow({
-        action: async function createTodo(input) {
+        action: async function createTodo(_input) {
           const created = await deferred.promise;
           // Mimics Next.js applying the revalidated RSC payload inside the action's transition.
           startTransition(() => setServerTodos((current) => [created, ...current]));

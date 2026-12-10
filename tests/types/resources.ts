@@ -121,7 +121,7 @@ optimistic.update({
 // Untyped flows keep working.
 const untypedFlow = createFlow({
   action: createTodo,
-  optimistic: { target: "todos:list", apply: (current, input) => current },
+  optimistic: { target: "todos:list", apply: (current, _input) => current },
 });
 const noOptimisticFlow = createFlow({ action: createTodo });
 

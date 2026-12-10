@@ -13,7 +13,7 @@ const outDir = join(root, "node_modules/.cache/mutaflow-examples");
 
 export async function loadExample(path) {
   mkdirSync(outDir, { recursive: true });
-  const outfile = join(outDir, `${path.replace(/[\/]/g, "__").replace(/\.[jt]sx?$/, "")}.mjs`);
+  const outfile = join(outDir, `${path.replace(/[/]/g, "__").replace(/\.[jt]sx?$/, "")}.mjs`);
   await build({
     entryPoints: [join(root, "examples/integrations/src", path)],
     outfile,

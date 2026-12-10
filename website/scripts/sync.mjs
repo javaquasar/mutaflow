@@ -76,7 +76,7 @@ export function splitSections(markdown) {
   let current = { title: "", lines: [] };
   let fence = false;
 
-  for (const line of markdown.replace(/^﻿/, "").split(/\r?\n/)) {
+  for (const line of markdown.replace(/^\uFEFF/, "").split(/\r?\n/)) {
     if (/^(```|~~~)/.test(line)) fence = !fence;
 
     if (!fence && line.startsWith("## ")) {
@@ -210,17 +210,17 @@ ${text}` : text);
   }
 
   for (const page of PACKAGE_PAGES) {
-    const text = readFileSync(join(root, page.source), "utf8").replace(/^﻿/, "");
+    const text = readFileSync(join(root, page.source), "utf8").replace(/^\uFEFF/, "");
     const markdown = rewriteLinks(text, { anchors, sourceDir: dirname(page.source) });
     write(`packages/${page.slug}.md`, `${escapeVue(markdown).trim()}${editLink(page.source)}`);
   }
 
   for (const page of API_PAGES) {
-    const text = readFileSync(join(root, page.source), "utf8").replace(/^﻿/, "");
+    const text = readFileSync(join(root, page.source), "utf8").replace(/^\uFEFF/, "");
     write(`api/${page.slug}.md`, `${escapeVue(text).trim()}${editLink(page.source)}`);
   }
 
-  const concepts = readFileSync(join(root, "docs/CONCEPTS.md"), "utf8").replace(/^﻿/, "");
+  const concepts = readFileSync(join(root, "docs/CONCEPTS.md"), "utf8").replace(/^\uFEFF/, "");
   write("guide/concepts.md", `${escapeVue(rewriteLinks(concepts, { anchors, sourceDir: "docs" })).trim()}${editLink("docs/CONCEPTS.md")}`);
 
   // docs/recipes and docs/migration: one page per file, titled by its first heading.
@@ -233,7 +233,7 @@ ${text}` : text);
     if (dir === "migration") pages.push({ source: "docs/STABILITY.md", slug: "stability" });
 
     for (const page of pages) {
-      const text = readFileSync(join(root, page.source), "utf8").replace(/^﻿/, "");
+      const text = readFileSync(join(root, page.source), "utf8").replace(/^\uFEFF/, "");
       const title = /^# (.+)$/m.exec(text)?.[1] ?? page.slug;
       write(`${dir}/${page.slug}.md`, `${escapeVue(rewriteLinks(text, { anchors, sourceDir: dirname(page.source) })).trim()}${editLink(page.source)}`);
       guides[dir].push({ link: `/${dir}/${page.slug}`, text: title.replace(/^Recipe: /, "").replace(/^Migrating from /, "From ").replace(/`/g, "") });

@@ -90,7 +90,7 @@ test("reconcile gets the confirmed value with this run's update, not the updates
     name: "increment",
     action: (input) => (input.slow ? slow.promise : Promise.resolve({ count: input.by })),
     optimistic: { target: "count", apply: (count, input) => count + input.by },
-    reconcile: { target: "count", onSuccess: (confirmed, result) => { seen.push(confirmed); return confirmed; } },
+    reconcile: { target: "count", onSuccess: (confirmed, _result) => { seen.push(confirmed); return confirmed; } },
   });
 
   const pending = runFlow(increment, { by: 10, slow: true }, { store });
