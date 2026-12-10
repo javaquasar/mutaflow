@@ -11,7 +11,8 @@ const groups = [...new Set(generated.features.map((page) => page.group))];
 
 export default defineConfig({
   title: "Mutaflow",
-  description: "Mutations that survive real users: optimistic UI, retries, conflicts, offline queues and cache invalidation for React and Next.js, declared once and tested like code.",
+  description:
+    "Mutations that survive real users: optimistic UI, retries, conflicts, offline queues and cache invalidation for React and Next.js, declared once and tested like code.",
   // Served at https://javaquasar.github.io/mutaflow/; DOCS_BASE overrides it, e.g. "/" for a custom domain.
   base: process.env.DOCS_BASE ?? "/mutaflow/",
   cleanUrls: true,

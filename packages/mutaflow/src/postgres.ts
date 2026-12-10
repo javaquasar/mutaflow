@@ -60,7 +60,10 @@ function table(name: string): string {
     throw new TypeError(`mutaflow/postgres: "${name}" is not a valid table name (letters, digits and _, with an optional schema).`);
   }
 
-  return name.split(".").map((part) => `"${part}"`).join(".");
+  return name
+    .split(".")
+    .map((part) => `"${part}"`)
+    .join(".");
 }
 
 function names(tables: PostgresTables = {}) {
@@ -131,14 +134,19 @@ export async function prunePostgresStores(
   const t = names(tables);
   let deleted = 0;
 
-  for (const [name, column] of [[t.idempotency, "expires_at"], [t.sagas, "expires_at"], [t.rateLimits, "reset_at"]] as const) {
+  for (const [name, column] of [
+    [t.idempotency, "expires_at"],
+    [t.sagas, "expires_at"],
+    [t.rateLimits, "reset_at"],
+  ] as const) {
     deleted += (await query(`DELETE FROM ${name} WHERE ${column} <= clock_timestamp() RETURNING 1 AS deleted`)).length;
   }
 
-  deleted += (await query(
-    `DELETE FROM ${t.invalidations} WHERE created_at <= ${later("$1")} RETURNING 1 AS deleted`,
-    [-(options.invalidationsMaxAgeMs ?? 60 * 60 * 1000)],
-  )).length;
+  deleted += (
+    await query(`DELETE FROM ${t.invalidations} WHERE created_at <= ${later("$1")} RETURNING 1 AS deleted`, [
+      -(options.invalidationsMaxAgeMs ?? 60 * 60 * 1000),
+    ])
+  ).length;
 
   return deleted;
 }
@@ -152,9 +160,12 @@ export type PostgresStoreOptions = {
 };
 
 function isRecord(value: unknown): value is IdempotencyRecord {
-  return typeof value === "object" && value !== null
-    && ((value as IdempotencyRecord).state === "pending" || (value as IdempotencyRecord).state === "done")
-    && typeof (value as IdempotencyRecord).fingerprint === "string";
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    ((value as IdempotencyRecord).state === "pending" || (value as IdempotencyRecord).state === "done") &&
+    typeof (value as IdempotencyRecord).fingerprint === "string"
+  );
 }
 
 /** How many times `claim` retries when the row it found expires before it reads it. */
@@ -439,7 +450,9 @@ export function splitForNotify(message: InvalidationMessage, limit = NOTIFY_LIMI
       batch = [];
     }
     if (byteLength(encode([entry])) >= limit) {
-      throw new RangeError(`createPostgresInvalidationTransport: one invalidation of ${message.action} is over the ${limit}-byte NOTIFY limit.`);
+      throw new RangeError(
+        `createPostgresInvalidationTransport: one invalidation of ${message.action} is over the ${limit}-byte NOTIFY limit.`,
+      );
     }
     batch.push(entry);
   }
@@ -502,7 +515,9 @@ export function createPostgresInvalidationTransport(
       // PGlite: in the same process, it does not drop.
       if (typeof listener === "object" && "listen" in listener) {
         let unlisten: () => unknown = () => {};
-        const ready = listener.listen(channel, onPayload).then((stop) => { unlisten = stop; });
+        const ready = listener.listen(channel, onPayload).then((stop) => {
+          unlisten = stop;
+        });
         ready.catch((error: unknown) => console.error("[mutaflow] LISTEN failed", error));
         return () => {
           stopped = true;
@@ -530,7 +545,10 @@ export function createPostgresInvalidationTransport(
             console.warn("[mutaflow] LISTEN connection lost; opening a new one", error ?? "");
             schedule();
           } else {
-            console.error("[mutaflow] LISTEN connection lost: invalidations from other instances stop. Pass a function that connects, to reconnect.", error ?? "");
+            console.error(
+              "[mutaflow] LISTEN connection lost: invalidations from other instances stop. Pass a function that connects, to reconnect.",
+              error ?? "",
+            );
           }
         };
         const detach = () => {
@@ -580,17 +598,19 @@ export function createPostgresInvalidationTransport(
       return () => {
         stopped = true;
         clearTimeout(timer);
-        void ready.then(async () => {
-          const held = current;
-          current = undefined;
-          if (!held) return;
-          held.detach();
-          if (reconnects) {
-            await held.client.end?.();
-          } else {
-            await held.client.query(`UNLISTEN "${channel}"`);
-          }
-        }).catch(() => {});
+        void ready
+          .then(async () => {
+            const held = current;
+            current = undefined;
+            if (!held) return;
+            held.detach();
+            if (reconnects) {
+              await held.client.end?.();
+            } else {
+              await held.client.query(`UNLISTEN "${channel}"`);
+            }
+          })
+          .catch(() => {});
       };
     },
   };

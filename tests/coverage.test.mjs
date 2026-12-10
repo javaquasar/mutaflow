@@ -25,10 +25,11 @@ const createTodo = defineMutation({
 });
 const renameTodo = defineMutation({
   name: "renameTodo",
-  consistency: ({ result }) => consistency.immediate({
-    tags: [todos.tags.todos.byId(result.id)],
-    paths: [todos.paths.todos.byId(result.id)],
-  }),
+  consistency: ({ result }) =>
+    consistency.immediate({
+      tags: [todos.tags.todos.byId(result.id)],
+      paths: [todos.paths.todos.byId(result.id)],
+    }),
 });
 
 const reads = {
@@ -50,23 +51,27 @@ test("the report maps each read to the mutations that refresh it", () => {
     ],
   });
 
-  assert.deepEqual(report.reads.map((read) => [read.name, read.refreshedBy]), [
-    ["todo list", ["createTodo"]],
-    ["todo page", ["createTodo", "renameTodo"]],
-  ]);
-  assert.deepEqual(report.mutations.map((mutation) => [mutation.name, mutation.refreshes]), [
-    ["createTodo", ["todo list", "todo page"]],
-    ["renameTodo", ["todo page"]],
-  ]);
+  assert.deepEqual(
+    report.reads.map((read) => [read.name, read.refreshedBy]),
+    [
+      ["todo list", ["createTodo"]],
+      ["todo page", ["createTodo", "renameTodo"]],
+    ],
+  );
+  assert.deepEqual(
+    report.mutations.map((mutation) => [mutation.name, mutation.refreshes]),
+    [
+      ["createTodo", ["todo list", "todo page"]],
+      ["renameTodo", ["todo page"]],
+    ],
+  );
   assert.deepEqual(report.staleReads, []);
   assert.deepEqual(report.unusedInvalidations, []);
   assert.doesNotThrow(() => expectContractCoverage(report));
-  assert.equal(report.toMarkdown(), [
-    "| Read | createTodo | renameTodo |",
-    "|---|:-:|:-:|",
-    "| todo list | ✓ |  |",
-    "| todo page | ✓ | ✓ |",
-  ].join("\n"));
+  assert.equal(
+    report.toMarkdown(),
+    ["| Read | createTodo | renameTodo |", "|---|:-:|:-:|", "| todo list | ✓ |  |", "| todo page | ✓ | ✓ |"].join("\n"),
+  );
 });
 
 test("a read no mutation refreshes is reported as stale", () => {
@@ -106,12 +111,20 @@ test("a mutation that invalidates nothing is reported, and flows and bare contra
     reads,
     mutations: [
       { flow, input: {}, result: {} },
-      { name: "markAllDone", contract: { invalidate: ({ input }) => input.ids.map((id) => todos.tags.todos.byId(id)) }, input: { ids: ["t1"] }, result: null },
+      {
+        name: "markAllDone",
+        contract: { invalidate: ({ input }) => input.ids.map((id) => todos.tags.todos.byId(id)) },
+        input: { ids: ["t1"] },
+        result: null,
+      },
       { name: "logOnly", contract: {}, input: {}, result: null },
     ],
   });
 
-  assert.deepEqual(report.mutations.map((mutation) => mutation.name), ["toggleFlow", "markAllDone", "logOnly"]);
+  assert.deepEqual(
+    report.mutations.map((mutation) => mutation.name),
+    ["toggleFlow", "markAllDone", "logOnly"],
+  );
   assert.deepEqual(report.reads.find((read) => read.name === "todo page").refreshedBy, ["markAllDone"]);
   assert.deepEqual(report.silentMutations, ["logOnly"]);
   assert.throws(() => expectContractCoverage(report), /logOnly invalidates nothing/);
@@ -124,12 +137,15 @@ test("the failure message lists every problem and the matrix", () => {
     mutations: [{ name: "m", contract: {}, input: {}, result: {} }],
   });
 
-  assert.throws(() => expectContractCoverage(report), (error) => {
-    assert.match(error.message, /no mutation refreshes the read "a \| b"/);
-    assert.match(error.message, /m invalidates nothing/);
-    assert.match(error.message, /\| a \\\| b \|/);
-    return true;
-  });
+  assert.throws(
+    () => expectContractCoverage(report),
+    (error) => {
+      assert.match(error.message, /no mutation refreshes the read "a \| b"/);
+      assert.match(error.message, /m invalidates nothing/);
+      assert.match(error.message, /\| a \\\| b \|/);
+      return true;
+    },
+  );
 });
 
 test("the Markdown table escapes pipes and backslashes in names", () => {
@@ -139,9 +155,5 @@ test("the Markdown table escapes pipes and backslashes in names", () => {
   });
 
   // A backslash before a pipe is escaped too, so the pipe stays escaped.
-  assert.equal(report.toMarkdown(), [
-    String.raw`| Read | save\\\|it |`,
-    "|---|:-:|",
-    String.raw`| a\|b \\ | ✓ |`,
-  ].join("\n"));
+  assert.equal(report.toMarkdown(), [String.raw`| Read | save\\\|it |`, "|---|:-:|", String.raw`| a\|b \\ | ✓ |`].join("\n"));
 });

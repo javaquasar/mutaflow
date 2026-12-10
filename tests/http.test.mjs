@@ -37,7 +37,9 @@ function createDatabase() {
   let writes = 0;
   return {
     todos,
-    get writes() { return writes; },
+    get writes() {
+      return writes;
+    },
     rename(input) {
       writes += 1;
       const todo = todos.get(input.id);
@@ -51,7 +53,12 @@ function createDatabase() {
 function createHandler(db, options = {}) {
   return createMutationHandler(renameTodo, async (input) => db.rename(input), {
     idempotency: { store: createMemoryIdempotencyStore() },
-    precondition: { current: (input) => { const todo = db.todos.get(input.id); return todo && { version: todo.version, value: todo }; } },
+    precondition: {
+      current: (input) => {
+        const todo = db.todos.get(input.id);
+        return todo && { version: todo.version, value: todo };
+      },
+    },
     ...options,
   });
 }
@@ -109,7 +116,9 @@ test("the handler answers React Router's and TanStack Start's { request } and a 
   const init = { method: "POST", headers: { "content-type": "application/json" }, body };
 
   const viaArgs = await handler({ request: new Request("http://app.test/a", init), params: {}, context: {} });
-  const viaRequest = await handler(new Request("http://app.test/a", { ...init, body: JSON.stringify({ input: { id: "t1", title: "B", version: 2 } }) }));
+  const viaRequest = await handler(
+    new Request("http://app.test/a", { ...init, body: JSON.stringify({ input: { id: "t1", title: "B", version: 2 } }) }),
+  );
 
   assert.equal(viaArgs.status, 200);
   assert.equal(viaArgs.headers.get("cache-control"), "no-store");
@@ -120,11 +129,14 @@ test("the handler answers React Router's and TanStack Start's { request } and a 
 test("a retry with the same mutation id gets the saved result and does not write again", async () => {
   const db = createDatabase();
   const handler = createHandler(db);
-  const send = () => handler(new Request("http://app.test/a", {
-    method: "POST",
-    headers: { "content-type": "application/json", [MUTATION_ID_HEADER]: "m-7" },
-    body: JSON.stringify({ input: { id: "t1", title: "Oat milk", version: 1 } }),
-  }));
+  const send = () =>
+    handler(
+      new Request("http://app.test/a", {
+        method: "POST",
+        headers: { "content-type": "application/json", [MUTATION_ID_HEADER]: "m-7" },
+        body: JSON.stringify({ input: { id: "t1", title: "Oat milk", version: 1 } }),
+      }),
+    );
 
   const first = await (await send()).json();
   const retry = await (await send()).json();
@@ -151,8 +163,18 @@ test("failures are answers with 4xx: invalid input, conflicts, missing versions"
 
   const statuses = [];
   const handler = createHandler(db);
-  for (const input of [{ id: "t1", title: "" , version: 5 }, { id: "t1", title: "x", version: 1 }, { id: "t1", title: "x" }]) {
-    const response = await handler(new Request("http://app.test/a", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ input }) }));
+  for (const input of [
+    { id: "t1", title: "", version: 5 },
+    { id: "t1", title: "x", version: 1 },
+    { id: "t1", title: "x" },
+  ]) {
+    const response = await handler(
+      new Request("http://app.test/a", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ input }),
+      }),
+    );
     statuses.push(response.status);
   }
   assert.deepEqual(statuses, [422, 409, 428]);
@@ -185,7 +207,11 @@ test("a 5xx is no answer: the flow retries it with the same mutation id", async 
     return calls === 1 ? new Response("Bad gateway", { status: 502 }) : handler(request);
   };
 
-  const run = await runFlow(renameTodo.client(createHttpAction("/x", { fetch: flaky })), { id: "t1", title: "A", version: 1 }, { retries: 2, mutationId: "m-9" });
+  const run = await runFlow(
+    renameTodo.client(createHttpAction("/x", { fetch: flaky })),
+    { id: "t1", title: "A", version: 1 },
+    { retries: 2, mutationId: "m-9" },
+  );
 
   assert.equal(run.status, "success");
   assert.equal(run.attempts, 2);
@@ -218,14 +244,22 @@ test("offline, the outbox keeps the run and sends it later with the same mutatio
 
 test("a thrown handler error is a 500 without its message, and the client throws MutationHttpError", async () => {
   const reported = [];
-  const handler = createMutationHandler(renameTodo, async () => { throw new Error("password=hunter2 in the SQL"); }, {
-    onError: (error) => reported.push(error.message),
-  });
-  const response = await handler(new Request("http://app.test/a", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ input: { id: "t1", title: "x", version: 1 } }),
-  }));
+  const handler = createMutationHandler(
+    renameTodo,
+    async () => {
+      throw new Error("password=hunter2 in the SQL");
+    },
+    {
+      onError: (error) => reported.push(error.message),
+    },
+  );
+  const response = await handler(
+    new Request("http://app.test/a", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ input: { id: "t1", title: "x", version: 1 } }),
+    }),
+  );
 
   assert.equal(response.status, 500);
   assert.doesNotMatch(await response.text(), /hunter2/);
@@ -251,11 +285,15 @@ test("form posts work without JavaScript, and bad requests are refused", async (
   assert.equal(get.status, 405);
   assert.equal(get.headers.get("allow"), "POST");
 
-  const broken = await handler(new Request("http://app.test/a", { method: "POST", headers: { "content-type": "application/json" }, body: "{" }));
+  const broken = await handler(
+    new Request("http://app.test/a", { method: "POST", headers: { "content-type": "application/json" }, body: "{" }),
+  );
   assert.equal(broken.status, 400);
   assert.equal((await broken.json()).failure.code, "invalid_request");
 
-  const noInput = await handler(new Request("http://app.test/a", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }));
+  const noInput = await handler(
+    new Request("http://app.test/a", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }),
+  );
   assert.equal((await noInput.json()).failure.code, "invalid_request");
 
   const text = await handler(new Request("http://app.test/a", { method: "POST", headers: { "content-type": "text/plain" }, body: "hi" }));
@@ -269,7 +307,10 @@ test("cache bindings receive the invalidations, and headers are sent with each a
   const log = [];
   const action = createHttpAction("/x", { fetch: fetchTo(handler, log), headers: () => ({ "x-csrf-token": "abc" }) });
 
-  await action({ id: "t1", title: "A", version: 1 }, { mutationId: "m-1", traceparent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01" });
+  await action(
+    { id: "t1", title: "A", version: 1 },
+    { mutationId: "m-1", traceparent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01" },
+  );
 
   assert.deepEqual(purged, ["todos.byId.t1"]);
   assert.equal(log[0].headers.get("x-csrf-token"), "abc");
@@ -278,7 +319,9 @@ test("cache bindings receive the invalidations, and headers are sent with each a
 });
 
 test("a handler may return conflictFailure itself, from its conditional write", async () => {
-  const handler = createMutationHandler(renameTodo, async (input) => conflictFailure({ expectedVersion: input.version, currentVersion: 9 }));
+  const handler = createMutationHandler(renameTodo, async (input) =>
+    conflictFailure({ expectedVersion: input.version, currentVersion: 9 }),
+  );
   const action = createHttpAction("/x", { fetch: fetchTo(handler) });
 
   const result = await action({ id: "t1", title: "x", version: 1 });
@@ -293,13 +336,19 @@ test("createMutationHandler passes the handler the mutation id and trace context
     seen.push(context);
     return { id: input.id, title: input.title, version: 1 };
   });
-  const post = (headers) => handler(new Request("http://app.test/rename", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...headers },
-    body: JSON.stringify({ input: { id: "a", title: "Milk" } }),
-  }));
+  const post = (headers) =>
+    handler(
+      new Request("http://app.test/rename", {
+        method: "POST",
+        headers: { "content-type": "application/json", ...headers },
+        body: JSON.stringify({ input: { id: "a", title: "Milk" } }),
+      }),
+    );
 
-  assert.equal((await post({ [MUTATION_ID_HEADER]: "m-1", traceparent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01" })).status, 200);
+  assert.equal(
+    (await post({ [MUTATION_ID_HEADER]: "m-1", traceparent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01" })).status,
+    200,
+  );
   assert.equal((await post({})).status, 200);
 
   assert.equal(seen[0].mutationId, "m-1");

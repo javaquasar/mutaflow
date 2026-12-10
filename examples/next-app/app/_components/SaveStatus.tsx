@@ -13,11 +13,19 @@ export function TodoSaveStatus({ id }: { id: string }) {
   const { pending, latest } = useMutationState(toggleTodoFlow, { events, key: id });
 
   if (pending) {
-    return <span role="status" style={{ color: "#425466", fontSize: 13 }}>Saving…</span>;
+    return (
+      <span role="status" style={{ color: "#425466", fontSize: 13 }}>
+        Saving…
+      </span>
+    );
   }
 
   if (latest?.status === "error") {
-    return <span role="status" style={{ color: "#d1242f", fontSize: 13 }}>Not saved</span>;
+    return (
+      <span role="status" style={{ color: "#d1242f", fontSize: 13 }}>
+        Not saved
+      </span>
+    );
   }
 
   return null;

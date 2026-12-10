@@ -61,9 +61,7 @@ function toCommand(client: RedisClientLike): RedisCommand {
     return (args) => node.sendCommand(args);
   }
 
-  throw new TypeError(
-    "createRedisIdempotencyStore: pass an ioredis or node-redis client, or a function (args) => Promise<reply>.",
-  );
+  throw new TypeError("createRedisIdempotencyStore: pass an ioredis or node-redis client, or a function (args) => Promise<reply>.");
 }
 
 function replyText(reply: unknown): string | undefined {
@@ -117,10 +115,7 @@ const CLAIM_ATTEMPTS = 5;
  *
  * The package does not depend on a Redis client: pass the one your app uses.
  */
-export function createRedisIdempotencyStore(
-  client: RedisClientLike,
-  options: RedisIdempotencyStoreOptions = {},
-): IdempotencyStore {
+export function createRedisIdempotencyStore(client: RedisClientLike, options: RedisIdempotencyStoreOptions = {}): IdempotencyStore {
   const command = toCommand(client);
   const prefix = options.prefix ?? "";
   const serializer = options.serializer ?? JSON;

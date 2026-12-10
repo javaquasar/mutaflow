@@ -22,14 +22,25 @@ export function readApiExports() {
         exports.set(heading[1], current);
         continue;
       }
-      const declared = /^(?:declare\s+)?(?:abstract\s+)?(?:type|interface|function|const|let|class|enum|namespace)\s+([A-Za-z_$][\w$]*)/.exec(line);
+      const declared =
+        /^(?:declare\s+)?(?:abstract\s+)?(?:type|interface|function|const|let|class|enum|namespace)\s+([A-Za-z_$][\w$]*)/.exec(line);
       if (current && declared) current.add(declared[1]);
     }
   }
   return exports;
 }
 
-const SKIP_DIRS = new Set(["node_modules", "dist", ".vitepress/dist", ".vitepress/cache", ".next", "playwright-report", "test-results", ".git", ".claude"]);
+const SKIP_DIRS = new Set([
+  "node_modules",
+  "dist",
+  ".vitepress/dist",
+  ".vitepress/cache",
+  ".next",
+  "playwright-report",
+  "test-results",
+  ".git",
+  ".claude",
+]);
 
 function walk(dir, accept, out = []) {
   for (const name of readdirSync(dir)) {
@@ -61,7 +72,13 @@ export function importsIn(text) {
     const names = match[2]
       .split(",")
       // A JSDoc example has " * " in front of each line.
-      .map((part) => part.replace(/^\s*\*?\s*/, "").replace(/^type\s+/, "").split(/\s+as\s+/)[0].trim())
+      .map((part) =>
+        part
+          .replace(/^\s*\*?\s*/, "")
+          .replace(/^type\s+/, "")
+          .split(/\s+as\s+/)[0]
+          .trim(),
+      )
       .filter(Boolean);
     found.push({ specifier: match[3], names, line });
   }
@@ -80,7 +97,7 @@ function exampleText(file, text) {
 
 function insideFence(text, offset) {
   const before = text.slice(0, offset);
-  return ((before.match(/^```/gm) ?? []).length % 2) === 1;
+  return (before.match(/^```/gm) ?? []).length % 2 === 1;
 }
 
 export function checkDocs() {

@@ -39,7 +39,9 @@ function tags(checker, exported) {
       found.push("@experimental");
     } else if (tag.name === "deprecated") {
       if (!/since \d+\.\d+/.test(text)) {
-        problems.push(`${exported.name}: @deprecated must say since which version and what to use instead ("since 0.7: use X"), got "${text}"`);
+        problems.push(
+          `${exported.name}: @deprecated must say since which version and what to use instead ("since 0.7: use X"), got "${text}"`,
+        );
       }
       found.push(`@deprecated ${text}`);
     }
@@ -82,14 +84,17 @@ function report(pkg) {
     }
   }
 
-  const program = ts.createProgram(entries.map(([, file]) => file), {
-    module: ts.ModuleKind.NodeNext,
-    moduleResolution: ts.ModuleResolutionKind.NodeNext,
-    target: ts.ScriptTarget.ES2022,
-    strict: true,
-    skipLibCheck: true,
-    noEmit: true,
-  });
+  const program = ts.createProgram(
+    entries.map(([, file]) => file),
+    {
+      module: ts.ModuleKind.NodeNext,
+      moduleResolution: ts.ModuleResolutionKind.NodeNext,
+      target: ts.ScriptTarget.ES2022,
+      strict: true,
+      skipLibCheck: true,
+      noEmit: true,
+    },
+  );
   const checker = program.getTypeChecker();
   const lines = [
     `# ${manifest.name} public API`,
@@ -155,7 +160,10 @@ for (const pkg of packages) {
 }
 
 for (const entry of experimentalEntries) {
-  if (!seenEntries.has(entry) && !packages.some((pkg) => JSON.parse(readFileSync(join(root, "packages", pkg, "package.json"), "utf8")).name === entry)) {
+  if (
+    !seenEntries.has(entry) &&
+    !packages.some((pkg) => JSON.parse(readFileSync(join(root, "packages", pkg, "package.json"), "utf8")).name === entry)
+  ) {
     problems.push(`api/stability.json lists ${entry}, which is not an entry point of any package`);
   }
 }

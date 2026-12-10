@@ -14,7 +14,7 @@ RuleTester.itOnly = RuleTester.it;
 const js = new RuleTester({ languageOptions: { ecmaVersion: 2024, sourceType: "module" } });
 const ts = new RuleTester({ languageOptions: { parser: tsParser, sourceType: "module" } });
 
-test("server-action-contract: exported actions in a \"use server\" module need a contract", () => {
+test('server-action-contract: exported actions in a "use server" module need a contract', () => {
   const rule = mutaflow.rules["server-action-contract"];
   const valid = [
     `"use server";\nexport const renameTodoAction = createMutationAction(renameTodo, handler, cache, { idempotency });`,
@@ -32,7 +32,10 @@ test("server-action-contract: exported actions in a \"use server\" module need a
   js.run("server-action-contract", rule, {
     valid,
     invalid: [
-      { code: `"use server";\nexport async function renameTodo(input) { await db.save(input); }`, errors: [{ messageId: "missing", data: { name: "renameTodo" } }] },
+      {
+        code: `"use server";\nexport async function renameTodo(input) { await db.save(input); }`,
+        errors: [{ messageId: "missing", data: { name: "renameTodo" } }],
+      },
       { code: `"use strict";\n"use server";\nexport const deleteTodo = async (id) => db.delete(id);`, errors: [{ messageId: "missing" }] },
       { code: `"use server";\nexport default async function () {}`, errors: [{ messageId: "missing", data: { name: "default" } }] },
     ],
@@ -40,7 +43,12 @@ test("server-action-contract: exported actions in a \"use server\" module need a
 
   ts.run("server-action-contract (TypeScript)", rule, {
     valid: [`"use server";\nexport const renameTodoAction = createMutationAction(renameTodo, handler, cache) satisfies Action;`],
-    invalid: [{ code: `"use server";\nexport const rename = (async (input: { id: string }) => input) as Action;`, errors: [{ messageId: "missing" }] }],
+    invalid: [
+      {
+        code: `"use server";\nexport const rename = (async (input: { id: string }) => input) as Action;`,
+        errors: [{ messageId: "missing" }],
+      },
+    ],
   });
 });
 
@@ -58,8 +66,14 @@ test("idempotent-writes: server writes need idempotency or a precondition", () =
       { code: `createMutationAction(signOut, handler, cache);`, options: [{ allow: ["signOut"] }] },
     ],
     invalid: [
-      { code: `createMutationAction(renameTodo, handler, cache);`, errors: [{ messageId: "missing", data: { wrapper: "createMutationAction" } }] },
-      { code: `server.withFlowContract(contract, handler, cache, { tracer });`, errors: [{ messageId: "missing", data: { wrapper: "withFlowContract" } }] },
+      {
+        code: `createMutationAction(renameTodo, handler, cache);`,
+        errors: [{ messageId: "missing", data: { wrapper: "createMutationAction" } }],
+      },
+      {
+        code: `server.withFlowContract(contract, handler, cache, { tracer });`,
+        errors: [{ messageId: "missing", data: { wrapper: "withFlowContract" } }],
+      },
       { code: `createMutationHandler(renameTodo, handler, { authorize });`, errors: [{ messageId: "missing" }] },
     ],
   });
@@ -113,12 +127,15 @@ test("the recommended config turns the rules on in a flat config", () => {
     "actions.js",
   );
 
-  assert.deepEqual(messages.map((message) => [message.ruleId, message.severity]), [
-    ["mutaflow/server-action-contract", 2],
-    ["mutaflow/idempotent-writes", 2],
-    ["mutaflow/no-string-tags", 1],
-    ["mutaflow/flow-name", 2],
-  ]);
+  assert.deepEqual(
+    messages.map((message) => [message.ruleId, message.severity]),
+    [
+      ["mutaflow/server-action-contract", 2],
+      ["mutaflow/idempotent-writes", 2],
+      ["mutaflow/no-string-tags", 1],
+      ["mutaflow/flow-name", 2],
+    ],
+  );
   assert.equal(mutaflow.meta.name, "@mutaflow/eslint-plugin");
   for (const rule of Object.values(mutaflow.rules)) {
     assert.match(rule.meta.docs.url, /packages\/eslint-plugin#/);

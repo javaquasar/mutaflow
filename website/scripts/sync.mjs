@@ -114,26 +114,29 @@ function headings(markdown) {
 export function rewriteLinks(markdown, { anchors, sourceDir }) {
   let fence = false;
 
-  return markdown.split("\n").map((line) => {
-    if (/^(```|~~~)/.test(line)) fence = !fence;
-    if (fence) return line;
+  return markdown
+    .split("\n")
+    .map((line) => {
+      if (/^(```|~~~)/.test(line)) fence = !fence;
+      if (fence) return line;
 
-    return line.replace(/(!?)\[([^\]]*)\]\(([^)\s]+)\)/g, (match, bang, text, href) => {
-      if (/^(https?:|mailto:)/.test(href)) return match;
+      return line.replace(/(!?)\[([^\]]*)\]\(([^)\s]+)\)/g, (match, bang, text, href) => {
+        if (/^(https?:|mailto:)/.test(href)) return match;
 
-      if (href.startsWith("#")) {
-        const page = anchors.get(href.slice(1));
-        return page ? `${bang}[${text}](${page}${href})` : match;
-      }
+        if (href.startsWith("#")) {
+          const page = anchors.get(href.slice(1));
+          return page ? `${bang}[${text}](${page}${href})` : match;
+        }
 
-      // A file of the repository: show it on GitHub.
-      const path = join(sourceDir, href).replace(/\\/g, "/").replace(/^\.\//, "");
-      const kind = bang ? "raw" : "blob";
-      return kind === "raw"
-        ? `${bang}[${text}](https://raw.githubusercontent.com/javaquasar/mutaflow/main/${path})`
-        : `${bang}[${text}](${REPO_URL}/blob/main/${path})`;
-    });
-  }).join("\n");
+        // A file of the repository: show it on GitHub.
+        const path = join(sourceDir, href).replace(/\\/g, "/").replace(/^\.\//, "");
+        const kind = bang ? "raw" : "blob";
+        return kind === "raw"
+          ? `${bang}[${text}](https://raw.githubusercontent.com/javaquasar/mutaflow/main/${path})`
+          : `${bang}[${text}](${REPO_URL}/blob/main/${path})`;
+      });
+    })
+    .join("\n");
 }
 
 /**
@@ -143,12 +146,18 @@ export function rewriteLinks(markdown, { anchors, sourceDir }) {
 function escapeVue(markdown) {
   let fence = false;
 
-  return markdown.split("\n").map((line) => {
-    if (/^(```|~~~)/.test(line)) fence = !fence;
-    if (fence) return line;
-    // Inline code is escaped by VitePress; only bare text needs it.
-    return line.split(/(`[^`]*`)/).map((part, index) => (index % 2 === 1 ? part : part.replace(/\{\{/g, "&#123;&#123;"))).join("");
-  }).join("\n");
+  return markdown
+    .split("\n")
+    .map((line) => {
+      if (/^(```|~~~)/.test(line)) fence = !fence;
+      if (fence) return line;
+      // Inline code is escaped by VitePress; only bare text needs it.
+      return line
+        .split(/(`[^`]*`)/)
+        .map((part, index) => (index % 2 === 1 ? part : part.replace(/\{\{/g, "&#123;&#123;")))
+        .join("");
+    })
+    .join("\n");
 }
 
 function editLink(source) {
@@ -191,20 +200,27 @@ export function syncDocs({ root, out }) {
   const write = (path, text) => {
     mkdirSync(dirname(join(out, path)), { recursive: true });
     // Generated pages are edited at their source (see the note at their end), not here.
-    writeFileSync(join(out, path), path.endsWith(".md") ? `---
+    writeFileSync(
+      join(out, path),
+      path.endsWith(".md")
+        ? `---
 editLink: false
 ---
 
-${text}` : text);
+${text}`
+        : text,
+    );
     written.push(path);
   };
 
   for (const page of FEATURE_PAGES) {
-    const body = page.sections.map((title, index) => {
-      const text = byTitle.get(title).body;
-      // The page title is the first section's; the others keep theirs.
-      return index === 0 ? text : `## ${title}\n\n${text}`;
-    }).join("\n\n");
+    const body = page.sections
+      .map((title, index) => {
+        const text = byTitle.get(title).body;
+        // The page title is the first section's; the others keep theirs.
+        return index === 0 ? text : `## ${title}\n\n${text}`;
+      })
+      .join("\n\n");
     const markdown = rewriteLinks(body, { anchors, sourceDir: "packages/mutaflow" });
     write(`features/${page.slug}.md`, `# ${page.title}\n\n${escapeVue(markdown)}${editLink("packages/mutaflow/README.md")}`);
   }
@@ -227,7 +243,9 @@ ${text}` : text);
   const guides = {};
   for (const dir of ["recipes", "migration"]) {
     guides[dir] = [];
-    const files = readdirSync(join(root, "docs", dir)).filter((name) => name.endsWith(".md")).sort();
+    const files = readdirSync(join(root, "docs", dir))
+      .filter((name) => name.endsWith(".md"))
+      .sort();
     const pages = files.map((name) => ({ source: `docs/${dir}/${name}`, slug: name.replace(/\.md$/, "") }));
     // The stability policy goes with the migration guides.
     if (dir === "migration") pages.push({ source: "docs/STABILITY.md", slug: "stability" });
@@ -235,8 +253,17 @@ ${text}` : text);
     for (const page of pages) {
       const text = readFileSync(join(root, page.source), "utf8").replace(/^\uFEFF/, "");
       const title = /^# (.+)$/m.exec(text)?.[1] ?? page.slug;
-      write(`${dir}/${page.slug}.md`, `${escapeVue(rewriteLinks(text, { anchors, sourceDir: dirname(page.source) })).trim()}${editLink(page.source)}`);
-      guides[dir].push({ link: `/${dir}/${page.slug}`, text: title.replace(/^Recipe: /, "").replace(/^Migrating from /, "From ").replace(/`/g, "") });
+      write(
+        `${dir}/${page.slug}.md`,
+        `${escapeVue(rewriteLinks(text, { anchors, sourceDir: dirname(page.source) })).trim()}${editLink(page.source)}`,
+      );
+      guides[dir].push({
+        link: `/${dir}/${page.slug}`,
+        text: title
+          .replace(/^Recipe: /, "")
+          .replace(/^Migrating from /, "From ")
+          .replace(/`/g, ""),
+      });
     }
   }
 

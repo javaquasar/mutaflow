@@ -95,10 +95,11 @@ export function createAsyncStorageOutboxStorage(storage: AsyncStorageLike, optio
     await storage.setItem(indexKey, JSON.stringify(ids));
     return ids;
   };
-  const ids = () => (index ??= loadIndex().catch((error: unknown) => {
-    index = undefined;
-    throw error;
-  }));
+  const ids = () =>
+    (index ??= loadIndex().catch((error: unknown) => {
+      index = undefined;
+      throw error;
+    }));
 
   const changeIndex = (change: (ids: string[]) => string[] | undefined) => {
     const next = writes.then(async () => {
@@ -117,7 +118,12 @@ export function createAsyncStorageOutboxStorage(storage: AsyncStorageLike, optio
       await writes;
       const known = await ids();
       if (known.length === 0) return [];
-      return (await readMany(storage, known.map((id) => prefix + id))).flatMap(parseEntry);
+      return (
+        await readMany(
+          storage,
+          known.map((id) => prefix + id),
+        )
+      ).flatMap(parseEntry);
     },
     async put(entry) {
       await changeIndex((current) => (current.includes(entry.mutationId) ? undefined : [...current, entry.mutationId]));
@@ -148,7 +154,11 @@ export function createMmkvOutboxStorage(mmkv: MmkvLike, options: KeyValueOutboxO
   };
 
   return {
-    list: () => mmkv.getAllKeys().filter((key) => key.startsWith(prefix)).flatMap((key) => parseEntry(mmkv.getString(key))),
+    list: () =>
+      mmkv
+        .getAllKeys()
+        .filter((key) => key.startsWith(prefix))
+        .flatMap((key) => parseEntry(mmkv.getString(key))),
     put: (entry) => mmkv.set(prefix + entry.mutationId, JSON.stringify(entry)),
     delete: (mutationId) => remove(prefix + mutationId),
   };

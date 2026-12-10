@@ -16,7 +16,9 @@ if (!target) {
 }
 
 const files = statSync(target).isDirectory()
-  ? readdirSync(target).filter((name) => name.endsWith(".sarif")).map((name) => join(target, name))
+  ? readdirSync(target)
+      .filter((name) => name.endsWith(".sarif"))
+      .map((name) => join(target, name))
   : [target];
 
 if (files.length === 0) {
@@ -50,9 +52,7 @@ for (const file of files) {
       const severity = Number(rule.properties?.["security-severity"]);
       const level = result.level ?? rule.defaultConfiguration?.level ?? "warning";
       const location = result.locations?.[0]?.physicalLocation;
-      const where = location
-        ? `${location.artifactLocation?.uri}:${location.region?.startLine ?? "?"}`
-        : "unknown location";
+      const where = location ? `${location.artifactLocation?.uri}:${location.region?.startLine ?? "?"}` : "unknown location";
       const blocks = Number.isFinite(severity) ? severity >= minSeverity : level === "error";
       const label = Number.isFinite(severity) ? `severity ${severity}` : `level ${level}`;
       const line = `${result.ruleId} (${label}) at ${where}: ${result.message?.text ?? ""}`;

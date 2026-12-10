@@ -64,7 +64,11 @@ test("prints the matrix and exits 0 when every read is refreshed", async () => {
 
 test("exits 1 and lists the gaps: a read nothing refreshes and an invalidation no read uses", async () => {
   const extra = `const archiveTodo = defineMutation({ name: "archiveTodo", consistency: () => consistency.immediate({ tags: [tags.todos.archive()] }) });\nconst noop = 1;`;
-  const dir = workspace({ "contracts.mjs": config(extra).replace("export default {", "export default async () => ({").replace(/};\s*$/, "});\n") });
+  const dir = workspace({
+    "contracts.mjs": config(extra)
+      .replace("export default {", "export default async () => ({")
+      .replace(/};\s*$/, "});\n"),
+  });
   const { out, io } = capture();
 
   try {
@@ -81,7 +85,7 @@ test("exits 1 and lists the gaps: a read nothing refreshes and an invalidation n
 
 test("--markdown and --json; allow turns a known gap off", async () => {
   const dir = workspace({
-    "mutaflow.contracts.mjs": config().replace("export default {", "export default {\n  allow: { staleReads: [\"todo list\"] },"),
+    "mutaflow.contracts.mjs": config().replace("export default {", 'export default {\n  allow: { staleReads: ["todo list"] },'),
   });
   const markdown = capture();
   const json = capture();
@@ -118,7 +122,12 @@ test("exits 2 without a config or with a broken one", async () => {
 });
 
 test("the bin runs as a process and sets the exit code", async () => {
-  const dir = workspace({ "mutaflow.contracts.mjs": config().replace(`"todo list": [tags.todos.list()],`, `"todo list": [tags.todos.list()],\n    "orphan": [tags.orphan()],`) });
+  const dir = workspace({
+    "mutaflow.contracts.mjs": config().replace(
+      `"todo list": [tags.todos.list()],`,
+      `"todo list": [tags.todos.list()],\n    "orphan": [tags.orphan()],`,
+    ),
+  });
 
   try {
     await assert.rejects(promisify(execFile)(process.execPath, [cliPath], { cwd: dir }), (error) => {

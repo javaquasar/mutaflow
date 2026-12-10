@@ -67,10 +67,7 @@ export function useFlowController<TInput, TResult, TMeta extends FlowMeta = Flow
     };
   }, []);
 
-  async function run(
-    input: TInput,
-    runOptions: UseFlowRunOptions<TMeta> = {},
-  ): Promise<FlowRunResult<TResult, TMeta>> {
+  async function run(input: TInput, runOptions: UseFlowRunOptions<TMeta> = {}): Promise<FlowRunResult<TResult, TMeta>> {
     const generation = generationRef.current;
     const flowId = runOptions.flowId ?? options.generateFlowId?.() ?? defaultFlowId();
     const controller = new AbortController();
@@ -87,8 +84,8 @@ export function useFlowController<TInput, TResult, TMeta extends FlowMeta = Flow
     let result: FlowRunResult<TResult, TMeta>;
 
     try {
-      const execute: FlowExecutor<TInput, TResult, TMeta> = config.execute
-        ?? ((flowInput, flowOptions) => runFlow(flow, flowInput, flowOptions));
+      const execute: FlowExecutor<TInput, TResult, TMeta> =
+        config.execute ?? ((flowInput, flowOptions) => runFlow(flow, flowInput, flowOptions));
 
       result = await execute(input, {
         store: options.store,

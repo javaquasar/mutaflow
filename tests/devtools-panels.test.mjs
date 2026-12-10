@@ -21,7 +21,8 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const { default: React, act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { MutaflowDevtools, MutationDevtoolsPanel, MutationTimelinePanel, MutationTimeTravelPanel } = await import("../packages/devtools/dist/index.js");
+const { MutaflowDevtools, MutationDevtoolsPanel, MutationTimelinePanel, MutationTimeTravelPanel } =
+  await import("../packages/devtools/dist/index.js");
 const { useOutbox } = await import("../packages/mutaflow/dist/react.js");
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -30,8 +31,16 @@ async function render(element) {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
-  await act(async () => { root.render(element); });
-  return { container, cleanup: async () => { await act(async () => root.unmount()); container.remove(); } };
+  await act(async () => {
+    root.render(element);
+  });
+  return {
+    container,
+    cleanup: async () => {
+      await act(async () => root.unmount());
+      container.remove();
+    },
+  };
 }
 
 const buttonNamed = (container, text) => [...container.querySelectorAll("button")].find((button) => button.textContent === text);
@@ -39,7 +48,12 @@ const buttonNamed = (container, text) => [...container.querySelectorAll("button"
 async function eventsOfTwoRuns() {
   const events = createMutationEventStore();
   const save = createFlow({ name: "saveNote", action: async (input) => ({ saved: input.title }) });
-  const fail = createFlow({ name: "failNote", action: async () => { throw new Error("nope"); } });
+  const fail = createFlow({
+    name: "failNote",
+    action: async () => {
+      throw new Error("nope");
+    },
+  });
   await runFlow(save, { title: "Draft" }, { events });
   await runFlow(fail, { title: "Bad" }, { events });
   return events;
@@ -53,9 +67,15 @@ test("Export log and Export recording download the runs as JSON", async () => {
   const originalCreate = URL.createObjectURL;
   const originalRevoke = URL.revokeObjectURL;
   const originalClick = dom.window.HTMLAnchorElement.prototype.click;
-  URL.createObjectURL = (blob) => { const url = `blob:${blobs.size}`; blobs.set(url, blob); return url; };
+  URL.createObjectURL = (blob) => {
+    const url = `blob:${blobs.size}`;
+    blobs.set(url, blob);
+    return url;
+  };
   URL.revokeObjectURL = (url) => blobs.delete(url);
-  dom.window.HTMLAnchorElement.prototype.click = function click() { downloads.push({ name: this.download, blob: blobs.get(this.href) }); };
+  dom.window.HTMLAnchorElement.prototype.click = function click() {
+    downloads.push({ name: this.download, blob: blobs.get(this.href) });
+  };
 
   const { container, cleanup } = await render(React.createElement(MutationDevtoolsPanel, { store: events }));
   try {
@@ -67,7 +87,10 @@ test("Export log and Export recording download the runs as JSON", async () => {
     assert.match(downloads[1].name, /^mutaflow-recording-.*\.json$/);
     const log = JSON.parse(await downloads[0].blob.text());
     assert.equal(log.length, events.getEvents().length);
-    assert.equal(log.some((event) => event.type === "flow:error" && event.flowName === "failNote"), true);
+    assert.equal(
+      log.some((event) => event.type === "flow:error" && event.flowName === "failNote"),
+      true,
+    );
     const recording = JSON.parse(await downloads[1].blob.text());
     assert.equal(recording.format, "mutaflow.recording");
     assert.deepEqual([...new Set(recording.events.map((event) => event.flowName))].sort(), ["failNote", "saveNote"]);
@@ -86,11 +109,13 @@ test("Export log and Export recording download the runs as JSON", async () => {
 test("the timeline without groups lists each event, and a click selects it", async () => {
   const events = await eventsOfTwoRuns();
   const selected = [];
-  const { container, cleanup } = await render(React.createElement(MutationTimelinePanel, {
-    store: events,
-    groupByFlowId: false,
-    onSelectEvent: (event) => selected.push(event),
-  }));
+  const { container, cleanup } = await render(
+    React.createElement(MutationTimelinePanel, {
+      store: events,
+      groupByFlowId: false,
+      onSelectEvent: (event) => selected.push(event),
+    }),
+  );
   try {
     const items = container.querySelectorAll("li");
     assert.equal(items.length, events.getEvents().length);
@@ -148,7 +173,14 @@ test("time travel loads a recording from a file, reports a broken one, and goes 
 test("the overlay still opens when storage throws, and keeps nothing", async () => {
   const events = createMutationEventStore();
   const original = globalThis.localStorage;
-  const throwing = { getItem() { throw new Error("denied"); }, setItem() { throw new Error("full"); } };
+  const throwing = {
+    getItem() {
+      throw new Error("denied");
+    },
+    setItem() {
+      throw new Error("full");
+    },
+  };
   Object.defineProperty(globalThis, "localStorage", { value: throwing, configurable: true, writable: true });
   const { container, cleanup } = await render(React.createElement(MutaflowDevtools, { store: events }));
   try {
@@ -186,14 +218,20 @@ test("useOutbox shows the waiting entries and sends them with flush", async () =
   const { container, cleanup } = await render(React.createElement(Pending));
   try {
     assert.equal(container.textContent, "0 waiting: ");
-    await act(async () => { await runFlow(flow, { title: "Draft" }, { outbox, events }); });
+    await act(async () => {
+      await runFlow(flow, { title: "Draft" }, { outbox, events });
+    });
     assert.equal(container.textContent, "1 waiting: Draft");
 
     online = true;
     // Not due for a minute: a plain flush waits, a forced one sends now.
-    await act(async () => { await api.flush(); });
+    await act(async () => {
+      await api.flush();
+    });
     assert.equal(container.textContent, "1 waiting: Draft");
-    await act(async () => { await api.flush({ force: true }); });
+    await act(async () => {
+      await api.flush({ force: true });
+    });
     assert.equal(container.textContent, "0 waiting: ");
     assert.equal(calls.length, 2);
     assert.equal(calls[0], calls[1], "sent again with the same mutation id");

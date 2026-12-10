@@ -15,7 +15,11 @@ type Gateway = {
   charge(amountCents: number, idempotencyKey: string): Promise<{ id: string } | { declined: string }>;
   refund(chargeId: string): Promise<void>;
 };
-type Orders = { reserve(orderId: string): Promise<void>; release(orderId: string): Promise<void>; markPaid(orderId: string, chargeId: string): Promise<void> };
+type Orders = {
+  reserve(orderId: string): Promise<void>;
+  release(orderId: string): Promise<void>;
+  markPaid(orderId: string, chargeId: string): Promise<void>;
+};
 
 // Server
 export function createPayAction(gateway: Gateway, orders: Orders, idempotencyStore = createMemoryIdempotencyStore()) {

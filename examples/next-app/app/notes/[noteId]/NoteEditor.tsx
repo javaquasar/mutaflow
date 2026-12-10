@@ -36,13 +36,21 @@ export function NoteEditor({ note }: { note: Note }) {
           Save
         </button>
         <span role="status" data-testid="note-status">
-          {rename.pending ? "Saving…" : savingElsewhere ? "Saving in another tab…" : latest?.status === "success" && !latest.origin ? "Saved" : ""}
+          {rename.pending
+            ? "Saving…"
+            : savingElsewhere
+              ? "Saving in another tab…"
+              : latest?.status === "success" && !latest.origin
+                ? "Saved"
+                : ""}
         </span>
       </div>
       {unsaved > 0 ? (
         <div data-testid="note-outbox" style={{ color: "#9a6700" }}>
           {unsaved} change{unsaved === 1 ? "" : "s"} not saved yet: offline.{" "}
-          <button type="button" onClick={() => void flush({ force: true })}>Retry now</button>
+          <button type="button" onClick={() => void flush({ force: true })}>
+            Retry now
+          </button>
         </div>
       ) : null}
       {conflict && lastInput ? (
@@ -52,9 +60,13 @@ export function NoteEditor({ note }: { note: Note }) {
           </span>
           <div style={{ display: "flex", gap: 8 }}>
             {conflict.currentVersion !== null ? (
-              <button type="button" onClick={() => save(renameNote.rebase(lastInput, conflict))}>Keep mine</button>
+              <button type="button" onClick={() => save(renameNote.rebase(lastInput, conflict))}>
+                Keep mine
+              </button>
             ) : null}
-            <button type="button" onClick={() => window.location.reload()}>Use theirs</button>
+            <button type="button" onClick={() => window.location.reload()}>
+              Use theirs
+            </button>
           </div>
         </div>
       ) : isFlowActionError(rename.error) && !conflict ? (

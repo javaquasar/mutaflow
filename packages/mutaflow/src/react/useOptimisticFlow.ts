@@ -32,9 +32,9 @@ export function createTransitionExecutor<TInput, TResult, TMeta extends FlowMeta
             ...runOptions,
             store: undefined,
             applyOptimistic: addOptimistic
-              // Wrapped again because it may run after an `await` (in `beforeRun`),
-              // where React no longer knows it belongs to this transition.
-              ? (value) => startTransition(() => addOptimistic(value as TInput))
+              ? // Wrapped again because it may run after an `await` (in `beforeRun`),
+                // where React no longer knows it belongs to this transition.
+                (value) => startTransition(() => addOptimistic(value as TInput))
               : undefined,
           };
           resolve(await runFlow(flow, input, options));
@@ -78,9 +78,8 @@ export function useOptimisticFlow<TInput, TResult, TState, TMeta extends FlowMet
   options: UseOptimisticFlowOptions<TMeta> = {},
 ): UseOptimisticFlowResult<TInput, TResult, TState, TMeta> {
   const apply = flow.config.optimistic?.apply;
-  const [optimisticState, addOptimistic] = useOptimistic(
-    state,
-    (current: TState, input: TInput): TState => (apply ? apply(current, input) : current),
+  const [optimisticState, addOptimistic] = useOptimistic(state, (current: TState, input: TInput): TState =>
+    apply ? apply(current, input) : current,
   );
 
   const mutation = useFlowController(flow, options, {

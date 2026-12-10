@@ -45,8 +45,12 @@ const checkout = defineSaga<{ orderId: string }, { orderId: string }>({
   steps: [
     {
       name: "reserve",
-      run: async ({ input }) => { await pool.query("UPDATE stock SET reserved = reserved + 1 WHERE order_id = $1", [input.orderId]); },
-      compensate: async ({ input }) => { await pool.query("UPDATE stock SET reserved = reserved - 1 WHERE order_id = $1", [input.orderId]); },
+      run: async ({ input }) => {
+        await pool.query("UPDATE stock SET reserved = reserved + 1 WHERE order_id = $1", [input.orderId]);
+      },
+      compensate: async ({ input }) => {
+        await pool.query("UPDATE stock SET reserved = reserved - 1 WHERE order_id = $1", [input.orderId]);
+      },
     },
     { name: "confirm", run: async ({ input }) => ({ orderId: input.orderId }) },
   ],

@@ -6,11 +6,7 @@ import assert from "node:assert/strict";
 import { actionFailure, createMutationEventStore, runFlow } from "../packages/mutaflow/dist/index.js";
 import { defineMutation } from "../packages/mutaflow/dist/next.js";
 import { createMemoryIdempotencyStore, createMutationAction } from "../packages/mutaflow/dist/next/server.js";
-import {
-  createInvalidationHub,
-  createLocalInvalidationTransport,
-  subscribeToInvalidations,
-} from "../packages/mutaflow/dist/realtime.js";
+import { createInvalidationHub, createLocalInvalidationTransport, subscribeToInvalidations } from "../packages/mutaflow/dist/realtime.js";
 import { createRedisInvalidationTransport } from "../packages/mutaflow/dist/redis.js";
 
 const renameTodo = defineMutation({
@@ -53,9 +49,15 @@ function fakeEventSource() {
   const source = {
     closed: false,
     url: undefined,
-    addEventListener: (type, listener) => { (listeners[type] ??= []).push(listener); },
-    close: () => { source.closed = true; },
-    emit: (type, data) => { for (const listener of listeners[type] ?? []) listener({ data: JSON.stringify(data) }); },
+    addEventListener: (type, listener) => {
+      (listeners[type] ??= []).push(listener);
+    },
+    close: () => {
+      source.closed = true;
+    },
+    emit: (type, data) => {
+      for (const listener of listeners[type] ?? []) listener({ data: JSON.stringify(data) });
+    },
   };
   return source;
 }
@@ -64,10 +66,15 @@ test("a successful mutation broadcasts its invalidations with its mutation id; a
   const hub = createInvalidationHub();
   const seen = [];
   hub.subscribe((message) => seen.push(message));
-  const action = createMutationAction(renameTodo, async (input) => ({ id: input.id }), { revalidateTag: () => {} }, {
-    idempotency: { store: createMemoryIdempotencyStore() },
-    broadcast: hub.publish,
-  });
+  const action = createMutationAction(
+    renameTodo,
+    async (input) => ({ id: input.id }),
+    { revalidateTag: () => {} },
+    {
+      idempotency: { store: createMemoryIdempotencyStore() },
+      broadcast: hub.publish,
+    },
+  );
 
   await action({ id: "t1" }, { mutationId: "m-1" });
   await action({ id: "t1" }, { mutationId: "m-1" });
@@ -85,12 +92,24 @@ test("failures broadcast nothing, and a broadcast that throws does not change th
   const errors = [];
   const original = console.error;
   console.error = (...args) => errors.push(args[0]);
-  const failing = createMutationAction(renameTodo, async () => actionFailure({ code: "not_found" }), {}, {
-    broadcast: (message) => sent.push(message),
-  });
-  const throwing = createMutationAction(renameTodo, async () => "ok", {}, {
-    broadcast: () => { throw new Error("redis down"); },
-  });
+  const failing = createMutationAction(
+    renameTodo,
+    async () => actionFailure({ code: "not_found" }),
+    {},
+    {
+      broadcast: (message) => sent.push(message),
+    },
+  );
+  const throwing = createMutationAction(
+    renameTodo,
+    async () => "ok",
+    {},
+    {
+      broadcast: () => {
+        throw new Error("redis down");
+      },
+    },
+  );
 
   try {
     await failing({ id: "x" });
@@ -118,7 +137,10 @@ test("the SSE response streams invalidations, filtered per client", async () => 
   const events = await reading;
   controller.abort();
 
-  assert.deepEqual(events.map((event) => JSON.parse(event.data).action), ["a", "c"]);
+  assert.deepEqual(
+    events.map((event) => JSON.parse(event.data).action),
+    ["a", "c"],
+  );
   assert.equal(events[0].id, JSON.parse(events[0].data).id);
 });
 
@@ -131,7 +153,10 @@ test("a client that reconnects with Last-Event-ID gets what it missed, or a rese
   const caughtUp = await readEvents(hub.sseResponse(new Request("http://app.test/", { headers: { "last-event-id": "e2" } })), 1);
   const reset = await readEvents(hub.sseResponse(new Request("http://app.test/", { headers: { "last-event-id": "e1" } })), 1, "reset");
 
-  assert.deepEqual(caughtUp.map((event) => event.id), ["e3"]);
+  assert.deepEqual(
+    caughtUp.map((event) => event.id),
+    ["e3"],
+  );
   assert.equal(reset.at(-1).event, "reset");
 });
 
@@ -146,19 +171,31 @@ test("the browser skips its own mutations and refreshes for others'", async () =
   const stop = subscribeToInvalidations({
     url: "/api/invalidations",
     events,
-    createEventSource: (url) => { source.url = url; return source; },
+    createEventSource: (url) => {
+      source.url = url;
+      return source;
+    },
     onInvalidate: (invalidations, message) => refreshed.push([message.mutationId, invalidations[0].value]),
     onReset: () => resets.push(true),
   });
 
   source.emit("invalidate", { id: "1", action: "renameTodo", mutationId: "mine", invalidations: [{ kind: "tag", value: "todos" }], at: 1 });
-  source.emit("invalidate", { id: "2", action: "renameTodo", mutationId: "theirs", invalidations: [{ kind: "tag", value: "todos" }], at: 2 });
+  source.emit("invalidate", {
+    id: "2",
+    action: "renameTodo",
+    mutationId: "theirs",
+    invalidations: [{ kind: "tag", value: "todos" }],
+    at: 2,
+  });
   source.emit("invalidate", { id: "3", action: "x", invalidations: [{ kind: "path", value: "/" }], at: 3 });
   source.emit("reset", {});
   stop();
 
   assert.equal(source.url, "/api/invalidations");
-  assert.deepEqual(refreshed, [["theirs", "todos"], [undefined, "/"]]);
+  assert.deepEqual(refreshed, [
+    ["theirs", "todos"],
+    [undefined, "/"],
+  ]);
   assert.deepEqual(resets, [true]);
   assert.equal(source.closed, true);
 });
@@ -189,7 +226,11 @@ test("the Redis transport publishes to a channel and ignores what it cannot read
   };
   const subscribe = (channel, listener) => {
     subscribers.set(channel, [...(subscribers.get(channel) ?? []), listener]);
-    return () => subscribers.set(channel, subscribers.get(channel).filter((item) => item !== listener));
+    return () =>
+      subscribers.set(
+        channel,
+        subscribers.get(channel).filter((item) => item !== listener),
+      );
   };
   const hubA = createInvalidationHub({ transport: createRedisInvalidationTransport(redis, subscribe, { channel: "app:inv" }) });
   const hubB = createInvalidationHub({ transport: createRedisInvalidationTransport(redis, subscribe, { channel: "app:inv" }) });
@@ -197,7 +238,10 @@ test("the Redis transport publishes to a channel and ignores what it cannot read
   hubB.subscribe((message) => received.push(message.mutationId));
 
   await hubA.publish({ action: "renameTodo", invalidations: [{ kind: "tag", value: "todos" }], mutationId: "m-7" });
-  for (const listener of subscribers.get("app:inv")) { listener("not json"); listener("{\"id\":1}"); }
+  for (const listener of subscribers.get("app:inv")) {
+    listener("not json");
+    listener('{"id":1}');
+  }
 
   assert.equal(commands[0][0], "PUBLISH");
   assert.equal(commands[0][1], "app:inv");

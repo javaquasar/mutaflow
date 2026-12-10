@@ -4,7 +4,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-
 import {
   createFlow,
   createMutationEventStore,
@@ -47,7 +46,13 @@ function openTabs(t, count = 2, options = {}) {
 test("a run in one tab is pending, then settled, in the other tab's mutation state", async (t) => {
   const [a, b] = openTabs(t);
   const gate = deferred();
-  const flow = createFlow({ name: "payOrder", action: async (input) => { await gate.promise; return { paid: input.orderId }; } });
+  const flow = createFlow({
+    name: "payOrder",
+    action: async (input) => {
+      await gate.promise;
+      return { paid: input.orderId };
+    },
+  });
 
   const run = runFlow(flow, { orderId: "o1" }, { events: a.events });
 
@@ -71,7 +76,10 @@ test("events of another tab skip this tab's sinks and are not sent back", async 
   await new Promise((resolve) => setTimeout(resolve, 30));
 
   assert.equal(b.recorded.length, 0, "tab b's sinks do not report tab a's run");
-  assert.ok(a.events.getEvents().every((event) => !event.origin), "tab a gets none of its events back");
+  assert.ok(
+    a.events.getEvents().every((event) => !event.origin),
+    "tab a gets none of its events back",
+  );
   assert.equal(a.events.getEvents().length, a.recorded.length);
 });
 
@@ -113,7 +121,10 @@ test("errors keep their meaning across tabs: a skipped run is not the latest run
   const flow = createFlow({
     name: "pay",
     concurrency: { mode: "drop", key: (input) => input.orderId },
-    action: async () => { await gate.promise; return "paid"; },
+    action: async () => {
+      await gate.promise;
+      return "paid";
+    },
   });
 
   const first = runFlow(flow, { orderId: "o1" }, { events: a.events });
@@ -131,11 +142,12 @@ test("errors keep their meaning across tabs: a skipped run is not the latest run
 
 /** The same flow as two tabs would load it: two definitions, one name, separate schedulers. */
 function payFlowPerTab(mode, action) {
-  const define = () => createFlow({
-    name: `pay-${mode}-${(channelCount += 1)}`,
-    concurrency: { mode, key: (input) => input.orderId, tabs: true },
-    action,
-  });
+  const define = () =>
+    createFlow({
+      name: `pay-${mode}-${(channelCount += 1)}`,
+      concurrency: { mode, key: (input) => input.orderId, tabs: true },
+      action,
+    });
   const tabA = define();
   const tabB = { ...tabA, config: { ...tabA.config } };
   return [tabA, tabB];
@@ -144,7 +156,11 @@ function payFlowPerTab(mode, action) {
 test("with tabs: true, a payment in flight in one tab drops the click in another", async () => {
   const gate = deferred();
   let charges = 0;
-  const [inTabA, inTabB] = payFlowPerTab("drop", async () => { charges += 1; await gate.promise; return "paid"; });
+  const [inTabA, inTabB] = payFlowPerTab("drop", async () => {
+    charges += 1;
+    await gate.promise;
+    return "paid";
+  });
 
   const first = runFlow(inTabA, { orderId: "o1" }, {});
   await new Promise((resolve) => setTimeout(resolve, 10));
@@ -243,8 +259,13 @@ test("a tab gets an id of its own, ignores stray messages, and passes on only it
   t.after(() => syncB.close());
   void runFlow(flow, { from: "b" }, { events: b });
   await waitFor(() => getMutationState(b.getEvents(), flow).pendingRuns.length === 2, "tab b to know both runs");
-  assert.equal(b.getEvents().some((event) => event.flowName === "early"), false);
-  const [origin] = getMutationState(b.getEvents(), flow).pendingRuns.filter((run) => run.origin).map((run) => run.origin);
+  assert.equal(
+    b.getEvents().some((event) => event.flowName === "early"),
+    false,
+  );
+  const [origin] = getMutationState(b.getEvents(), flow)
+    .pendingRuns.filter((run) => run.origin)
+    .map((run) => run.origin);
   assert.match(origin, /^tab_[a-z0-9]+$/, "a tab without a tabId gets a random one");
 
   // Stray messages on the channel change nothing.

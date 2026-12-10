@@ -14,9 +14,7 @@ export class MutationSkippedError extends Error {
   readonly key: string;
 
   constructor(reason: MutationSkipReason, key: string) {
-    super(reason === "busy"
-      ? "Mutation skipped: a run with the same key is in flight"
-      : "Mutation skipped: a newer run took its place");
+    super(reason === "busy" ? "Mutation skipped: a run with the same key is in flight" : "Mutation skipped: a newer run took its place");
     this.name = "MutationSkippedError";
     this.reason = reason;
     this.key = key;
@@ -122,7 +120,10 @@ export class ConcurrencyScheduler {
         onAbort();
       } else {
         signal.addEventListener("abort", onAbort, { once: true });
-        ready.then(() => signal.removeEventListener("abort", onAbort), () => signal.removeEventListener("abort", onAbort));
+        ready.then(
+          () => signal.removeEventListener("abort", onAbort),
+          () => signal.removeEventListener("abort", onAbort),
+        );
       }
     }
 
@@ -172,9 +173,7 @@ export function resolveConcurrency<TInput>(
   const key = concurrency.key ? concurrency.key(input) : DEFAULT_KEY;
   const { tabs } = concurrency;
   // "parallel" never waits, so it never needs a lock.
-  const locks = tabs && concurrency.mode !== "parallel"
-    ? (typeof tabs === "object" && tabs.locks) || defaultLockManager()
-    : undefined;
+  const locks = tabs && concurrency.mode !== "parallel" ? (typeof tabs === "object" && tabs.locks) || defaultLockManager() : undefined;
 
   return { mode: concurrency.mode, key: String(key), ...(locks ? { locks } : {}) };
 }

@@ -6,14 +6,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import {
-  FEATURE_PAGES,
-  rewriteLinks,
-  SKIPPED,
-  slugify,
-  splitSections,
-  syncDocs,
-} from "../website/scripts/sync.mjs";
+import { FEATURE_PAGES, rewriteLinks, SKIPPED, slugify, splitSections, syncDocs } from "../website/scripts/sync.mjs";
 
 const root = resolve(".");
 
@@ -24,10 +17,15 @@ function generate() {
 
 test("every section of the mutaflow README is on a feature page", () => {
   const readme = readFileSync(join(root, "packages/mutaflow/README.md"), "utf8");
-  const titles = splitSections(readme).map((section) => section.title).filter(Boolean);
+  const titles = splitSections(readme)
+    .map((section) => section.title)
+    .filter(Boolean);
   const placed = new Set([...FEATURE_PAGES.flatMap((page) => page.sections), ...SKIPPED]);
 
-  assert.deepEqual(titles.filter((title) => !placed.has(title)), []);
+  assert.deepEqual(
+    titles.filter((title) => !placed.has(title)),
+    [],
+  );
   for (const title of ["Realtime: Other Users' Changes", "Fault Injection", "Multi-step Mutations (Sagas)", "Server Guards"]) {
     assert.ok(titles.includes(title), `${title} is in the README`);
   }
@@ -40,7 +38,14 @@ test("the sync writes feature, package, API and concept pages, and a sidebar man
     for (const page of FEATURE_PAGES) {
       assert.ok(existsSync(join(site.out, "features", `${page.slug}.md`)), page.slug);
     }
-    for (const name of ["packages/devtools.md", "packages/testkit.md", "packages/eslint-plugin.md", "api/mutaflow.md", "api/eslint-plugin.md", "guide/concepts.md"]) {
+    for (const name of [
+      "packages/devtools.md",
+      "packages/testkit.md",
+      "packages/eslint-plugin.md",
+      "api/mutaflow.md",
+      "api/eslint-plugin.md",
+      "guide/concepts.md",
+    ]) {
       assert.ok(existsSync(join(site.out, name)), name);
     }
 
@@ -51,7 +56,10 @@ test("the sync writes feature, package, API and concept pages, and a sidebar man
 
     const manifest = JSON.parse(readFileSync(join(site.out, ".vitepress/generated.json"), "utf8"));
     assert.equal(manifest.features.length, FEATURE_PAGES.length);
-    assert.deepEqual(manifest.packages.map((page) => page.link), ["/packages/devtools", "/packages/testkit", "/packages/eslint-plugin"]);
+    assert.deepEqual(
+      manifest.packages.map((page) => page.link),
+      ["/packages/devtools", "/packages/testkit", "/packages/eslint-plugin"],
+    );
   } finally {
     site.cleanup();
   }
@@ -105,13 +113,22 @@ test("recipes, migration guides and the stability policy get pages", () => {
 
   try {
     const manifest = JSON.parse(readFileSync(join(site.out, ".vitepress/generated.json"), "utf8"));
-    assert.deepEqual(manifest.recipes.map((page) => page.text), ["Autosave", "File Upload", "Infinite List", "Payment"]);
-    assert.deepEqual(manifest.migration.map((page) => page.text), ["From next-safe-action", "From TanStack Query useMutation", "Stability and deprecation policy"]);
+    assert.deepEqual(
+      manifest.recipes.map((page) => page.text),
+      ["Autosave", "File Upload", "Infinite List", "Payment"],
+    );
+    assert.deepEqual(
+      manifest.migration.map((page) => page.text),
+      ["From next-safe-action", "From TanStack Query useMutation", "Stability and deprecation policy"],
+    );
     for (const page of [...manifest.recipes, ...manifest.migration]) {
       assert.ok(existsSync(join(site.out, `${page.link.slice(1)}.md`)), page.link);
     }
     // Links to examples go to GitHub, where the files are.
-    assert.match(readFileSync(join(site.out, "recipes/payment.md"), "utf8"), /\(https:\/\/github\.com\/javaquasar\/mutaflow\/blob\/main\/examples\/integrations\/src\/recipes\/payment\.ts\)/);
+    assert.match(
+      readFileSync(join(site.out, "recipes/payment.md"), "utf8"),
+      /\(https:\/\/github\.com\/javaquasar\/mutaflow\/blob\/main\/examples\/integrations\/src\/recipes\/payment\.ts\)/,
+    );
   } finally {
     site.cleanup();
   }
@@ -122,7 +139,12 @@ test("the hand-written pages link only to pages that exist", () => {
   const broken = [];
 
   try {
-    const handWritten = ["index.md", ...readdirSync(join(root, "website/guide")).filter((name) => name.endsWith(".md") && name !== "concepts.md").map((name) => `guide/${name}`)];
+    const handWritten = [
+      "index.md",
+      ...readdirSync(join(root, "website/guide"))
+        .filter((name) => name.endsWith(".md") && name !== "concepts.md")
+        .map((name) => `guide/${name}`),
+    ];
 
     for (const page of handWritten) {
       const text = readFileSync(join(root, "website", page), "utf8");

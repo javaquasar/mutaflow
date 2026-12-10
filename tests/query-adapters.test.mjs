@@ -8,7 +8,13 @@ import { JSDOM } from "jsdom";
 import { QueryClient, QueryObserver } from "@tanstack/query-core";
 
 import { createFlow, createMutationEventStore, runFlow } from "../packages/mutaflow/dist/index.js";
-import { createQueryCacheStore, invalidateQueriesOnSuccess, queryKeyOf, queryTarget, tagQueryKey } from "../packages/mutaflow/dist/query.js";
+import {
+  createQueryCacheStore,
+  invalidateQueriesOnSuccess,
+  queryKeyOf,
+  queryTarget,
+  tagQueryKey,
+} from "../packages/mutaflow/dist/query.js";
 
 // SWR renders through React: the DOM exists before react-dom loads.
 const dom = new JSDOM("<!doctype html><html><body></body></html>");
@@ -29,7 +35,10 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /** A server of todos; `hold()` makes the next action wait until released. */
 function createServer() {
   const server = {
-    todos: [{ id: "1", title: "Oat milk", done: false }, { id: "2", title: "Dentist", done: false }],
+    todos: [
+      { id: "1", title: "Oat milk", done: false },
+      { id: "2", title: "Dentist", done: false },
+    ],
     fetches: 0,
     gate: null,
     fetch: async () => {
@@ -38,7 +47,9 @@ function createServer() {
     },
     hold() {
       let release;
-      server.gate = new Promise((resolve) => { release = resolve; });
+      server.gate = new Promise((resolve) => {
+        release = resolve;
+      });
       return () => release();
     },
     toggle: async (input) => {
@@ -132,14 +143,19 @@ test("TanStack Query: observers see the optimistic data, and successful runs inv
 
   const observer = new QueryObserver(queryClient, { queryKey: ["todos"], queryFn: server.fetch, staleTime: Infinity });
   const seen = [];
-  const unsubscribe = observer.subscribe((result) => { if (result.data) seen.push(done(result.data)); });
+  const unsubscribe = observer.subscribe((result) => {
+    if (result.data) seen.push(done(result.data));
+  });
   await sleep(10);
   const fetchesBefore = server.fetches;
 
   await runFlow(flow, { id: "2", done: true }, { store, events });
   await sleep(10);
 
-  assert.ok(seen.some((value) => value[1] === true), "the observer got the optimistic data");
+  assert.ok(
+    seen.some((value) => value[1] === true),
+    "the observer got the optimistic data",
+  );
   assert.equal(server.fetches, fetchesBefore + 1, "the invalidated query was refetched");
   assert.deepEqual(done(queryClient.getQueryData(["todos"])), [false, true]);
 
@@ -152,8 +168,16 @@ async function render(element) {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
-  await act(async () => { root.render(element); });
-  return { container, cleanup: async () => { await act(async () => root.unmount()); container.remove(); } };
+  await act(async () => {
+    root.render(element);
+  });
+  return {
+    container,
+    cleanup: async () => {
+      await act(async () => root.unmount());
+      container.remove();
+    },
+  };
 }
 
 test("SWR: an optimistic update shows in useSWR, survives a revalidation, and successful runs revalidate their keys", async () => {
@@ -167,7 +191,11 @@ test("SWR: an optimistic update shows in useSWR, survives a revalidation, and su
     useSwrStore(store);
     const { data, mutate } = useSWR("todos", server.fetch, { revalidateOnFocus: false, dedupingInterval: 0 });
     revalidate = mutate;
-    return React.createElement("ul", null, (data ?? []).map((todo) => React.createElement("li", { key: todo.id }, `${todo.title}:${todo.done}`)));
+    return React.createElement(
+      "ul",
+      null,
+      (data ?? []).map((todo) => React.createElement("li", { key: todo.id }, `${todo.title}:${todo.done}`)),
+    );
   }
 
   function Bridge() {
@@ -176,26 +204,38 @@ test("SWR: an optimistic update shows in useSWR, survives a revalidation, and su
     return null;
   }
 
-  const view = await render(React.createElement(SWRConfig, { value: { provider: store.provider } },
-    React.createElement(Todos), React.createElement(Bridge)));
+  const view = await render(
+    React.createElement(SWRConfig, { value: { provider: store.provider } }, React.createElement(Todos), React.createElement(Bridge)),
+  );
   const text = () => view.container.textContent;
 
   try {
-    await act(async () => { await sleep(10); });
+    await act(async () => {
+      await sleep(10);
+    });
     assert.equal(text(), "Oat milk:falseDentist:false");
 
     const release = server.hold();
     let running;
-    await act(async () => { running = runFlow(flow, { id: "1", done: true }, { store, events }); await sleep(0); });
+    await act(async () => {
+      running = runFlow(flow, { id: "1", done: true }, { store, events });
+      await sleep(0);
+    });
     assert.equal(text(), "Oat milk:trueDentist:false", "shown at once");
 
     server.todos[1] = { ...server.todos[1], title: "Dentist at 10" };
-    await act(async () => { await revalidate(); });
+    await act(async () => {
+      await revalidate();
+    });
     assert.equal(text(), "Oat milk:trueDentist at 10:false", "the revalidation lands under the update");
     assert.equal(store.pendingLayers("todos"), 1);
 
     const fetchesBefore = server.fetches;
-    await act(async () => { release(); await running; await sleep(10); });
+    await act(async () => {
+      release();
+      await running;
+      await sleep(10);
+    });
     assert.equal(store.pendingLayers("todos"), 0);
     assert.equal(text(), "Oat milk:trueDentist at 10:false");
     assert.equal(server.fetches, fetchesBefore + 1, "revalidated after the run succeeded");
@@ -215,11 +255,26 @@ async function checkStoreContract(store, { readCache, writeFromServer, name }) {
   assert.equal(store.has("nothing"), false);
 
   let calls = 0;
-  const stop = store.subscribe("todos", () => { calls += 1; });
+  const stop = store.subscribe("todos", () => {
+    calls += 1;
+  });
   assert.deepEqual(store.set("todos", [{ id: "1", done: true }]), [{ id: "1", done: true }]);
-  assert.deepEqual(store.update("todos", (todos) => [...todos, { id: "2", done: false }]), [{ id: "1", done: true }, { id: "2", done: false }]);
+  assert.deepEqual(
+    store.update("todos", (todos) => [...todos, { id: "2", done: false }]),
+    [
+      { id: "1", done: true },
+      { id: "2", done: false },
+    ],
+  );
   await sleep(0);
-  assert.deepEqual(readCache("todos"), [{ id: "1", done: true }, { id: "2", done: false }], `${name}: set and update write the cache`);
+  assert.deepEqual(
+    readCache("todos"),
+    [
+      { id: "1", done: true },
+      { id: "2", done: false },
+    ],
+    `${name}: set and update write the cache`,
+  );
   assert.deepEqual(store.getConfirmed("todos"), store.get("todos"));
   assert.equal(store.pendingLayers("todos"), 0);
   assert.equal(calls > 0, true, `${name}: subscribers hear writes`);
@@ -227,19 +282,34 @@ async function checkStoreContract(store, { readCache, writeFromServer, name }) {
   assert.equal(store.commitLayer("todos", "none"), false);
 
   // A failing layer leaves the resource as it was, not tracked.
-  assert.throws(() => store.addLayer("todos", "bad", () => { throw new Error("apply failed"); }), /apply failed/);
+  assert.throws(
+    () =>
+      store.addLayer("todos", "bad", () => {
+        throw new Error("apply failed");
+      }),
+    /apply failed/,
+  );
   assert.equal(store.pendingLayers("todos"), 0);
 
   // With a layer: writes change the confirmed value and the layer stays on top.
   store.addLayer("todos", "run-1", (todos) => todos.map((todo) => ({ ...todo, done: !todo.done })));
   assert.equal(store.pendingLayers("todos"), 1);
-  assert.deepEqual(store.get("todos"), [{ id: "1", done: false }, { id: "2", done: true }]);
+  assert.deepEqual(store.get("todos"), [
+    { id: "1", done: false },
+    { id: "2", done: true },
+  ]);
   store.set("todos", [{ id: "1", done: true }]);
   assert.deepEqual(store.getConfirmed("todos"), [{ id: "1", done: true }]);
   assert.deepEqual(store.get("todos"), [{ id: "1", done: false }]);
   store.update("todos", (todos) => [...todos, { id: "3", done: true }]);
-  assert.deepEqual(store.getConfirmed("todos"), [{ id: "1", done: true }, { id: "3", done: true }]);
-  assert.deepEqual(store.get("todos"), [{ id: "1", done: false }, { id: "3", done: false }]);
+  assert.deepEqual(store.getConfirmed("todos"), [
+    { id: "1", done: true },
+    { id: "3", done: true },
+  ]);
+  assert.deepEqual(store.get("todos"), [
+    { id: "1", done: false },
+    { id: "3", done: false },
+  ]);
   assert.equal("todos" in store.snapshot(), true);
 
   // Fresh data from the server lands under the layer.
@@ -254,8 +324,14 @@ async function checkStoreContract(store, { readCache, writeFromServer, name }) {
 
   // A commit folds the layer in and reconciles it.
   store.addLayer("todos", "run-2", (todos) => [...todos, { id: "temp", done: false }]);
-  assert.equal(store.commitLayer("todos", "run-2", (todos) => todos.map((todo) => (todo.id === "temp" ? { id: "10", done: false } : todo))), true);
-  assert.deepEqual(store.get("todos"), [{ id: "9", done: false }, { id: "10", done: false }]);
+  assert.equal(
+    store.commitLayer("todos", "run-2", (todos) => todos.map((todo) => (todo.id === "temp" ? { id: "10", done: false } : todo))),
+    true,
+  );
+  assert.deepEqual(store.get("todos"), [
+    { id: "9", done: false },
+    { id: "10", done: false },
+  ]);
   assert.equal(store.pendingLayers("todos"), 0);
 
   stop();
@@ -317,11 +393,16 @@ test("SWR: the store reads and writes the cache, with and without layers, connec
   const original = console.error;
   console.error = (...args) => errors.push(args.join(" "));
   try {
-    store.connect(async () => { throw new Error("mutate failed"); });
+    store.connect(async () => {
+      throw new Error("mutate failed");
+    });
     store.set("other", [3]);
     await sleep(0);
   } finally {
     console.error = original;
   }
-  assert.equal(errors.some((line) => line.includes("SWR mutate failed")), true);
+  assert.equal(
+    errors.some((line) => line.includes("SWR mutate failed")),
+    true,
+  );
 });

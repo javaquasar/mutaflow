@@ -10,7 +10,7 @@ export type TodoRecord = {
 // list: Next.js may load this module separately for each of them.
 const globalStore = globalThis as typeof globalThis & { __mutaflowPublishedDemoTodos?: TodoRecord[] };
 
-const todos: TodoRecord[] = globalStore.__mutaflowPublishedDemoTodos ??= [
+const todos: TodoRecord[] = (globalStore.__mutaflowPublishedDemoTodos ??= [
   {
     id: "todo-vision",
     title: "See optimistic UI appear instantly",
@@ -21,15 +21,11 @@ const todos: TodoRecord[] = globalStore.__mutaflowPublishedDemoTodos ??= [
     title: "Inspect grouped mutation events in the devtools panel",
     createdAt: new Date("2026-03-27T09:45:00.000Z").toISOString(),
   },
-];
+]);
 
 // Tagged with the tag the create-todo contract invalidates, so the page shows
 // the new todo as soon as the server action finishes.
-export const listTodos = unstable_cache(
-  async (): Promise<TodoRecord[]> => [...todos],
-  ["todos.list"],
-  { tags: ["todos.list"] },
-);
+export const listTodos = unstable_cache(async (): Promise<TodoRecord[]> => [...todos], ["todos.list"], { tags: ["todos.list"] });
 
 export async function insertTodo(title: string): Promise<TodoRecord> {
   const todo = {

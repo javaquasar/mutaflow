@@ -35,16 +35,14 @@ export function DemoShell({ todos }: { todos: ClientTodo[] }) {
           backdropFilter: "blur(20px)",
         }}
       >
-        <span style={{ fontSize: 12, letterSpacing: 1.6, textTransform: "uppercase", color: "var(--accent)" }}>
-          Published npm demo
-        </span>
+        <span style={{ fontSize: 12, letterSpacing: 1.6, textTransform: "uppercase", color: "var(--accent)" }}>Published npm demo</span>
         <h1 style={{ margin: 0, fontSize: "clamp(2.4rem, 5vw, 4.6rem)", lineHeight: 1.02 }}>
           Mutaflow running from published packages, not local workspace links
         </h1>
         <p style={{ margin: 0, maxWidth: 860, color: "var(--muted)", fontSize: 18, lineHeight: 1.6 }}>
-          This page is meant to make the library legible. You can trigger a successful mutation, a slower mutation
-          for inspection, or a server failure that rolls back optimistic state. The devtools panel shows the event timeline,
-          grouped flows, metadata, consistency policy, and invalidations.
+          This page is meant to make the library legible. You can trigger a successful mutation, a slower mutation for inspection, or a
+          server failure that rolls back optimistic state. The devtools panel shows the event timeline, grouped flows, metadata, consistency
+          policy, and invalidations.
         </p>
         <div
           style={{

@@ -20,7 +20,16 @@ export async function loadExample(path) {
     bundle: true, // the example's own relative imports (../todos)
     // Every package import stays one, even where the example's tsconfig maps
     // "mutaflow" to the sources: the test and the example must share dist.
-    plugins: [{ name: "packages-external", setup(context) { context.onResolve({ filter: /^[^./]/ }, (args) => (args.kind === "entry-point" ? undefined : { path: args.path, external: true })); } }],
+    plugins: [
+      {
+        name: "packages-external",
+        setup(context) {
+          context.onResolve({ filter: /^[^./]/ }, (args) =>
+            args.kind === "entry-point" ? undefined : { path: args.path, external: true },
+          );
+        },
+      },
+    ],
     format: "esm",
     platform: "node",
     jsx: "automatic",

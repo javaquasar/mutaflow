@@ -1,15 +1,6 @@
 import { optimistic } from "mutaflow";
-import {
-  consistency,
-  createInvalidationRegistry,
-  definePaths,
-  defineTags,
-} from "mutaflow/next";
-import {
-  createNextSafeActionFlow,
-  getNextSafeActionErrorKind,
-  isNextSafeActionError,
-} from "mutaflow/next-safe-action";
+import { consistency, createInvalidationRegistry, definePaths, defineTags } from "mutaflow/next";
+import { createNextSafeActionFlow, getNextSafeActionErrorKind, isNextSafeActionError } from "mutaflow/next-safe-action";
 
 import { todosResource, type CreateTodoInput, type Todo } from "./createTodoFlow";
 
@@ -56,9 +47,7 @@ export const createTodoSafeFlow = createNextSafeActionFlow({
   beforeRun: ({ meta }) => {
     console.debug("[mutaflow] beforeRun safe action", meta);
   },
-  middleware: [
-    async (_context, next) => next(),
-  ],
+  middleware: [async (_context, next) => next()],
   optimistic: optimistic.insert<CreateTodoInput, Todo>({
     target: todosResource,
     position: "start",
@@ -72,16 +61,11 @@ export const createTodoSafeFlow = createNextSafeActionFlow({
     target: todosResource,
     // `current` is Todo[]: no Array.isArray or property checks needed.
     onSuccess: (current, result) =>
-      current.map((todo) =>
-        todo.id.startsWith("temp:") ? { ...todo, id: result.id, pending: false } : todo,
-      ),
+      current.map((todo) => (todo.id.startsWith("temp:") ? { ...todo, id: result.id, pending: false } : todo)),
   },
   consistency: ({ result }) =>
     consistency.staleWhileRevalidate({
-      tags: [
-        safeTodoInvalidation.tags.todos.list(),
-        safeTodoInvalidation.tags.todos.byId(result.id),
-      ],
+      tags: [safeTodoInvalidation.tags.todos.list(), safeTodoInvalidation.tags.todos.byId(result.id)],
       paths: [safeTodoInvalidation.paths.todos.byId(result.id)],
     }),
   onSuccess: ({ meta, result, consistency }) => {

@@ -2,25 +2,13 @@ import type { IdRegistry } from "./core/tempIds.js";
 import type { FaultInjector } from "./core/faults.js";
 import type { ActionFailure } from "./core/actionFailure.js";
 
-export type FlowStage =
-  | "idle"
-  | "optimistic"
-  | "running"
-  | "success"
-  | "error"
-  | "rolled_back"
-  | "cancelled";
+export type FlowStage = "idle" | "optimistic" | "running" | "success" | "error" | "rolled_back" | "cancelled";
 
 export type FlowMeta = Record<string, unknown>;
 
-export type InvalidateEntry =
-  | { kind: "tag"; value: string }
-  | { kind: "path"; value: string };
+export type InvalidateEntry = { kind: "tag"; value: string } | { kind: "path"; value: string };
 
-export type ConsistencyStrategy =
-  | "immediate"
-  | "stale-while-revalidate"
-  | "manual";
+export type ConsistencyStrategy = "immediate" | "stale-while-revalidate" | "manual";
 
 export type ConsistencyPreset = {
   strategy: ConsistencyStrategy;
@@ -179,10 +167,7 @@ export type FlowActionContext = {
   signal: AbortSignal;
 };
 
-export type FlowAction<TInput, TResult> = (
-  input: TInput,
-  context: FlowActionContext,
-) => Promise<TResult>;
+export type FlowAction<TInput, TResult> = (input: TInput, context: FlowActionContext) => Promise<TResult>;
 
 export type FlowActionAdapter<TInput, TResult> = {
   kind: string;
@@ -196,14 +181,9 @@ export type NextSafeActionResult<TResult> = {
   serverError?: unknown;
 };
 
-export type NextSafeActionErrorKind =
-  | "server"
-  | "validation"
-  | "missing-data";
+export type NextSafeActionErrorKind = "server" | "validation" | "missing-data";
 
-export type NextSafeActionLike<TInput, TResult> = (
-  input: TInput,
-) => Promise<NextSafeActionResult<TResult>>;
+export type NextSafeActionLike<TInput, TResult> = (input: TInput) => Promise<NextSafeActionResult<TResult>>;
 
 export type NextSafeActionAdapterOptions = {
   name?: string;
@@ -240,37 +220,33 @@ export type FlowBaseContext<TInput, TResult, TMeta extends FlowMeta = FlowMeta> 
 
 export type FlowMiddlewareNext<TResult> = () => Promise<TResult>;
 
-export type FlowMiddlewareContext<TInput, TResult, TMeta extends FlowMeta = FlowMeta> =
-  FlowBaseContext<TInput, TResult, TMeta>;
+export type FlowMiddlewareContext<TInput, TResult, TMeta extends FlowMeta = FlowMeta> = FlowBaseContext<TInput, TResult, TMeta>;
 
 export type FlowMiddleware<TInput, TResult, TMeta extends FlowMeta = FlowMeta> = (
   context: FlowMiddlewareContext<TInput, TResult, TMeta>,
   next: FlowMiddlewareNext<TResult>,
 ) => Promise<TResult>;
 
-export type FlowSuccessHookContext<TInput, TResult, TMeta extends FlowMeta = FlowMeta> =
-  FlowBaseContext<TInput, TResult, TMeta> & {
-    result: TResult;
-    invalidations: InvalidateEntry[];
-    consistency?: ConsistencyPreset;
-    redirectTo?: string;
-  };
+export type FlowSuccessHookContext<TInput, TResult, TMeta extends FlowMeta = FlowMeta> = FlowBaseContext<TInput, TResult, TMeta> & {
+  result: TResult;
+  invalidations: InvalidateEntry[];
+  consistency?: ConsistencyPreset;
+  redirectTo?: string;
+};
 
-export type FlowErrorHookContext<TInput, TResult, TMeta extends FlowMeta = FlowMeta> =
-  FlowBaseContext<TInput, TResult, TMeta> & {
-    error: unknown;
-    cancelled: boolean;
-  };
+export type FlowErrorHookContext<TInput, TResult, TMeta extends FlowMeta = FlowMeta> = FlowBaseContext<TInput, TResult, TMeta> & {
+  error: unknown;
+  cancelled: boolean;
+};
 
-export type FlowSettledHookContext<TInput, TResult, TMeta extends FlowMeta = FlowMeta> =
-  FlowBaseContext<TInput, TResult, TMeta> & {
-    result?: TResult;
-    error?: unknown;
-    cancelled: boolean;
-    invalidations?: InvalidateEntry[];
-    consistency?: ConsistencyPreset;
-    redirectTo?: string;
-  };
+export type FlowSettledHookContext<TInput, TResult, TMeta extends FlowMeta = FlowMeta> = FlowBaseContext<TInput, TResult, TMeta> & {
+  result?: TResult;
+  error?: unknown;
+  cancelled: boolean;
+  invalidations?: InvalidateEntry[];
+  consistency?: ConsistencyPreset;
+  redirectTo?: string;
+};
 
 /**
  * How runs of the same flow (and the same key) share the server:
@@ -300,18 +276,18 @@ export type LockManagerLike = {
 export type FlowConcurrency<TInput> =
   | FlowConcurrencyMode
   | {
-    mode: FlowConcurrencyMode;
-    /** Runs with different keys do not wait for each other, e.g. `(input) => input.id`. */
-    key?: (input: TInput) => string | number;
-    /**
-     * Applies the mode across the browser tabs of the site, not only within
-     * this page: with `"drop"`, a payment in flight in one tab skips a click in
-     * another; with `"queue"` and `"latest"`, tabs take turns. Uses the Web
-     * Locks API (`navigator.locks`); where it is missing, the mode applies
-     * within the page only. Pass `{ locks }` to use another lock manager.
-     */
-    tabs?: boolean | { locks?: LockManagerLike };
-  };
+      mode: FlowConcurrencyMode;
+      /** Runs with different keys do not wait for each other, e.g. `(input) => input.id`. */
+      key?: (input: TInput) => string | number;
+      /**
+       * Applies the mode across the browser tabs of the site, not only within
+       * this page: with `"drop"`, a payment in flight in one tab skips a click in
+       * another; with `"queue"` and `"latest"`, tabs take turns. Uses the Web
+       * Locks API (`navigator.locks`); where it is missing, the mode applies
+       * within the page only. Pass `{ locks }` to use another lock manager.
+       */
+      tabs?: boolean | { locks?: LockManagerLike };
+    };
 
 /** See `FlowConfig.undo`. */
 export type FlowUndo = {
@@ -319,13 +295,7 @@ export type FlowUndo = {
   delayMs: number;
 };
 
-export type FlowConfig<
-  TInput,
-  TResult,
-  TMeta extends FlowMeta = FlowMeta,
-  TState = any,
-  TReconcileState = TState,
-> = {
+export type FlowConfig<TInput, TResult, TMeta extends FlowMeta = FlowMeta, TState = any, TReconcileState = TState> = {
   /**
    * Stable name reported as `flowName` in events, devtools, OpenTelemetry spans
    * and Sentry tags. Defaults to the adapter name or the action function name,
@@ -363,9 +333,7 @@ export type FlowConfig<
    * The action may return `actionFailure(...)` for expected failures. `TResult`
    * is the success type: failures are excluded from it and reported as `FlowActionError`.
    */
-  action:
-    | FlowAction<TInput, TResult | ActionFailure<any>>
-    | FlowActionAdapter<TInput, TResult | ActionFailure<any>>;
+  action: FlowAction<TInput, TResult | ActionFailure<any>> | FlowActionAdapter<TInput, TResult | ActionFailure<any>>;
   meta?: TMeta;
   middleware?: FlowMiddleware<TInput, TResult, TMeta>[];
   optimistic?: OptimisticConfig<TInput, TResult, TState>;
@@ -402,12 +370,7 @@ export type ResolvedFlowContract = {
 // The variance is declared, not measured: TypeScript can cache a wrong variance
 // for this type while it infers generics from a `FormFlowDefinition`, and then
 // stop reporting mismatched result or state types anywhere in the program.
-export type FlowDefinition<
-  in out TInput,
-  in out TResult,
-  in out TMeta extends FlowMeta = FlowMeta,
-  in out TState = any,
-> = {
+export type FlowDefinition<in out TInput, in out TResult, in out TMeta extends FlowMeta = FlowMeta, in out TState = any> = {
   kind: "mutaflow.flow";
   config: FlowConfig<TInput, TResult, TMeta, TState, any>;
 };
@@ -417,10 +380,14 @@ export type FlowDefinition<
  * `defineMutation(...).client(...)`. `useFlowForm` uses its `parse` when the
  * options do not pass one.
  */
-export type FormFlowDefinition<TInput, TResult, TMeta extends FlowMeta = FlowMeta, TState = any> =
-  FlowDefinition<TInput, TResult, TMeta, TState> & {
-    parse(formData: FormData): TInput | Promise<TInput>;
-  };
+export type FormFlowDefinition<TInput, TResult, TMeta extends FlowMeta = FlowMeta, TState = any> = FlowDefinition<
+  TInput,
+  TResult,
+  TMeta,
+  TState
+> & {
+  parse(formData: FormData): TInput | Promise<TInput>;
+};
 
 /**
  * Keeps runs that have not reached the server yet, so they survive a reload
@@ -584,11 +551,10 @@ export type UseFlowResult<TInput, TResult, TMeta extends FlowMeta = FlowMeta> = 
   flow: FlowDefinition<TInput, TResult, TMeta>;
 };
 
-export type UseOptimisticFlowResult<TInput, TResult, TState, TMeta extends FlowMeta = FlowMeta> =
-  UseFlowResult<TInput, TResult, TMeta> & {
-    /** `state` with the optimistic updates of all in-flight runs applied. */
-    state: TState;
-  };
+export type UseOptimisticFlowResult<TInput, TResult, TState, TMeta extends FlowMeta = FlowMeta> = UseFlowResult<TInput, TResult, TMeta> & {
+  /** `state` with the optimistic updates of all in-flight runs applied. */
+  state: TState;
+};
 
 /** Field names of a form input: the string keys of `TInput`, or any string for untyped input. */
 export type FormFieldName<TInput> = TInput extends object ? Extract<keyof TInput, string> : string;
@@ -630,15 +596,13 @@ export type UseFlowFormOptions<TInput, TState, TMeta extends FlowMeta = FlowMeta
   mapError?(error: unknown): { fieldErrors?: { [field: string]: string[] | undefined }; formErrors?: string[] } | undefined;
 };
 
-
-export type UseFlowFormResult<TInput, TResult, TState, TMeta extends FlowMeta = FlowMeta> =
-  UseFlowResult<TInput, TResult, TMeta> & {
-    /** Pass to `<form action={...}>`. Submissions run one after another, like any `useActionState` action. */
-    action: (formData: FormData) => void;
-    formState: FlowFormState<TInput, TResult>;
-    fieldErrors: FlowFieldErrors<TInput>;
-    formErrors: string[];
-    values: FlowFormState<TInput, TResult>["values"];
-    /** `options.state` with in-flight optimistic updates applied. */
-    state: TState;
-  };
+export type UseFlowFormResult<TInput, TResult, TState, TMeta extends FlowMeta = FlowMeta> = UseFlowResult<TInput, TResult, TMeta> & {
+  /** Pass to `<form action={...}>`. Submissions run one after another, like any `useActionState` action. */
+  action: (formData: FormData) => void;
+  formState: FlowFormState<TInput, TResult>;
+  fieldErrors: FlowFieldErrors<TInput>;
+  formErrors: string[];
+  values: FlowFormState<TInput, TResult>["values"];
+  /** `options.state` with in-flight optimistic updates applied. */
+  state: TState;
+};

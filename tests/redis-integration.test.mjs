@@ -44,10 +44,15 @@ async function readEvents(response, count, { type = "invalidate", timeoutMs = 50
       while ((end = buffer.indexOf("\n\n")) !== -1) {
         const block = buffer.slice(0, end);
         buffer = buffer.slice(end + 2);
-        const event = Object.fromEntries(block.split("\n").filter((line) => /^[a-z]+:/.test(line)).map((line) => {
-          const colon = line.indexOf(":");
-          return [line.slice(0, colon), line.slice(colon + 1).trimStart()];
-        }));
+        const event = Object.fromEntries(
+          block
+            .split("\n")
+            .filter((line) => /^[a-z]+:/.test(line))
+            .map((line) => {
+              const colon = line.indexOf(":");
+              return [line.slice(0, colon), line.slice(colon + 1).trimStart()];
+            }),
+        );
         if (event.event === type) events.push(event);
       }
     }
@@ -131,11 +136,14 @@ describe("Redis integration: two server instances", { skip: REDIS_URL ? false : 
     });
     const instanceA = createMutationHandler(sendInvite, async () => ({ sent: true }), options(io));
     const instanceB = createMutationHandler(sendInvite, async () => ({ sent: true }), options(node));
-    const post = (instance) => instance(new Request("http://app.test/api/invite", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ input: { email: "ann@example.com" } }),
-    }));
+    const post = (instance) =>
+      instance(
+        new Request("http://app.test/api/invite", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ input: { email: "ann@example.com" } }),
+        }),
+      );
 
     assert.equal((await post(instanceA)).status, 200);
     assert.equal((await post(instanceB)).status, 200);
@@ -153,15 +161,46 @@ describe("Redis integration: two server instances", { skip: REDIS_URL ? false : 
     const checkout = defineSaga({
       name: "checkout",
       steps: [
-        { name: "reserve", run: async () => { log.push("reserve"); return { reservation: "r1" }; }, compensate: async () => { log.push("release"); } },
-        { name: "charge", run: async () => { log.push("charge"); return { chargeId: "ch_1" }; }, compensate: async () => { log.push("refund"); } },
-        { name: "confirm", run: async ({ results }) => { log.push("confirm"); return { orderId: "o1", chargeId: results.charge.chargeId }; } },
+        {
+          name: "reserve",
+          run: async () => {
+            log.push("reserve");
+            return { reservation: "r1" };
+          },
+          compensate: async () => {
+            log.push("release");
+          },
+        },
+        {
+          name: "charge",
+          run: async () => {
+            log.push("charge");
+            return { chargeId: "ch_1" };
+          },
+          compensate: async () => {
+            log.push("refund");
+          },
+        },
+        {
+          name: "confirm",
+          run: async ({ results }) => {
+            log.push("confirm");
+            return { orderId: "o1", chargeId: results.charge.chargeId };
+          },
+        },
       ],
     });
     const storeA = createRedisSagaStore(io, { prefix });
     let saves = 0;
     // Instance A dies right after it saved the charge.
-    const dying = { get: storeA.get, set: async (key, state, ttl) => { await storeA.set(key, state, ttl); saves += 1; if (saves === 2) throw new Error("SIGKILL"); } };
+    const dying = {
+      get: storeA.get,
+      set: async (key, state, ttl) => {
+        await storeA.set(key, state, ttl);
+        saves += 1;
+        if (saves === 2) throw new Error("SIGKILL");
+      },
+    };
     const mutationId = `checkout-${run}`;
 
     await assert.rejects(createSagaRunner(checkout, { store: dying })({ sku: "book" }, { mutationId }), /SIGKILL/);
@@ -171,7 +210,10 @@ describe("Redis integration: two server instances", { skip: REDIS_URL ? false : 
 
     assert.deepEqual(result, { orderId: "o1", chargeId: "ch_1" });
     assert.deepEqual(log, ["reserve", "charge", "confirm"], "the card was charged once");
-    assert.deepEqual((await onB.status(mutationId)).steps.map((step) => step.state), ["done", "done", "done"]);
+    assert.deepEqual(
+      (await onB.status(mutationId)).steps.map((step) => step.state),
+      ["done", "done", "done"],
+    );
   });
 
   test("a failed saga step is compensated, and a retry on the other instance returns the same failure", async () => {
@@ -179,7 +221,16 @@ describe("Redis integration: two server instances", { skip: REDIS_URL ? false : 
     const saga = defineSaga({
       name: "transfer",
       steps: [
-        { name: "debit", run: async () => { log.push("debit"); return "d1"; }, compensate: async () => { log.push("credit back"); } },
+        {
+          name: "debit",
+          run: async () => {
+            log.push("debit");
+            return "d1";
+          },
+          compensate: async () => {
+            log.push("credit back");
+          },
+        },
         { name: "credit", run: async () => actionFailure({ code: "account_closed" }) },
       ],
     });
@@ -199,10 +250,15 @@ describe("Redis integration: two server instances", { skip: REDIS_URL ? false : 
 
     // The two subscribers of the README: ioredis with a "message" listener, node-redis with a listener per channel.
     const ioSubscribe = (name, listener) => {
-      const onMessage = (from, text) => { if (from === name) listener(text); };
+      const onMessage = (from, text) => {
+        if (from === name) listener(text);
+      };
       ioSubscriber.on("message", onMessage);
       ready.push(ioSubscriber.subscribe(name));
-      return () => { ioSubscriber.off("message", onMessage); void ioSubscriber.unsubscribe(name); };
+      return () => {
+        ioSubscriber.off("message", onMessage);
+        void ioSubscriber.unsubscribe(name);
+      };
     };
     const nodeSubscribe = (name, listener) => {
       ready.push(nodeSubscriber.subscribe(name, listener));
@@ -226,10 +282,15 @@ describe("Redis integration: two server instances", { skip: REDIS_URL ? false : 
 
     test("a mutation on instance A reaches a browser streaming from instance B, with its mutation id", async () => {
       const renameTodo = defineMutation({ name: "renameTodo", invalidate: [{ kind: "tag", value: "todos" }] });
-      const action = createMutationAction(renameTodo, async (input) => ({ id: input.id }), { revalidateTag: () => {} }, {
-        idempotency: { store: createRedisIdempotencyStore(io, { prefix }) },
-        broadcast: hubA.publish,
-      });
+      const action = createMutationAction(
+        renameTodo,
+        async (input) => ({ id: input.id }),
+        { revalidateTag: () => {} },
+        {
+          idempotency: { store: createRedisIdempotencyStore(io, { prefix }) },
+          broadcast: hubA.publish,
+        },
+      );
       const controller = new AbortController();
       const stream = hubB.sseResponse(new Request("http://app.test/api/invalidations", { signal: controller.signal }));
       const reading = readEvents(stream, 1);
@@ -267,7 +328,10 @@ describe("Redis integration: two server instances", { skip: REDIS_URL ? false : 
         hubB.sseResponse(new Request("http://app.test/api/invalidations", { headers: { "last-event-id": `a-${run}` } })),
         1,
       );
-      assert.deepEqual(missed.map((event) => event.id), [`b-${run}`]);
+      assert.deepEqual(
+        missed.map((event) => event.id),
+        [`b-${run}`],
+      );
     });
   });
 });

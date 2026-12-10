@@ -12,14 +12,18 @@ const renameTodo = defineMutation<RenameInput, Todo>({
   version: { read: (input) => input.version, write: (input, version) => ({ ...input, version: Number(version) }) },
 });
 
-const handle = createMutationHandler(renameTodo, async (input) => {
-  const title: string = input.title;
-  return title ? { ...input } : conflictFailure({ expectedVersion: input.version, currentVersion: null });
-}, {
-  idempotency: { store: createMemoryIdempotencyStore() },
-  precondition: { current: (input) => ({ version: input.version }) },
-  onError: (error, request) => void [error, request.url],
-});
+const handle = createMutationHandler(
+  renameTodo,
+  async (input) => {
+    const title: string = input.title;
+    return title ? { ...input } : conflictFailure({ expectedVersion: input.version, currentVersion: null });
+  },
+  {
+    idempotency: { store: createMemoryIdempotencyStore() },
+    precondition: { current: (input) => ({ version: input.version }) },
+    onError: (error, request) => void [error, request.url],
+  },
+);
 
 // React Router 7: `action` gets { request, params, context } and may return a Response.
 type ActionFunctionArgs = { request: Request; params: Record<string, string | undefined>; context: unknown };

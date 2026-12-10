@@ -127,9 +127,10 @@ export function createFuzzRandom(seed: number): FuzzRandom {
 }
 
 // setImmediate where there is one: timers wait 1 to 16 ms, and a case takes hundreds of turns.
-const nextTurn: (callback: () => void) => void = typeof (globalThis as { setImmediate?: unknown }).setImmediate === "function"
-  ? (callback) => (globalThis as unknown as { setImmediate: (callback: () => void) => void }).setImmediate(callback)
-  : (callback) => setTimeout(callback, 0);
+const nextTurn: (callback: () => void) => void =
+  typeof (globalThis as { setImmediate?: unknown }).setImmediate === "function"
+    ? (callback) => (globalThis as unknown as { setImmediate: (callback: () => void) => void }).setImmediate(callback)
+    : (callback) => setTimeout(callback, 0);
 
 function idle() {
   return new Promise<void>((resolve) => nextTurn(resolve));
@@ -183,7 +184,9 @@ async function runCase(options: FuzzOptions, operations: FuzzOperation[], seed: 
             let answer: () => unknown;
 
             if (random.chance(faults.networkError ?? 0)) {
-              answer = () => { throw new TypeError("fuzz: network error"); };
+              answer = () => {
+                throw new TypeError("fuzz: network error");
+              };
             } else {
               let value: unknown;
               let failed: unknown;
@@ -197,8 +200,13 @@ async function runCase(options: FuzzOptions, operations: FuzzOperation[], seed: 
               }
 
               answer = random.chance(faults.lostResponse ?? 0)
-                ? () => { throw new TypeError("fuzz: the response was lost"); }
-                : () => { if (threw) throw failed; return value; };
+                ? () => {
+                    throw new TypeError("fuzz: the response was lost");
+                  }
+                : () => {
+                    if (threw) throw failed;
+                    return value;
+                  };
             }
 
             return new Promise((resolve, reject) => {
@@ -275,10 +283,20 @@ async function runCase(options: FuzzOptions, operations: FuzzOperation[], seed: 
           undoDelayMs: 0,
           signal: controller.signal,
         };
-        runPromises.push(runFlow(copyOf(operation.flow), operation.input as never, runOptions).then(
-          (result) => { results[index] = result as FlowRunResult<unknown>; },
-          (error: unknown) => { steps.push(`#${index} threw ${String(error)}`); },
-        ).finally(() => { settled.add(index); }));
+        runPromises.push(
+          runFlow(copyOf(operation.flow), operation.input as never, runOptions)
+            .then(
+              (result) => {
+                results[index] = result as FlowRunResult<unknown>;
+              },
+              (error: unknown) => {
+                steps.push(`#${index} threw ${String(error)}`);
+              },
+            )
+            .finally(() => {
+              settled.add(index);
+            }),
+        );
       });
     }
 
@@ -325,9 +343,7 @@ async function runCase(options: FuzzOptions, operations: FuzzOperation[], seed: 
     }
   }
 
-  return message === undefined
-    ? { ok: true }
-    : { ok: false, message, steps, recording: createRecording(events) };
+  return message === undefined ? { ok: true } : { ok: false, message, steps, recording: createRecording(events) };
 }
 
 /**
@@ -411,8 +427,8 @@ export function expectNoRaces(result: FuzzResult): void {
 
   const { failure } = result;
   throw new Error(
-    `A race broke the invariant (seed ${failure.seed}, after ${result.cases} cases): ${failure.message}\n`
-    + `Steps:\n${failure.steps.map((step) => `  ${step}`).join("\n")}\n`
-    + "Repeat it with { seed, iterations: 1 }, or save failure.recording and replay it with replayRecording.",
+    `A race broke the invariant (seed ${failure.seed}, after ${result.cases} cases): ${failure.message}\n` +
+      `Steps:\n${failure.steps.map((step) => `  ${step}`).join("\n")}\n` +
+      "Repeat it with { seed, iterations: 1 }, or save failure.recording and replay it with replayRecording.",
   );
 }

@@ -22,9 +22,14 @@ export const withSuperjson = createRedisIdempotencyStore(ioredis, { serializer }
 
 // The store plugs into a mutation action, and into the testkit conformance checks.
 const pay = defineMutation<{ orderId: string }, { id: string }>({ name: "pay" });
-export const payAction = createMutationAction(pay, async (input) => ({ id: input.orderId }), {}, {
-  idempotency: { store: fromIoredis },
-});
+export const payAction = createMutationAction(
+  pay,
+  async (input) => ({ id: input.orderId }),
+  {},
+  {
+    idempotency: { store: fromIoredis },
+  },
+);
 export const checks = idempotencyStoreConformance(() => fromNodeRedis);
 
 // @ts-expect-error a plain object is not a Redis client

@@ -8,9 +8,7 @@ import type { FlowAction, FlowActionAdapter, FlowConfig } from "../types.js";
 export function resolveFlowAction<TInput, TResult>(
   action: FlowConfig<TInput, TResult>["action"],
 ): FlowAction<TInput, TResult | ActionFailure<any>> {
-  return typeof action === "function"
-    ? action
-    : action.run;
+  return typeof action === "function" ? action : action.run;
 }
 
 /** Internal: not exported from an entry point. */

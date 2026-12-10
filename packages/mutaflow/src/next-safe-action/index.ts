@@ -1,9 +1,5 @@
 import { createFlow } from "../core/createFlow.js";
-import {
-  createNextSafeActionAdapter,
-  isNextSafeActionError,
-  NextSafeActionError,
-} from "../next/adapters.js";
+import { createNextSafeActionAdapter, isNextSafeActionError, NextSafeActionError } from "../next/adapters.js";
 import type {
   FlowConfig,
   FlowDefinition,
@@ -34,9 +30,7 @@ export function createNextSafeActionFlow<TInput, TResult, TState = any, TReconci
   });
 }
 
-export function unwrapNextSafeActionResult<TResult>(
-  result: NextSafeActionResult<TResult>,
-): TResult {
+export function unwrapNextSafeActionResult<TResult>(result: NextSafeActionResult<TResult>): TResult {
   if (result.serverError) {
     throw new NextSafeActionError("next-safe-action server error", result, "server");
   }
@@ -56,8 +50,4 @@ export function getNextSafeActionErrorKind(error: unknown): NextSafeActionErrorK
   return isNextSafeActionError(error) ? error.kind : null;
 }
 
-export {
-  createNextSafeActionAdapter,
-  isNextSafeActionError,
-  NextSafeActionError,
-};
+export { createNextSafeActionAdapter, isNextSafeActionError, NextSafeActionError };

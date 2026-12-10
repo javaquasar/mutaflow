@@ -1,9 +1,4 @@
-import type {
-  ConsistencyPreset,
-  FlowContract,
-  InvalidateEntry,
-  ResolvedFlowContract,
-} from "../types.js";
+import type { ConsistencyPreset, FlowContract, InvalidateEntry, ResolvedFlowContract } from "../types.js";
 
 /**
  * Declares the cache effects of a mutation once, in a module that both the
@@ -13,16 +8,11 @@ import type {
  * - On the client, spread it into `createFlow` so events, devtools and tests
  *   report exactly the invalidations that the server applied.
  */
-export function defineFlowContract<TInput, TResult>(
-  contract: FlowContract<TInput, TResult>,
-): FlowContract<TInput, TResult> {
+export function defineFlowContract<TInput, TResult>(contract: FlowContract<TInput, TResult>): FlowContract<TInput, TResult> {
   return contract;
 }
 
-export function mergeInvalidations(
-  directInvalidations: InvalidateEntry[],
-  consistency: ConsistencyPreset | undefined,
-): InvalidateEntry[] {
+export function mergeInvalidations(directInvalidations: InvalidateEntry[], consistency: ConsistencyPreset | undefined): InvalidateEntry[] {
   const merged = [...directInvalidations, ...(consistency?.invalidations ?? [])];
   const seen = new Set<string>();
 
@@ -52,12 +42,8 @@ export function resolveFlowContract<TInput, TResult>(
   const context = { input, result };
   const { invalidate, consistency: consistencyConfig } = contract;
 
-  const directInvalidations = typeof invalidate === "function"
-    ? invalidate(context)
-    : invalidate ?? [];
-  const consistency = typeof consistencyConfig === "function"
-    ? consistencyConfig(context)
-    : consistencyConfig;
+  const directInvalidations = typeof invalidate === "function" ? invalidate(context) : (invalidate ?? []);
+  const consistency = typeof consistencyConfig === "function" ? consistencyConfig(context) : consistencyConfig;
 
   return {
     invalidations: mergeInvalidations(directInvalidations, consistency),

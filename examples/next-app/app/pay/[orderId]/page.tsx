@@ -18,9 +18,13 @@ export default async function PayPage({ params }: { params: Promise<{ orderId: s
         <dt>Total</dt>
         <dd style={{ margin: 0 }}>${order.total.toFixed(2)}</dd>
         <dt>Status</dt>
-        <dd style={{ margin: 0 }} data-testid="order-status">{order.status}</dd>
+        <dd style={{ margin: 0 }} data-testid="order-status">
+          {order.status}
+        </dd>
         <dt>Card charges</dt>
-        <dd style={{ margin: 0 }} data-testid="charge-count">{order.charges}</dd>
+        <dd style={{ margin: 0 }} data-testid="charge-count">
+          {order.charges}
+        </dd>
       </dl>
       <PayButton orderId={order.id} total={order.total} paid={order.status === "paid"} />
     </main>

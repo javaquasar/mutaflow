@@ -39,13 +39,7 @@ export type { SerializedError, SerializedMutationEvent, SerializeMutationEventOp
 export { getFlowName, runFlow } from "./core/runFlow.js";
 export { mergeChanges, mergeStrategies, mergeText, unresolved } from "./core/merge.js";
 export type { FieldConflict, MergeOptions, MergeResult, MergeStrategy } from "./core/merge.js";
-export {
-  createIdRegistry,
-  createTempId,
-  DependencyError,
-  isDependencyError,
-  resolveTempId,
-} from "./core/tempIds.js";
+export { createIdRegistry, createTempId, DependencyError, isDependencyError, resolveTempId } from "./core/tempIds.js";
 export type { DependencyErrorReason, IdRegistry, TempIdStatus } from "./core/tempIds.js";
 export { createResourceStore } from "./core/store.js";
 export { optimistic } from "./optimistic.js";
@@ -107,4 +101,3 @@ export type {
   UseOptimisticFlowOptions,
   UseOptimisticFlowResult,
 } from "./types.js";
-

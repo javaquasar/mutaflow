@@ -3,7 +3,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-
 import { actionFailure, createFlow, createResourceStore, runFlow } from "../packages/mutaflow/dist/index.js";
 import { createMemoryOutboxStorage, createMutationOutbox } from "../packages/mutaflow/dist/outbox.js";
 
@@ -36,7 +35,10 @@ function toggleFlow(server) {
   });
 }
 
-const todos = () => [{ id: "1", done: false }, { id: "2", done: false }];
+const todos = () => [
+  { id: "1", done: false },
+  { id: "2", done: false },
+];
 const done = (store) => store.get("todos").map((todo) => todo.done);
 
 test("a queued run keeps its optimistic update until it is sent, then the update is confirmed", async () => {
@@ -52,7 +54,10 @@ test("a queued run keeps its optimistic update until it is sent, then the update
   assert.equal(run.rolledBack, false);
   assert.deepEqual(done(store), [true, false], "still shown as done");
   assert.equal(store.pendingLayers("todos"), 1);
-  assert.deepEqual(store.getConfirmed("todos").map((todo) => todo.done), [false, false]);
+  assert.deepEqual(
+    store.getConfirmed("todos").map((todo) => todo.done),
+    [false, false],
+  );
 
   // A refetch while it waits keeps it on top.
   store.set("todos", todos());
@@ -63,7 +68,10 @@ test("a queued run keeps its optimistic update until it is sent, then the update
 
   assert.equal(flushed.settled, 1);
   assert.equal(store.pendingLayers("todos"), 0);
-  assert.deepEqual(store.getConfirmed("todos").map((todo) => todo.done), [true, false]);
+  assert.deepEqual(
+    store.getConfirmed("todos").map((todo) => todo.done),
+    [true, false],
+  );
 });
 
 test("a run sent again keeps its place among the other updates", async () => {
@@ -123,7 +131,10 @@ test("after a reload the outbox shows the queued updates again, and sends them",
   await outbox.flush({ force: true });
 
   assert.equal(store.pendingLayers("todos"), 0);
-  assert.deepEqual(store.getConfirmed("todos").map((todo) => todo.done), [false, true]);
+  assert.deepEqual(
+    store.getConfirmed("todos").map((todo) => todo.done),
+    [false, true],
+  );
 });
 
 test("discarding an entry, or dropping it as too old, removes its update", async () => {
@@ -200,7 +211,13 @@ test("a store layer of a run is replaced in place, keeping the order of the runs
 
   assert.deepEqual(store.get("list"), ["A", "b"]);
   assert.equal(store.pendingLayers("list"), 2);
-  assert.throws(() => store.addLayer("list", "b", () => { throw new Error("no"); }), /no/);
+  assert.throws(
+    () =>
+      store.addLayer("list", "b", () => {
+        throw new Error("no");
+      }),
+    /no/,
+  );
   assert.deepEqual(store.get("list"), ["A", "b"], "a failing replacement changes nothing");
 });
 
@@ -209,13 +226,17 @@ test("coalesced runs that are queued keep the merged change on screen, as the ou
   const storage = createMemoryOutboxStorage();
   const saveDraft = createFlow({
     name: "saveDraft",
-    action: async () => { throw offline(); },
+    action: async () => {
+      throw offline();
+    },
     coalesce: { key: () => "draft", merge: (earlier, later) => ({ ...earlier, ...later }), delayMs: 10 },
     optimistic: { target: "draft", apply: (draft, change) => ({ ...draft, ...change }) },
   });
   const outbox = createMutationOutbox({ storage, flows: [saveDraft], store });
 
-  const runs = await Promise.all([{ title: "Hi" }, { body: "Hello" }, { body: "Hello world" }].map((change) => runFlow(saveDraft, change, { store, outbox })));
+  const runs = await Promise.all(
+    [{ title: "Hi" }, { body: "Hello" }, { body: "Hello world" }].map((change) => runFlow(saveDraft, change, { store, outbox })),
+  );
 
   assert.ok(runs.every((run) => run.queued));
   const [entry] = await storage.list();

@@ -1,12 +1,7 @@
 import { getInstalledFaultInjector } from "./faults.js";
 import { resolveFlowAction } from "./action.js";
 import { isFlowActionError, unwrapActionResult } from "./actionFailure.js";
-import {
-  MutationSkippedError,
-  resolveConcurrency,
-  schedulerFor,
-  type ConcurrencySlot,
-} from "./concurrency.js";
+import { MutationSkippedError, resolveConcurrency, schedulerFor, type ConcurrencySlot } from "./concurrency.js";
 import { resolveFlowContract } from "./contract.js";
 import { defaultIdRegistry, idRegistryInternals, isDependencyError } from "./tempIds.js";
 import { joinCoalesced, settleCoalesced, waitForQuiet, type CoalescedOutcome, type CoalesceJoin } from "./coalesce.js";
@@ -62,9 +57,7 @@ function resolveRedirect<TInput, TResult, TMeta extends FlowMeta>(
     return undefined;
   }
 
-  return typeof redirect === "function"
-    ? redirect({ input, result }) ?? undefined
-    : redirect;
+  return typeof redirect === "function" ? (redirect({ input, result }) ?? undefined) : redirect;
 }
 
 function createFlowId() {
@@ -133,10 +126,7 @@ function createAbortError(): Error {
   return error;
 }
 
-function mergeMeta<TMeta extends FlowMeta>(
-  flowMeta: TMeta | undefined,
-  runMeta: Record<string, unknown> | undefined,
-): TMeta {
+function mergeMeta<TMeta extends FlowMeta>(flowMeta: TMeta | undefined, runMeta: Record<string, unknown> | undefined): TMeta {
   return {
     ...(flowMeta ?? {}),
     ...(runMeta ?? {}),
@@ -228,14 +218,16 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
 
     const terminal = event.type === "flow:success" || event.type === "flow:error" || event.type === "flow:cancelled";
 
-    events.emit(createEvent(flow, {
-      flowId,
-      mutationId,
-      meta,
-      input,
-      ...event,
-      ...(terminal ? { durationMs: Date.now() - startedAt } : {}),
-    }));
+    events.emit(
+      createEvent(flow, {
+        flowId,
+        mutationId,
+        meta,
+        input,
+        ...event,
+        ...(terminal ? { durationMs: Date.now() - startedAt } : {}),
+      }),
+    );
   }
 
   function traceContext(): { traceparent?: string } {
@@ -397,12 +389,14 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
       });
     }
 
-    await callHook(() => flow.config.onSettled?.({
-      ...contextFor(attempt),
-      error,
-      cancelled,
-      ...resultFields,
-    }));
+    await callHook(() =>
+      flow.config.onSettled?.({
+        ...contextFor(attempt),
+        error,
+        cancelled,
+        ...resultFields,
+      }),
+    );
 
     return buildResult({
       status: cancelled ? "cancelled" : "error",
@@ -672,102 +666,104 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
         const settled = await settleWithError(outcome.error, { attempt: 1, attempts: 0, cancelled: outcome.cancelled, rolledBack });
         return outcome.queued ? { ...settled, queued: true } : settled;
       }
-    } else try {
-      for (;;) {
-        attempts += 1;
-        const attempt = attempts;
+    } else
+      try {
+        for (;;) {
+          attempts += 1;
+          const attempt = attempts;
 
-        try {
-          if (controller.signal.aborted) {
-            throw createAbortError();
-          }
+          try {
+            if (controller.signal.aborted) {
+              throw createAbortError();
+            }
 
-          data = await runWithMiddleware(
-            flow.config.middleware ?? [],
-            contextFor(attempt),
-            // A returned `actionFailure(...)` becomes a thrown FlowActionError here,
-            // so middleware and the rest of the run see it as a failure.
-            async () => {
-              const callAction = () => action(input, {
-                flowId,
-                mutationId,
-                ...traceContext(),
+            data = await runWithMiddleware(
+              flow.config.middleware ?? [],
+              contextFor(attempt),
+              // A returned `actionFailure(...)` becomes a thrown FlowActionError here,
+              // so middleware and the rest of the run see it as a failure.
+              async () => {
+                const callAction = () =>
+                  action(input, {
+                    flowId,
+                    mutationId,
+                    ...traceContext(),
+                    attempt,
+                    signal: controller.signal,
+                  });
+                const faults = options.faults ?? getInstalledFaultInjector();
+                return unwrapActionResult(await (faults ? faults.call(getFlowName(flow), callAction, controller.signal) : callAction()));
+              },
+            );
+            succeeded = true;
+            break;
+          } catch (error) {
+            const cancelled = controller.signal.aborted || isAbortError(error);
+
+            // Expected failures (validation, conflicts) would fail the same way again.
+            if (!cancelled && attempt <= retries && !isFlowActionError(error)) {
+              emit({
+                type: "flow:retrying",
                 attempt,
-                signal: controller.signal,
+                stage: "running",
+                error,
+                target: optimisticTarget,
               });
-              const faults = options.faults ?? getInstalledFaultInjector();
-              return unwrapActionResult(await (faults ? faults.call(getFlowName(flow), callAction, controller.signal) : callAction()));
-            },
-          );
-          succeeded = true;
-          break;
-        } catch (error) {
-          const cancelled = controller.signal.aborted || isAbortError(error);
+              continue;
+            }
 
-          // Expected failures (validation, conflicts) would fail the same way again.
-          if (!cancelled && attempt <= retries && !isFlowActionError(error)) {
-            emit({
-              type: "flow:retrying",
+            // No answer from the server (offline, a timeout): the outbox keeps
+            // the run and sends it again later with the same mutation id.
+            // An answer (a failure) or a cancellation ends it for good.
+            const queued = Boolean(outbox) && !cancelled && !isFlowActionError(error);
+            await journal(() => (queued ? outbox?.defer(mutationId, error) : outbox?.finish(mutationId)));
+
+            if (createdTempId && queued) {
+              // Runs that use the id wait in the outbox for this one.
+              ids.queue(createdTempId);
+              tempIdSettled = true;
+            }
+
+            wasQueued = queued;
+
+            if (queued) {
+              emit({
+                type: "flow:queued",
+                attempt,
+                stage: "error",
+                error,
+                target: optimisticTarget,
+              });
+            }
+
+            const keep = queued && keepsQueuedLayer();
+            if (keep && hostBatch) {
+              // Coalesced: the outbox sends the merged input, and the runs merged
+              // into this one roll back, so this run's layer shows all of it.
+              const mergedInput = input;
+              store!.addLayer!(optimisticTarget!, flowId, (current) => optimistic!.apply!(current, mergedInput));
+            }
+            const rolledBack = keep ? false : rollbackOptimistic(error, cancelled, attempt);
+            const settled = await settleWithError(error, {
               attempt,
-              stage: "running",
-              error,
-              target: optimisticTarget,
+              attempts,
+              cancelled,
+              rolledBack,
             });
-            continue;
+
+            return queued ? { ...settled, queued: true } : settled;
           }
-
-          // No answer from the server (offline, a timeout): the outbox keeps
-          // the run and sends it again later with the same mutation id.
-          // An answer (a failure) or a cancellation ends it for good.
-          const queued = Boolean(outbox) && !cancelled && !isFlowActionError(error);
-          await journal(() => (queued ? outbox?.defer(mutationId, error) : outbox?.finish(mutationId)));
-
-          if (createdTempId && queued) {
-            // Runs that use the id wait in the outbox for this one.
-            ids.queue(createdTempId);
-            tempIdSettled = true;
-          }
-
-          wasQueued = queued;
-
-          if (queued) {
-            emit({
-              type: "flow:queued",
-              attempt,
-              stage: "error",
-              error,
-              target: optimisticTarget,
-            });
-          }
-
-          const keep = queued && keepsQueuedLayer();
-          if (keep && hostBatch) {
-            // Coalesced: the outbox sends the merged input, and the runs merged
-            // into this one roll back, so this run's layer shows all of it.
-            const mergedInput = input;
-            store!.addLayer!(optimisticTarget!, flowId, (current) => optimistic!.apply!(current, mergedInput));
-          }
-          const rolledBack = keep ? false : rollbackOptimistic(error, cancelled, attempt);
-          const settled = await settleWithError(error, {
-            attempt,
-            attempts,
-            cancelled,
-            rolledBack,
-          });
-
-          return queued ? { ...settled, queued: true } : settled;
         }
+      } finally {
+        // Failed: the next run with this key may start. A success keeps the
+        // turn until its result is confirmed (below), or the next run would
+        // send what it read before this one's answer, such as an old version.
+        if (!succeeded) {
+          slot?.release();
+        }
+        tabLock?.release();
+        tabLock = null;
       }
-    } finally {
-      // Failed: the next run with this key may start. A success keeps the
-      // turn until its result is confirmed (below), or the next run would
-      // send what it read before this one's answer, such as an old version.
-      if (!succeeded) {
-        slot?.release();
-      }
-      tabLock?.release();
-      tabLock = null;
-    }
 
     // The server has the mutation: nothing to send again.
     await journal(() => outbox?.finish(mutationId));
@@ -800,9 +796,7 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
       redirectTo = resolveRedirect(flow, input, data);
 
       // The server has the change: its layer becomes part of the confirmed value.
-      const committed = layered && optimisticApplied && optimisticTarget
-        ? { target: optimisticTarget, done: false }
-        : undefined;
+      const committed = layered && optimisticApplied && optimisticTarget ? { target: optimisticTarget, done: false } : undefined;
 
       if (committed && store) {
         if (reconcileTarget === committed.target && reconcile?.onSuccess) {

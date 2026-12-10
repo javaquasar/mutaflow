@@ -106,7 +106,11 @@ export function expectEvents(
   source: MutationEvent[] | MutationEventStore | RunFlowAndCollectEventsResult<unknown> | MutaflowTestStore,
   expectedTypes: MutationEventType[],
 ) {
-  assertDeepEqual(readEvents(source).map((event) => event.type), expectedTypes, "Expected mutation event sequence to match.");
+  assertDeepEqual(
+    readEvents(source).map((event) => event.type),
+    expectedTypes,
+    "Expected mutation event sequence to match.",
+  );
 }
 
 export function expectResource<TValue>(
@@ -117,13 +121,8 @@ export function expectResource<TValue>(
   assertDeepEqual(readResource(source, target), expected, `Expected resource '${target}' to match.`);
 }
 
-export function expectInvalidations(
-  source: RunFlowAndCollectEventsResult<unknown> | FlowRunResult<unknown>,
-  expected: InvalidateEntry[],
-) {
-  const invalidations = isRunCollectionResult(source)
-    ? source.result.invalidations ?? []
-    : source.invalidations ?? [];
+export function expectInvalidations(source: RunFlowAndCollectEventsResult<unknown> | FlowRunResult<unknown>, expected: InvalidateEntry[]) {
+  const invalidations = isRunCollectionResult(source) ? (source.result.invalidations ?? []) : (source.invalidations ?? []);
   assertDeepEqual(invalidations, expected, "Expected invalidations to match.");
 }
 
@@ -171,9 +170,11 @@ export function createNextCacheRecorder(options: { updateTag?: boolean } = {}): 
       },
       ...(options.updateTag === false
         ? {}
-        : { updateTag: (tag: string) => {
-          calls.push({ fn: "updateTag", value: tag });
-        } }),
+        : {
+            updateTag: (tag: string) => {
+              calls.push({ fn: "updateTag", value: tag });
+            },
+          }),
       revalidatePath: (path, type) => {
         calls.push(type ? { fn: "revalidatePath", value: path, type } : { fn: "revalidatePath", value: path });
       },
@@ -216,9 +217,7 @@ export function expectConsistency(
   source: RunFlowAndCollectEventsResult<unknown> | FlowRunResult<unknown>,
   expected: Partial<ConsistencyPreset>,
 ) {
-  const consistency = isRunCollectionResult(source)
-    ? source.result.consistency
-    : source.consistency;
+  const consistency = isRunCollectionResult(source) ? source.result.consistency : source.consistency;
   assertTruthy(consistency, "Expected flow consistency metadata to be present.");
   const resolvedConsistency = consistency as ConsistencyPreset;
   const comparable = {
@@ -257,20 +256,12 @@ export function expectOptimisticState<TValue>(
   expectResource(source, target, expected);
 }
 
-export function expectRollback<TValue>(
-  source: RunFlowAndCollectEventsResult<unknown>,
-  target: ResourceKey<TValue>,
-  expected: TValue,
-) {
+export function expectRollback<TValue>(source: RunFlowAndCollectEventsResult<unknown>, target: ResourceKey<TValue>, expected: TValue) {
   assertTruthy(source.result.status === "error", "Expected flow result to have status 'error' for rollback assertion.");
   expectResource(source, target, expected);
 }
 
-export function expectReconciled<TValue>(
-  source: RunFlowAndCollectEventsResult<unknown>,
-  target: ResourceKey<TValue>,
-  expected: TValue,
-) {
+export function expectReconciled<TValue>(source: RunFlowAndCollectEventsResult<unknown>, target: ResourceKey<TValue>, expected: TValue) {
   if (source.result.status !== "success") {
     throw new Error("Expected flow result to be successful for reconcile assertion.");
   }
@@ -304,31 +295,16 @@ function assertDeepEqual(actual: unknown, expected: unknown, message: string) {
 
 function isMutaflowTestStore(value: unknown): value is MutaflowTestStore {
   return Boolean(
-    value
-      && typeof value === "object"
-      && "store" in value
-      && "events" in value
-      && "getResource" in value
-      && "getEvents" in value,
+    value && typeof value === "object" && "store" in value && "events" in value && "getResource" in value && "getEvents" in value,
   );
 }
 
 function isRunCollectionResult(value: unknown): value is RunFlowAndCollectEventsResult<unknown> {
-  return Boolean(
-    value
-      && typeof value === "object"
-      && "resourceSnapshot" in value
-      && "eventList" in value,
-  );
+  return Boolean(value && typeof value === "object" && "resourceSnapshot" in value && "eventList" in value);
 }
 
 function isResourceStore(value: unknown): value is ResourceStore {
-  return Boolean(
-    value
-      && typeof value === "object"
-      && "get" in value
-      && typeof (value as { get?: unknown }).get === "function",
-  );
+  return Boolean(value && typeof value === "object" && "get" in value && typeof (value as { get?: unknown }).get === "function");
 }
 
 function readEvents(
@@ -368,8 +344,6 @@ function readResource(
   return source[target];
 }
 
-
-
 /** One check of `idempotencyStoreConformance`. `run` throws when the store breaks the contract. */
 export type IdempotencyStoreCheck = {
   name: string;
@@ -386,9 +360,7 @@ export type IdempotencyStoreConformanceOptions = {
   keyPrefix?: string;
 };
 
-type ConformanceRecord =
-  | { state: "pending"; fingerprint: string }
-  | { state: "done"; fingerprint: string; result: unknown };
+type ConformanceRecord = { state: "pending"; fingerprint: string } | { state: "done"; fingerprint: string; result: unknown };
 
 /** The `IdempotencyStore` contract from `mutaflow/next/server`, restated so the testkit needs no server import. */
 export type IdempotencyStoreUnderTest = {
@@ -587,10 +559,7 @@ function entryKey(entry: InvalidateEntry) {
 }
 
 function coverageName(mutation: CoverageMutation, index: number): string {
-  return mutation.name
-    ?? mutation.mutation?.name
-    ?? mutation.flow?.config.name
-    ?? `mutation #${index + 1}`;
+  return mutation.name ?? mutation.mutation?.name ?? mutation.flow?.config.name ?? `mutation #${index + 1}`;
 }
 
 function coverageContract(mutation: CoverageMutation): FlowContract<unknown, unknown> {
@@ -677,8 +646,10 @@ export function checkContractCoverage(options: {
       const escape = (text: string) => text.replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
       const header = `| Read | ${mutations.map((mutation) => escape(mutation.name)).join(" | ")} |`;
       const divider = `|---|${mutations.map(() => ":-:").join("|")}|`;
-      const rows = reads.map((read) =>
-        `| ${escape(read.name)} | ${mutations.map((mutation) => (mutation.refreshes.includes(read.name) ? "✓" : "")).join(" | ")} |`);
+      const rows = reads.map(
+        (read) =>
+          `| ${escape(read.name)} | ${mutations.map((mutation) => (mutation.refreshes.includes(read.name) ? "✓" : "")).join(" | ")} |`,
+      );
       return [header, divider, ...rows].join("\n");
     },
   };
@@ -751,9 +722,7 @@ export type ReplayOptions = {
   stepTimeoutMs?: number;
 };
 
-type Outcome =
-  | { kind: "result"; value: unknown }
-  | { kind: "error"; error: unknown };
+type Outcome = { kind: "result"; value: unknown } | { kind: "error"; error: unknown };
 
 type Waiting = {
   answer(outcome: Outcome): void;
@@ -833,10 +802,7 @@ function planSteps(recording: MutationRecording): Step[] {
  * Undo windows are shortened to 1 ms, and runs share no locks with other
  * tabs. Runs of flows not in `flows` are reported as differences.
  */
-export async function replayRecording(
-  recordingOrJson: MutationRecording | string,
-  options: ReplayOptions,
-): Promise<ReplayResult> {
+export async function replayRecording(recordingOrJson: MutationRecording | string, options: ReplayOptions): Promise<ReplayResult> {
   const recording = parseRecording(recordingOrJson);
   const store = options.store ?? createResourceStore();
   const events = createMutationEventStore();
@@ -975,13 +941,15 @@ export async function replayRecording(
       signal: controller.signal,
       undoDelayMs: hadUndoWindow ? 1 : 0,
     };
-    const run = runFlow(flow, first.input, runOptions).then(
-      (result) => result,
-      (error: unknown) => {
-        differences.push(`${recorded.flowName} (${flowId}): runFlow threw ${String(error)}`);
-        return undefined;
-      },
-    ).finally(() => settled.add(flowId));
+    const run = runFlow(flow, first.input, runOptions)
+      .then(
+        (result) => result,
+        (error: unknown) => {
+          differences.push(`${recorded.flowName} (${flowId}): runFlow threw ${String(error)}`);
+          return undefined;
+        },
+      )
+      .finally(() => settled.add(flowId));
 
     results.set(flowId, run);
   }
@@ -1023,10 +991,12 @@ export async function replayRecording(
     }
 
     const [key, pending] = next;
-    pending.answer(answers.get(key) ?? {
-      kind: "error",
-      error: new Error(`replay: the recording has no answer for ${key.replace("#", ", attempt ")}`),
-    });
+    pending.answer(
+      answers.get(key) ?? {
+        kind: "error",
+        error: new Error(`replay: the recording has no answer for ${key.replace("#", ", attempt ")}`),
+      },
+    );
   }
 
   const runs: ReplayedRun[] = [];
@@ -1034,10 +1004,14 @@ export async function replayRecording(
   for (const [flowId, recorded] of recordedRuns) {
     const result = await results.get(flowId);
     const recordedTypes = recorded.events.map((event) => event.type);
-    const replayedTypes = events.getEvents().filter((event) => event.flowId === flowId).map((event) => event.type);
-    const matches = result !== undefined
-      && recordedTypes.length === replayedTypes.length
-      && recordedTypes.every((type, index) => type === replayedTypes[index]);
+    const replayedTypes = events
+      .getEvents()
+      .filter((event) => event.flowId === flowId)
+      .map((event) => event.type);
+    const matches =
+      result !== undefined &&
+      recordedTypes.length === replayedTypes.length &&
+      recordedTypes.every((type, index) => type === replayedTypes[index]);
 
     if (result !== undefined && !matches) {
       differences.push(
@@ -1070,4 +1044,17 @@ export function expectReplayToMatch(replay: ReplayResult): void {
     throw new Error(`The replay differs from the recording:\n${replay.differences.map((line) => `- ${line}`).join("\n")}`);
   }
 }
-export { createFuzzRandom, expectNoRaces, fuzzRaces, type FuzzFailure, type FuzzFaults, type FuzzInvariantContext, type FuzzOperation, type FuzzOptions, type FuzzRandom, type FuzzResult, type FuzzServer, type FuzzSetup } from "./fuzz.js";
+export {
+  createFuzzRandom,
+  expectNoRaces,
+  fuzzRaces,
+  type FuzzFailure,
+  type FuzzFaults,
+  type FuzzInvariantContext,
+  type FuzzOperation,
+  type FuzzOptions,
+  type FuzzRandom,
+  type FuzzResult,
+  type FuzzServer,
+  type FuzzSetup,
+} from "./fuzz.js";

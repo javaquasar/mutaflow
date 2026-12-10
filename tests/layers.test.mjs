@@ -8,30 +8,47 @@ import { createFlow, createResourceStore, runFlow } from "../packages/mutaflow/d
 function deferred() {
   let resolve;
   let reject;
-  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
   return { promise, resolve, reject };
 }
 
-const toggle = (action) => createFlow({
-  name: "toggleTodo",
-  action,
-  optimistic: {
-    target: "todos",
-    apply: (todos, input) => todos.map((todo) => (todo.id === input.id ? { ...todo, done: input.done } : todo)),
-  },
-});
+const toggle = (action) =>
+  createFlow({
+    name: "toggleTodo",
+    action,
+    optimistic: {
+      target: "todos",
+      apply: (todos, input) => todos.map((todo) => (todo.id === input.id ? { ...todo, done: input.done } : todo)),
+    },
+  });
 
-const initial = () => [{ id: "a", title: "Milk", done: false }, { id: "b", title: "Bread", done: false }];
+const initial = () => [
+  { id: "a", title: "Milk", done: false },
+  { id: "b", title: "Bread", done: false },
+];
 
 test("fresh data from the server keeps the update of a run still in flight", async () => {
   const store = createResourceStore({ todos: initial() });
   const answer = deferred();
-  const running = runFlow(toggle(() => answer.promise), { id: "a", done: true }, { store });
+  const running = runFlow(
+    toggle(() => answer.promise),
+    { id: "a", done: true },
+    { store },
+  );
 
   // A refetch lands (another user renamed Bread) before the toggle is answered.
-  store.set("todos", [{ id: "a", title: "Milk", done: false }, { id: "b", title: "Rye bread", done: false }]);
+  store.set("todos", [
+    { id: "a", title: "Milk", done: false },
+    { id: "b", title: "Rye bread", done: false },
+  ]);
 
-  assert.deepEqual(store.get("todos"), [{ id: "a", title: "Milk", done: true }, { id: "b", title: "Rye bread", done: false }]);
+  assert.deepEqual(store.get("todos"), [
+    { id: "a", title: "Milk", done: true },
+    { id: "b", title: "Rye bread", done: false },
+  ]);
   assert.deepEqual(store.getConfirmed("todos")[0], { id: "a", title: "Milk", done: false });
   assert.equal(store.pendingLayers("todos"), 1);
 
@@ -54,11 +71,18 @@ test("a run that fails takes away only its own update, not a newer run's", async
 
   const failed = await a;
   assert.equal(failed.rolledBack, true);
-  assert.deepEqual(store.get("todos").map((todo) => todo.done), [false, true], "b's update stays");
+  assert.deepEqual(
+    store.get("todos").map((todo) => todo.done),
+    [false, true],
+    "b's update stays",
+  );
 
   second.resolve({});
   await b;
-  assert.deepEqual(store.get("todos").map((todo) => todo.done), [false, true]);
+  assert.deepEqual(
+    store.get("todos").map((todo) => todo.done),
+    [false, true],
+  );
   assert.equal(store.pendingLayers("todos"), 0);
 });
 
@@ -68,7 +92,13 @@ test("an update that no longer applies to fresh data is skipped, not thrown", as
   const rename = createFlow({
     name: "rename",
     action: () => answer.promise,
-    optimistic: { target: "todo", apply: (todo, input) => { if (!todo) throw new Error("gone"); return { ...todo, title: input.title }; } },
+    optimistic: {
+      target: "todo",
+      apply: (todo, input) => {
+        if (!todo) throw new Error("gone");
+        return { ...todo, title: input.title };
+      },
+    },
   });
 
   const running = runFlow(rename, { title: "Oat milk" }, { store });
@@ -90,7 +120,13 @@ test("reconcile gets the confirmed value with this run's update, not the updates
     name: "increment",
     action: (input) => (input.slow ? slow.promise : Promise.resolve({ count: input.by })),
     optimistic: { target: "count", apply: (count, input) => count + input.by },
-    reconcile: { target: "count", onSuccess: (confirmed, _result) => { seen.push(confirmed); return confirmed; } },
+    reconcile: {
+      target: "count",
+      onSuccess: (confirmed, _result) => {
+        seen.push(confirmed);
+        return confirmed;
+      },
+    },
   });
 
   const pending = runFlow(increment, { by: 10, slow: true }, { store });
@@ -143,7 +179,9 @@ test("a flow with a custom rollback keeps writing the value back itself", async 
   const store = createResourceStore({ todos: initial() });
   const flow = createFlow({
     name: "toggle",
-    action: async () => { throw new Error("500"); },
+    action: async () => {
+      throw new Error("500");
+    },
     optimistic: {
       target: "todos",
       apply: (todos) => todos.map((todo) => ({ ...todo, done: true })),
@@ -170,7 +208,13 @@ test("the view keeps its reference between reads and notifies on every change", 
   assert.deepEqual(notified, [[1, 2], [0, 2], [0]]);
   assert.equal(store.removeLayer("list", "missing"), false);
   assert.equal(store.commitLayer("list", "missing"), false);
-  assert.throws(() => store.addLayer("list", "bad", () => { throw new Error("no"); }), /no/);
+  assert.throws(
+    () =>
+      store.addLayer("list", "bad", () => {
+        throw new Error("no");
+      }),
+    /no/,
+  );
   assert.equal(store.pendingLayers("list"), 0, "a layer whose apply throws is not added");
   assert.deepEqual(store.snapshot(), { list: [0] });
 });

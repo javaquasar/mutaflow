@@ -29,14 +29,21 @@ export const toggleTodo = createFlow({
   },
   optimistic: {
     target: "todos",
-    apply: (todos: Todo[], input: { id: string; done: boolean }) => todos.map((todo) => (todo.id === input.id ? { ...todo, done: input.done } : todo)),
+    apply: (todos: Todo[], input: { id: string; done: boolean }) =>
+      todos.map((todo) => (todo.id === input.id ? { ...todo, done: input.done } : todo)),
   },
 });
 
 export const outbox = createMutationOutbox({ storage: createAsyncStorageOutboxStorage(AsyncStorage), flows: [toggleTodo], events, store });
 
 // Or MMKV: synchronous and faster.
-export const mmkvOutbox = createMutationOutbox({ storage: createMmkvOutboxStorage(createMMKV({ id: "mutaflow" })), flows: [toggleTodo], events, store, name: "mmkv" });
+export const mmkvOutbox = createMutationOutbox({
+  storage: createMmkvOutboxStorage(createMMKV({ id: "mutaflow" })),
+  flows: [toggleTodo],
+  events,
+  store,
+  name: "mmkv",
+});
 
 export function TodoScreen() {
   useEffect(() => outbox.start({ triggers: [netInfoTrigger(NetInfo), appStateTrigger(AppState)] }), []);
@@ -48,7 +55,9 @@ export function TodoScreen() {
     <View>
       {todos.map((todo) => (
         <Pressable key={todo.id} onPress={() => toggle.run({ id: todo.id, done: !todo.done })}>
-          <Text>{todo.done ? "✓" : "○"} {todo.title}</Text>
+          <Text>
+            {todo.done ? "✓" : "○"} {todo.title}
+          </Text>
         </Pressable>
       ))}
       {entries.length > 0 ? <Text>{entries.length} changes will be sent when you are online</Text> : null}

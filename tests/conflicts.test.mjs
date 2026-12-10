@@ -3,14 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import {
-  conflictFailure,
-  createFlow,
-  FlowActionError,
-  getConflict,
-  isActionFailure,
-  runFlow,
-} from "../packages/mutaflow/dist/index.js";
+import { conflictFailure, createFlow, FlowActionError, getConflict, isActionFailure, runFlow } from "../packages/mutaflow/dist/index.js";
 import { defineMutation } from "../packages/mutaflow/dist/next.js";
 import {
   checkPrecondition,
@@ -56,22 +49,27 @@ const renameTodo = defineMutation({
 });
 
 function createRenameAction(db, calls = { handler: 0 }) {
-  return createMutationAction(renameTodo, async (input) => {
-    calls.handler += 1;
-    const updated = db.rename(input.id, input.title, input.version);
-    if (!updated) {
-      const current = db.get(input.id);
-      return conflictFailure({ expectedVersion: input.version, currentVersion: current?.version ?? null, current });
-    }
-    return updated;
-  }, {}, {
-    precondition: {
-      current: (input) => {
-        const todo = db.get(input.id);
-        return todo ? { version: todo.version, value: todo } : undefined;
+  return createMutationAction(
+    renameTodo,
+    async (input) => {
+      calls.handler += 1;
+      const updated = db.rename(input.id, input.title, input.version);
+      if (!updated) {
+        const current = db.get(input.id);
+        return conflictFailure({ expectedVersion: input.version, currentVersion: current?.version ?? null, current });
+      }
+      return updated;
+    },
+    {},
+    {
+      precondition: {
+        current: (input) => {
+          const todo = db.get(input.id);
+          return todo ? { version: todo.version, value: todo } : undefined;
+        },
       },
     },
-  });
+  );
 }
 
 test("conflictFailure is an action failure with code conflict, and survives FlowActionError", () => {
@@ -118,9 +116,14 @@ test("an edit without a version is refused unless the precondition allows it", a
   assert.equal(missing.code, "precondition_required");
   assert.equal(db.get("t1").title, "Buy milk");
 
-  const lenient = withFlowContract({}, async (input) => input.title, {}, {
-    precondition: { expected: (input) => input.version, current: () => ({ version: 1 }), required: false },
-  });
+  const lenient = withFlowContract(
+    {},
+    async (input) => input.title,
+    {},
+    {
+      precondition: { expected: (input) => input.version, current: () => ({ version: 1 }), required: false },
+    },
+  );
   assert.equal(await lenient({ title: "No version" }), "No version");
 });
 
@@ -136,9 +139,19 @@ test("an edit of a deleted record is a conflict with currentVersion null", async
 
 test("the precondition runs on validated input, after the schema", async () => {
   const seen = [];
-  const action = createMutationAction(renameTodo, async (input) => input, {}, {
-    precondition: { current: (input) => { seen.push(input.title); return { version: 1 }; } },
-  });
+  const action = createMutationAction(
+    renameTodo,
+    async (input) => input,
+    {},
+    {
+      precondition: {
+        current: (input) => {
+          seen.push(input.title);
+          return { version: 1 };
+        },
+      },
+    },
+  );
 
   assert.equal((await action({ id: "t1", title: "   ", version: 1 })).code, "invalid_input");
   await action({ id: "t1", title: "  padded  ", version: 1 });
@@ -148,10 +161,15 @@ test("the precondition runs on validated input, after the schema", async () => {
 
 test("a retry of a saved edit gets the saved result, not a conflict with itself", async () => {
   const db = createTodoDatabase();
-  const action = createMutationAction(renameTodo, async (input) => db.rename(input.id, input.title, input.version), {}, {
-    idempotency: { store: createMemoryIdempotencyStore() },
-    precondition: { current: (input) => ({ version: db.get(input.id).version }) },
-  });
+  const action = createMutationAction(
+    renameTodo,
+    async (input) => db.rename(input.id, input.title, input.version),
+    {},
+    {
+      idempotency: { store: createMemoryIdempotencyStore() },
+      precondition: { current: (input) => ({ version: db.get(input.id).version }) },
+    },
+  );
   const input = { id: "t1", title: "Buy oat milk", version: 1 };
 
   const first = await action(input, { mutationId: "m-1" });
@@ -165,11 +183,18 @@ test("a retry of a saved edit gets the saved result, not a conflict with itself"
 test("a conflict from the handler's conditional write reaches the client too", async () => {
   const db = createTodoDatabase();
   // The precondition passes, then another request changes the record before the write.
-  const action = createMutationAction(renameTodo, async (input) => {
-    db.rename(input.id, "Changed meanwhile", 1);
-    const updated = db.rename(input.id, input.title, input.version);
-    return updated ?? conflictFailure({ expectedVersion: input.version, currentVersion: db.get(input.id).version, current: db.get(input.id) });
-  }, {}, { precondition: { current: (input) => ({ version: db.get(input.id).version }) } });
+  const action = createMutationAction(
+    renameTodo,
+    async (input) => {
+      db.rename(input.id, "Changed meanwhile", 1);
+      const updated = db.rename(input.id, input.title, input.version);
+      return (
+        updated ?? conflictFailure({ expectedVersion: input.version, currentVersion: db.get(input.id).version, current: db.get(input.id) })
+      );
+    },
+    {},
+    { precondition: { current: (input) => ({ version: db.get(input.id).version }) } },
+  );
 
   const result = await action({ id: "t1", title: "Mine", version: 1 });
 
@@ -201,7 +226,10 @@ test("rebase needs a version field and an existing record", () => {
 
   assert.throws(() => withoutVersion.rebase({}, { expectedVersion: 1, currentVersion: 2 }), /needs `version`/);
   assert.throws(() => renameTodo.rebase({ id: "t1" }, { expectedVersion: 1, currentVersion: null }), /deleted/);
-  assert.deepEqual(renameTodo.rebase({ id: "t1", version: 1 }, { expectedVersion: 1, currentVersion: "etag-7" }), { id: "t1", version: "etag-7" });
+  assert.deepEqual(renameTodo.rebase({ id: "t1", version: 1 }, { expectedVersion: 1, currentVersion: "etag-7" }), {
+    id: "t1",
+    version: "etag-7",
+  });
 });
 
 test("checkPrecondition compares versions strictly", async () => {

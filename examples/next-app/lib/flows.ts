@@ -4,14 +4,7 @@ import { optimistic } from "mutaflow";
 
 import { createTodoAction, deleteTodoAction, toggleTodoAction } from "../app/actions";
 import type { ClientTodo } from "./client-store";
-import {
-  createTodo,
-  deleteTodo,
-  toggleTodo,
-  type CreateTodoInput,
-  type DeleteTodoInput,
-  type ToggleTodoInput,
-} from "./todos.mutation";
+import { createTodo, deleteTodo, toggleTodo, type CreateTodoInput, type DeleteTodoInput, type ToggleTodoInput } from "./todos.mutation";
 
 // The name and the contract come from createTodo, so the flow reports exactly
 // the invalidations the server applied.

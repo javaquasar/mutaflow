@@ -14,11 +14,7 @@ import { runFlow } from "../packages/mutaflow/dist/core/runFlow.js";
 import { serializeMutationEvent } from "../packages/mutaflow/dist/core/serialize.js";
 import { isActionFailure } from "../packages/mutaflow/dist/core/actionFailure.js";
 import { defineMutation } from "../packages/mutaflow/dist/next.js";
-import {
-  createMemoryIdempotencyStore,
-  createMutationAction,
-  withFlowContract,
-} from "../packages/mutaflow/dist/next/server.js";
+import { createMemoryIdempotencyStore, createMutationAction, withFlowContract } from "../packages/mutaflow/dist/next/server.js";
 import { createOpenTelemetrySink, parseTraceparent } from "../packages/mutaflow/dist/otel.js";
 import { createSentrySink } from "../packages/mutaflow/dist/sentry.js";
 
@@ -66,10 +62,14 @@ test("form parsing with a schema rejects what the schema rejects", async () => {
 test("a mutation action validates its input on the server before the handler runs", async () => {
   let ran = 0;
   const mutation = defineMutation({ name: "createTodo", input: titleSchema });
-  const action = createMutationAction(mutation, async (input) => {
-    ran += 1;
-    return input;
-  }, {});
+  const action = createMutationAction(
+    mutation,
+    async (input) => {
+      ran += 1;
+      return input;
+    },
+    {},
+  );
 
   // A server action is a public endpoint: a client can send anything.
   for (const input of [{}, { title: "" }, { title: 42 }, null, "title"]) {
@@ -84,9 +84,13 @@ test("a mutation action validates its input on the server before the handler run
 });
 
 test("unexpected server errors are rethrown, not returned to the client with their message", async () => {
-  const action = withFlowContract({}, async () => {
-    throw new Error("connection string postgres://user:secret@db");
-  }, {});
+  const action = withFlowContract(
+    {},
+    async () => {
+      throw new Error("connection string postgres://user:secret@db");
+    },
+    {},
+  );
 
   await assert.rejects(action({}), /postgres/);
 });

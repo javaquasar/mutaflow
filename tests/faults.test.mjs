@@ -29,12 +29,16 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const { default: React, act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { describeFault, FaultInjectionPanel, MutationTimeTravelPanel, timeTravelFrames } = await import("../packages/devtools/dist/index.js");
+const { describeFault, FaultInjectionPanel, MutationTimeTravelPanel, timeTravelFrames } =
+  await import("../packages/devtools/dist/index.js");
 
 function renameFlow(log) {
   return createFlow({
     name: "renameTodo",
-    action: async (input) => { log.push(input.title); return { title: input.title }; },
+    action: async (input) => {
+      log.push(input.title);
+      return { title: input.title };
+    },
     optimistic: { target: "todo", apply: (todo, input) => ({ ...todo, title: input.title }) },
   });
 }
@@ -127,7 +131,13 @@ test("time travel frames show where every run stood at each event", async () => 
   const events = createMutationEventStore();
   const flow = renameFlow([]);
   let release;
-  const slow = createFlow({ name: "slowRename", action: () => new Promise((resolve) => { release = resolve; }) });
+  const slow = createFlow({
+    name: "slowRename",
+    action: () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  });
 
   const pending = runFlow(slow, {}, { events, flowId: "slow" });
   await runFlow(flow, { title: "Oat" }, { events, flowId: "fast" });
@@ -138,8 +148,17 @@ test("time travel frames show where every run stood at each event", async () => 
   const fastDone = frames.find((frame) => frame.event.flowId === "fast" && frame.event.type === "flow:success");
 
   assert.equal(frames.length, events.getEvents().length);
-  assert.deepEqual(fastDone.runs.map((run) => [run.flowId, run.state, run.ended]), [["slow", "start", false], ["fast", "success", true]]);
-  assert.deepEqual(frames.at(-1).runs.map((run) => run.ended), [true, true]);
+  assert.deepEqual(
+    fastDone.runs.map((run) => [run.flowId, run.state, run.ended]),
+    [
+      ["slow", "start", false],
+      ["fast", "success", true],
+    ],
+  );
+  assert.deepEqual(
+    frames.at(-1).runs.map((run) => run.ended),
+    [true, true],
+  );
   assert.equal(frames[0].elapsedMs, 0);
 });
 
@@ -147,8 +166,16 @@ async function render(element) {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
-  await act(async () => { root.render(element); });
-  return { container, cleanup: async () => { await act(async () => root.unmount()); container.remove(); } };
+  await act(async () => {
+    root.render(element);
+  });
+  return {
+    container,
+    cleanup: async () => {
+      await act(async () => root.unmount());
+      container.remove();
+    },
+  };
 }
 
 function setValue(input, value) {
@@ -173,11 +200,16 @@ test("the fault panel sets, lists and removes faults per flow", async () => {
     assert.deepEqual(faults.list(), [{ flowName: "renameTodo", fault: { latencyMs: 1500, lostResponse: true } }]);
     assert.match(view.container.textContent, /renameTodo: 1500 ms, lost response/);
 
-    await act(async () => { faults.set("*", { offline: true }); });
+    await act(async () => {
+      faults.set("*", { offline: true });
+    });
     assert.match(view.container.textContent, /\*: offline/);
 
     await act(async () => view.container.querySelector("[aria-label='Remove the fault of renameTodo']").click());
-    assert.deepEqual(faults.list().map((item) => item.flowName), ["*"]);
+    assert.deepEqual(
+      faults.list().map((item) => item.flowName),
+      ["*"],
+    );
     await act(async () => button("Clear faults").click());
     assert.match(view.container.textContent, /No faults/);
   } finally {

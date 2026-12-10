@@ -16,7 +16,9 @@ export function useToggleTodoBefore() {
     onMutate: async (input) => {
       await queryClient.cancelQueries({ queryKey: ["todos"] });
       const previous = queryClient.getQueryData<Todo[]>(["todos"]);
-      queryClient.setQueryData<Todo[]>(["todos"], (todos = []) => todos.map((todo) => (todo.id === input.id ? { ...todo, done: input.done } : todo)));
+      queryClient.setQueryData<Todo[]>(["todos"], (todos = []) =>
+        todos.map((todo) => (todo.id === input.id ? { ...todo, done: input.done } : todo)),
+      );
       return { previous };
     },
     // Restores the snapshot: it also undoes any other change made meanwhile.
@@ -39,7 +41,8 @@ export function createToggleTodo(action: (input: { id: string; done: boolean }) 
     concurrency: { mode: "latest", key: (input: { id: string; done: boolean }) => input.id },
     optimistic: {
       target: queryTarget(["todos"]),
-      apply: (todos: Todo[] = [], input: { id: string; done: boolean }) => todos.map((todo) => (todo.id === input.id ? { ...todo, done: input.done } : todo)),
+      apply: (todos: Todo[] = [], input: { id: string; done: boolean }) =>
+        todos.map((todo) => (todo.id === input.id ? { ...todo, done: input.done } : todo)),
     },
     invalidate: [{ kind: "tag", value: "todos" }],
   });

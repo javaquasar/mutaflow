@@ -71,9 +71,7 @@ test("optimistic.update, remove, and replace transform array resources", () => {
     { id: "2", title: "Second", completed: true },
   ]);
 
-  assert.deepEqual(remove.apply?.(items, { id: "1" }), [
-    { id: "2", title: "Second", completed: false },
-  ]);
+  assert.deepEqual(remove.apply?.(items, { id: "1" }), [{ id: "2", title: "Second", completed: false }]);
 
   assert.deepEqual(replace.apply?.(items, { id: "1", title: "Updated" }), [
     { id: "1", title: "Updated", completed: true },
@@ -93,7 +91,9 @@ test("onSuccess and onError get the run's full context", async () => {
 
   const failing = createFlow({
     name: "hooksFail",
-    action: async () => { throw new Error("nope"); },
+    action: async () => {
+      throw new Error("nope");
+    },
     onError: (ctx) => seen.push(ctx),
   });
   const failed = await runFlow(failing, { id: "b" });
@@ -134,7 +134,10 @@ test("a queued run starts after the run before it is confirmed, so it reads the 
 
   const results = await Promise.all([true, false, true].map((done) => runFlow(flow, { id: "1", done }, { store })));
 
-  assert.deepEqual(results.map((result) => result.status), ["success", "success", "success"]);
+  assert.deepEqual(
+    results.map((result) => result.status),
+    ["success", "success", "success"],
+  );
   assert.deepEqual(sent, [1, 2, 3]);
   assert.deepEqual(store.getConfirmed(key), [{ id: "1", done: true, version: 4 }]);
 });

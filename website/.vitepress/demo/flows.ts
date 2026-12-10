@@ -1,12 +1,6 @@
 // The client side of the demo: the same flows an app would write, with the
 // pretend server in place of server actions.
-import {
-  createFaultInjector,
-  createFlow,
-  createMutationEventStore,
-  createResourceStore,
-  defineResource,
-} from "mutaflow";
+import { createFaultInjector, createFlow, createMutationEventStore, createResourceStore, defineResource } from "mutaflow";
 import { createMemoryOutboxStorage, createMutationOutbox } from "mutaflow/outbox";
 
 import { createDemoServer, type Todo } from "./server";

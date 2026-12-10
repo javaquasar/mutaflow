@@ -27,9 +27,7 @@ export type TabSync = {
 };
 
 type Message =
-  | { type: "hello"; tabId: string }
-  | { type: "event"; tabId: string; event: SerializedMutationEvent }
-  | { type: "bye"; tabId: string };
+  { type: "hello"; tabId: string } | { type: "event"; tabId: string; event: SerializedMutationEvent } | { type: "bye"; tabId: string };
 
 const TERMINAL = new Set(["flow:success", "flow:error", "flow:cancelled"]);
 
@@ -49,12 +47,14 @@ function isMessage(value: unknown): value is Message {
 
   // Another script, or another version of this one, may post on the channel:
   // an event without the fields a run needs is not ours.
-  return type === "event"
-    && Boolean(event)
-    && typeof event === "object"
-    && typeof (event as { type?: unknown }).type === "string"
-    && typeof (event as { flowId?: unknown }).flowId === "string"
-    && typeof (event as { flowName?: unknown }).flowName === "string";
+  return (
+    type === "event" &&
+    Boolean(event) &&
+    typeof event === "object" &&
+    typeof (event as { type?: unknown }).type === "string" &&
+    typeof (event as { flowId?: unknown }).flowId === "string" &&
+    typeof (event as { flowName?: unknown }).flowName === "string"
+  );
 }
 
 /**

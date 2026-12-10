@@ -20,8 +20,13 @@ function createShop({ declineCard = false, failConfirm = false } = {}) {
       steps: [
         {
           name: "reserve",
-          run: async ({ input }) => { log.push(`reserve ${input.sku}`); return { reservation: "r1" }; },
-          compensate: async ({ result }) => { log.push(`release ${result.reservation}`); },
+          run: async ({ input }) => {
+            log.push(`reserve ${input.sku}`);
+            return { reservation: "r1" };
+          },
+          compensate: async ({ result }) => {
+            log.push(`release ${result.reservation}`);
+          },
         },
         {
           name: "charge",
@@ -31,7 +36,9 @@ function createShop({ declineCard = false, failConfirm = false } = {}) {
             log.push(`charge ${input.total}`);
             return { chargeId: `ch_${shop.charges}` };
           },
-          compensate: async ({ result }) => { log.push(`refund ${result.chargeId}`); },
+          compensate: async ({ result }) => {
+            log.push(`refund ${result.chargeId}`);
+          },
         },
         {
           name: "confirm",
@@ -61,7 +68,11 @@ test("all steps run in order and the saga returns its result", async () => {
   assert.deepEqual(shop.log, ["reserve book", "charge 42", "confirm ch_1"]);
   assert.deepEqual(await checkout.status("m-1"), {
     status: "done",
-    steps: [{ name: "reserve", state: "done" }, { name: "charge", state: "done" }, { name: "confirm", state: "done" }],
+    steps: [
+      { name: "reserve", state: "done" },
+      { name: "charge", state: "done" },
+      { name: "confirm", state: "done" },
+    ],
   });
 });
 
@@ -73,13 +84,19 @@ test("an expected failure undoes the steps before it and comes back as the step'
 
   assert.equal(result.code, "card_declined");
   assert.deepEqual(shop.log, ["reserve book", "release r1"]);
-  assert.deepEqual((await checkout.status("m-1")).steps.map((step) => step.state), ["compensated", "pending", "pending"]);
+  assert.deepEqual(
+    (await checkout.status("m-1")).steps.map((step) => step.state),
+    ["compensated", "pending", "pending"],
+  );
 });
 
 test("a thrown error undoes every step done, in reverse, and hides its message", async () => {
   const shop = createShop({ failConfirm: true });
   const events = [];
-  const checkout = createSagaRunner(shop.saga, { store: createMemorySagaStore(), onStep: (event) => events.push(`${event.step} ${event.phase}`) });
+  const checkout = createSagaRunner(shop.saga, {
+    store: createMemorySagaStore(),
+    onStep: (event) => events.push(`${event.step} ${event.phase}`),
+  });
 
   const result = await checkout(input, { mutationId: "m-1" });
 
@@ -94,7 +111,14 @@ test("after a crash, a retry with the same mutation id goes on from the step it 
   const inner = createMemorySagaStore();
   let saves = 0;
   // The server dies right after the charge was saved.
-  const crashing = { get: inner.get, set: (key, state, ttl) => { inner.set(key, state, ttl); saves += 1; if (saves === 2) throw new Error("process killed"); } };
+  const crashing = {
+    get: inner.get,
+    set: (key, state, ttl) => {
+      inner.set(key, state, ttl);
+      saves += 1;
+      if (saves === 2) throw new Error("process killed");
+    },
+  };
 
   await assert.rejects(createSagaRunner(shop.saga, { store: crashing })(input, { mutationId: "m-1" }), /process killed/);
   assert.equal(shop.charges, 1);
@@ -128,9 +152,27 @@ test("a compensation that throws stops there; a retry finishes the compensations
   const saga = defineSaga({
     name: "transfer",
     steps: [
-      { name: "debit", run: async () => "d1", compensate: async () => { log.push("credit back"); } },
-      { name: "credit", run: async () => "c1", compensate: async () => { if (refundFails) throw new Error("bank offline"); log.push("debit back"); } },
-      { name: "notify", run: async () => { throw new Error("mail down"); } },
+      {
+        name: "debit",
+        run: async () => "d1",
+        compensate: async () => {
+          log.push("credit back");
+        },
+      },
+      {
+        name: "credit",
+        run: async () => "c1",
+        compensate: async () => {
+          if (refundFails) throw new Error("bank offline");
+          log.push("debit back");
+        },
+      },
+      {
+        name: "notify",
+        run: async () => {
+          throw new Error("mail down");
+        },
+      },
     ],
   });
   const store = createMemorySagaStore();
@@ -156,7 +198,17 @@ test("without a store or a mutation id, a saga still compensates, but keeps noth
 });
 
 test("step names must be unique", () => {
-  assert.throws(() => defineSaga({ name: "x", steps: [{ name: "a", run: async () => 1 }, { name: "a", run: async () => 2 }] }), /two steps are named "a"/);
+  assert.throws(
+    () =>
+      defineSaga({
+        name: "x",
+        steps: [
+          { name: "a", run: async () => 1 },
+          { name: "a", run: async () => 2 },
+        ],
+      }),
+    /two steps are named "a"/,
+  );
 });
 
 test("a saga behind a mutation action: concurrent retries charge once", async () => {
@@ -164,9 +216,14 @@ test("a saga behind a mutation action: concurrent retries charge once", async ()
   const checkout = createSagaRunner(shop.saga, { store: createMemorySagaStore() });
   const checkoutMutation = defineMutation({ name: "checkout" });
   // The handler gets the call's mutation id: the saga keeps its progress under it.
-  const action = createMutationAction(checkoutMutation, (body, context) => checkout(body, { mutationId: context?.mutationId }), {}, {
-    idempotency: { store: createMemoryIdempotencyStore() },
-  });
+  const action = createMutationAction(
+    checkoutMutation,
+    (body, context) => checkout(body, { mutationId: context?.mutationId }),
+    {},
+    {
+      idempotency: { store: createMemoryIdempotencyStore() },
+    },
+  );
 
   const flow = checkoutMutation.client(action);
   const run = await runFlow(flow, input, { mutationId: "m-9" });
@@ -182,7 +239,10 @@ test("the Redis saga store keeps progress with a TTL", async () => {
   const commands = [];
   const redis = async (args) => {
     commands.push(args.slice(0, 1).concat(args.slice(3)));
-    if (args[0] === "SET") { data.set(args[1], args[2]); return "OK"; }
+    if (args[0] === "SET") {
+      data.set(args[1], args[2]);
+      return "OK";
+    }
     if (args[0] === "GET") return data.get(args[1]) ?? null;
     throw new Error(`unexpected ${args[0]}`);
   };
@@ -192,6 +252,9 @@ test("the Redis saga store keeps progress with a TTL", async () => {
   await checkout(input, { mutationId: "m-1" });
 
   assert.ok(data.has("shop:mutaflow:saga:checkout:m-1"));
-  assert.deepEqual(commands.find((command) => command[0] === "SET"), ["SET", "PX", "60000"]);
+  assert.deepEqual(
+    commands.find((command) => command[0] === "SET"),
+    ["SET", "PX", "60000"],
+  );
   assert.equal((await checkout.status("m-1")).status, "done");
 });

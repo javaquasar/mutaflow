@@ -2,14 +2,7 @@ import { useActionState, useOptimistic } from "react";
 
 import { isFlowActionError } from "../core/actionFailure.js";
 import { isFlowFormValidationError } from "../core/form.js";
-import type {
-  FlowDefinition,
-  FlowFormState,
-  FlowMeta,
-  FormFlowDefinition,
-  UseFlowFormOptions,
-  UseFlowFormResult,
-} from "../types.js";
+import type { FlowDefinition, FlowFormState, FlowMeta, FormFlowDefinition, UseFlowFormOptions, UseFlowFormResult } from "../types.js";
 import { useFlowController } from "./useFlow.js";
 import { createTransitionExecutor } from "./useOptimisticFlow.js";
 
@@ -138,9 +131,8 @@ export function useFlowForm<TInput, TResult, TState = undefined, TMeta extends F
 
   const apply = flow.config.optimistic?.apply;
   const optimistic = Boolean(apply) && options.state !== undefined;
-  const [optimisticState, addOptimistic] = useOptimistic(
-    options.state as TState,
-    (current: TState, input: TInput): TState => (apply ? apply(current, input) : current),
+  const [optimisticState, addOptimistic] = useOptimistic(options.state as TState, (current: TState, input: TInput): TState =>
+    apply ? apply(current, input) : current,
   );
 
   const mutation = useFlowController(flow, options, {
@@ -153,7 +145,7 @@ export function useFlowForm<TInput, TResult, TState = undefined, TMeta extends F
   type Values = State["values"];
 
   function failure(error: unknown, values: Record<string, string>, cancelled = false): State {
-    const mapped = cancelled ? undefined : options.mapError?.(error) ?? defaultMapError(error);
+    const mapped = cancelled ? undefined : (options.mapError?.(error) ?? defaultMapError(error));
 
     return {
       status: cancelled ? "cancelled" : mapped ? "invalid" : "error",

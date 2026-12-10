@@ -21,7 +21,8 @@ export const GUIDE: GuideStep[] = [
   {
     title: "Instant, and in order",
     todo: "Tick “Buy oat milk” three times, quickly.",
-    watch: "The box changes at once and the row shows saving… until the server answers. The server gets the three clicks one after another and saves each; the last one wins.",
+    watch:
+      "The box changes at once and the row shows saving… until the server answers. The server gets the three clicks one after another and saves each; the last one wins.",
     preset: { label: "Normal", fault: null },
     code: `const toggleTodo = createFlow({
   name: "toggleTodo",
@@ -50,7 +51,8 @@ export const GUIDE: GuideStep[] = [
   {
     title: "Go offline",
     todo: "Press Go offline, then tick or add a few todos. Then press Normal above the list.",
-    watch: "Each change stays on screen, marked waiting, and the line under the list counts them. Back online, the outbox sends them within a few seconds, with the mutation ids they had.",
+    watch:
+      "Each change stays on screen, marked waiting, and the line under the list counts them. Back online, the outbox sends them within a few seconds, with the mutation ids they had.",
     preset: { label: "Offline", fault: { offline: true } },
     code: `const outbox = createMutationOutbox({
   storage: createMemoryOutboxStorage(), // IndexedDB in a real app
@@ -66,7 +68,8 @@ const { pending, flush } = useOutbox(outbox); // "2 changes waiting. Send now"`,
   {
     title: "Lose an answer",
     todo: "Press Lose the next answer, then tick a todo.",
-    watch: "The server saves the change, but its answer never arrives. The retry sends the same mutation id, so the server log shows answered from the idempotency store: saved once, not twice.",
+    watch:
+      "The server saves the change, but its answer never arrives. The retry sends the same mutation id, so the server log shows answered from the idempotency store: saved once, not twice.",
     preset: { label: "Lost answer", fault: { lostResponse: true, times: 1 } },
     code: `// Every attempt of a run carries the same context.mutationId.
 const toggle = useFlow(toggleTodo, { store, events, outbox, retries: 1 });
@@ -81,7 +84,8 @@ export const toggleTodoAction = createMutationAction(toggleTodo, saveTodo,
   {
     title: "Edit at the same time as Ann",
     todo: "Press Ann edits on a todo, as if a colleague renamed it, then tick that todo here.",
-    watch: "The server refuses the old version and answers with the todo as it is now. Pick Apply mine on top or Keep theirs; the list never shows a state nobody saved.",
+    watch:
+      "The server refuses the old version and answers with the todo as it is now. Pick Apply mine on top or Keep theirs; the list never shows a state nobody saved.",
     preset: { label: "Normal", fault: null },
     code: `const run = await toggle.run({ id, done: true });
 const conflict = run.status === "error" ? getConflict<Todo>(run.error) : undefined;
@@ -94,7 +98,8 @@ if (conflict) {
   {
     title: "See every run",
     todo: "Open Timeline, Faults and Time travel under the list, or the mutaflow button in the corner.",
-    watch: "Each run with its events, retries and duration; Faults sets latency, a 5xx or a conflict per flow; Time travel steps through the runs. Errors there are the faults you set: the list stayed correct.",
+    watch:
+      "Each run with its events, retries and duration; Faults sets latency, a 5xx or a conflict per flow; Time travel steps through the runs. Errors there are the faults you set: the list stayed correct.",
     code: `import { MutaflowDevtools } from "@mutaflow/devtools";
 
 // In development only:
@@ -114,35 +119,63 @@ export function Guide({ base, onPreset }: { base: string; onPreset: (fault: Faul
         <strong>Try this</strong>
         <div className="mf-steps" role="tablist" aria-label="Steps">
           {GUIDE.map((item, i) => (
-            <button key={item.title} type="button" role="tab" aria-selected={i === index} aria-label={`Step ${i + 1}: ${item.title}`} title={item.title} onClick={() => setIndex(i)}>
+            <button
+              key={item.title}
+              type="button"
+              role="tab"
+              aria-selected={i === index}
+              aria-label={`Step ${i + 1}: ${item.title}`}
+              title={item.title}
+              onClick={() => setIndex(i)}
+            >
               {i + 1}
             </button>
           ))}
         </div>
       </div>
       <div role="tabpanel" data-testid="guide-step">
-        <p className="mf-step-title">{index + 1}. {step.title}</p>
-        <p><strong>Do:</strong> {step.todo}</p>
-        <p><strong>Watch:</strong> {step.watch}</p>
+        <p className="mf-step-title">
+          {index + 1}. {step.title}
+        </p>
+        <p>
+          <strong>Do:</strong> {step.todo}
+        </p>
+        <p>
+          <strong>Watch:</strong> {step.watch}
+        </p>
       </div>
       <div className="mf-row mf-between">
         <div className="mf-row">
           {step.preset ? (
             <button type="button" onClick={() => onPreset(step.preset!.fault)}>
-              {step.preset.label === "Offline" ? "Go offline" : step.preset.label === "Lost answer" ? "Lose the next answer" : "Clear the faults"}
+              {step.preset.label === "Offline"
+                ? "Go offline"
+                : step.preset.label === "Lost answer"
+                  ? "Lose the next answer"
+                  : "Clear the faults"}
             </button>
           ) : null}
           <button type="button" aria-expanded={showCode} onClick={() => setShowCode(!showCode)}>
             {showCode ? "Hide the code" : "Show the code"}
           </button>
-          <a className="mf-muted" href={`${base}${step.link.href}`}>{step.link.label} →</a>
+          <a className="mf-muted" href={`${base}${step.link.href}`}>
+            {step.link.label} →
+          </a>
         </div>
         <div className="mf-row">
-          <button type="button" disabled={index === 0} onClick={() => setIndex(index - 1)}>Back</button>
-          <button type="button" disabled={index === GUIDE.length - 1} onClick={() => setIndex(index + 1)}>Next</button>
+          <button type="button" disabled={index === 0} onClick={() => setIndex(index - 1)}>
+            Back
+          </button>
+          <button type="button" disabled={index === GUIDE.length - 1} onClick={() => setIndex(index + 1)}>
+            Next
+          </button>
         </div>
       </div>
-      {showCode ? <pre className="mf-code"><code>{step.code}</code></pre> : null}
+      {showCode ? (
+        <pre className="mf-code">
+          <code>{step.code}</code>
+        </pre>
+      ) : null}
     </section>
   );
 }

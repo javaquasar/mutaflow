@@ -73,7 +73,10 @@ test("a recording keeps the runs in order with their data, and survives JSON", a
 
   assert.equal(recording.format, "mutaflow.recording");
   assert.equal(recording.version, 1);
-  assert.deepEqual(recording.events.map((event) => event.type), ["flow:start", "flow:success"]);
+  assert.deepEqual(
+    recording.events.map((event) => event.type),
+    ["flow:start", "flow:success"],
+  );
   assert.deepEqual(recording.events[0].input, { text: "hello" });
   assert.equal(recording.events[0].mutationId, "m-1");
   assert.deepEqual(recording.events[1].result, { saved: "hello" });
@@ -115,7 +118,11 @@ test("a race that lost an update replays to the same wrong state", async () => {
   assert.equal(store.get("todo:t1").title, "Oat milk");
 
   const replay = await replayRecording(JSON.stringify(recording), {
-    flows: [renameFlow(async () => { throw new Error("the replay answers with the recorded results"); })],
+    flows: [
+      renameFlow(async () => {
+        throw new Error("the replay answers with the recorded results");
+      }),
+    ],
     store: createResourceStore({ "todo:t1": { id: "t1", title: "Milk", version: 1 } }),
   });
 
@@ -137,7 +144,10 @@ test("the replay checks a fix: with concurrency queue, the newer title stays", a
 
   // The second rename now waits for the first, so the first answer cannot overwrite it.
   expectReplayToMatch(replay);
-  assert.deepEqual(replay.runs.map((run) => run.result.data.title), ["Oat milk", "Soy milk"]);
+  assert.deepEqual(
+    replay.runs.map((run) => run.result.data.title),
+    ["Oat milk", "Soy milk"],
+  );
   assert.equal(replay.store.get("todo:t1").title, "Soy milk");
 });
 
@@ -146,19 +156,26 @@ test("a run that behaves differently is shown with both event sequences", async 
   const { recording } = await recordLostUpdate(renameFlow(server.action), server);
 
   // A flow that now refuses the rename before calling the server.
-  const changed = renameFlow(async () => {}, { beforeRun: () => { throw new Error("read-only"); } });
+  const changed = renameFlow(async () => {}, {
+    beforeRun: () => {
+      throw new Error("read-only");
+    },
+  });
   const replay = await replayRecording(recording, {
     flows: [changed],
     store: createResourceStore({ "todo:t1": { id: "t1", title: "Milk", version: 1 } }),
   });
 
   assert.equal(replay.matches, false);
-  assert.throws(() => expectReplayToMatch(replay), (error) => {
-    assert.match(error.message, /The replay differs from the recording/);
-    assert.match(error.message, /recorded: flow:start → flow:optimistic-applied → flow:reconciled → flow:success/);
-    assert.match(error.message, /replayed: flow:error/);
-    return true;
-  });
+  assert.throws(
+    () => expectReplayToMatch(replay),
+    (error) => {
+      assert.match(error.message, /The replay differs from the recording/);
+      assert.match(error.message, /recorded: flow:start → flow:optimistic-applied → flow:reconciled → flow:success/);
+      assert.match(error.message, /replayed: flow:error/);
+      return true;
+    },
+  );
 });
 
 test("retries, failures and conflicts are answered as recorded, with their classes", async () => {
@@ -221,7 +238,10 @@ test("queued runs wait for each other in the replay too", async () => {
   const replay = await replayRecording(createRecording(events), { flows: [flow] });
 
   expectReplayToMatch(replay);
-  assert.deepEqual(replay.runs.map((run) => run.result.data), ["one", "two"]);
+  assert.deepEqual(
+    replay.runs.map((run) => run.result.data),
+    ["one", "two"],
+  );
 });
 
 test("a run of a flow that was not given is a difference", async () => {
@@ -237,13 +257,23 @@ test("a run of a flow that was not given is a difference", async () => {
 
 test("actions replace the recorded answers, e.g. with a fixed server", async () => {
   const events = createMutationEventStore();
-  const flow = createFlow({ name: "rename", action: async () => { throw new Error("500"); } });
+  const flow = createFlow({
+    name: "rename",
+    action: async () => {
+      throw new Error("500");
+    },
+  });
   await runFlow(flow, { title: "x" }, { events, mutationId: "m-7" });
 
   const seen = [];
   const replay = await replayRecording(createRecording(events), {
     flows: [flow],
-    actions: { rename: async (input, context) => { seen.push([input.title, context.mutationId]); return "fixed"; } },
+    actions: {
+      rename: async (input, context) => {
+        seen.push([input.title, context.mutationId]);
+        return "fixed";
+      },
+    },
   });
 
   assert.deepEqual(seen, [["x", "m-7"]]);

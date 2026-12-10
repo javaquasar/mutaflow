@@ -207,7 +207,10 @@ describe("against a real Redis server", { skip: REDIS_URL ? false : "set REDIS_U
     await ioClient.connect();
     const nodeClient = createClient({ url: REDIS_URL });
     await nodeClient.connect();
-    clients.push(() => ioClient.quit(), () => nodeClient.close?.() ?? nodeClient.quit());
+    clients.push(
+      () => ioClient.quit(),
+      () => nodeClient.close?.() ?? nodeClient.quit(),
+    );
     const a = createRedisRateLimiter(ioClient, { prefix });
     const b = createRedisRateLimiter(nodeClient, { prefix });
 
@@ -235,8 +238,16 @@ describe("against a real Redis server", { skip: REDIS_URL ? false : "set REDIS_U
     assert.equal(await store.get("saga"), undefined);
   });
 
-  runConformance("ioredis", shared(() => io), { shortTtlMs: 200 });
-  runConformance("node-redis", shared(() => node), { shortTtlMs: 200 });
+  runConformance(
+    "ioredis",
+    shared(() => io),
+    { shortTtlMs: 200 },
+  );
+  runConformance(
+    "node-redis",
+    shared(() => node),
+    { shortTtlMs: 200 },
+  );
 
   test("a key claimed through ioredis is seen through node-redis", async () => {
     assert.equal(await io.claim("cross", "fp", 10_000), undefined);

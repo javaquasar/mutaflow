@@ -10,18 +10,22 @@ const thresholds = { lines: 94, branches: 90, functions: 92 };
 const { scripts } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const files = scripts.test.split("node --test ")[1].trim().split(/\s+/);
 
-const result = spawnSync(process.execPath, [
-  "--enable-source-maps",
-  "--test",
-  "--experimental-test-coverage",
-  // Both: the source maps of dist lead to src, and the filter sees either.
-  "--test-coverage-include=packages/*/src/**",
-  "--test-coverage-include=packages/*/dist/**",
-  `--test-coverage-lines=${thresholds.lines}`,
-  `--test-coverage-branches=${thresholds.branches}`,
-  `--test-coverage-functions=${thresholds.functions}`,
-  "scripts/run-tests.mjs",
-  ...files,
-], { stdio: "inherit" });
+const result = spawnSync(
+  process.execPath,
+  [
+    "--enable-source-maps",
+    "--test",
+    "--experimental-test-coverage",
+    // Both: the source maps of dist lead to src, and the filter sees either.
+    "--test-coverage-include=packages/*/src/**",
+    "--test-coverage-include=packages/*/dist/**",
+    `--test-coverage-lines=${thresholds.lines}`,
+    `--test-coverage-branches=${thresholds.branches}`,
+    `--test-coverage-functions=${thresholds.functions}`,
+    "scripts/run-tests.mjs",
+    ...files,
+  ],
+  { stdio: "inherit" },
+);
 
 process.exit(result.status ?? 1);

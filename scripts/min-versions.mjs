@@ -9,7 +9,9 @@ import path from "node:path";
 import semver from "semver";
 
 const root = path.join(import.meta.dirname, "..");
-const manifests = readdirSync(path.join(root, "packages")).map((name) => JSON.parse(readFileSync(path.join(root, "packages", name, "package.json"), "utf8")));
+const manifests = readdirSync(path.join(root, "packages")).map((name) =>
+  JSON.parse(readFileSync(path.join(root, "packages", name, "package.json"), "utf8")),
+);
 const local = new Set(manifests.map((manifest) => manifest.name));
 const lowest = new Map();
 

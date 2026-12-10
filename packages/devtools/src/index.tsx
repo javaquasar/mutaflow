@@ -179,20 +179,12 @@ function formatMeta(event: MutationEvent) {
   return event.meta ? JSON.stringify(event.meta) : "none";
 }
 
-function filterEvents(
-  events: MutationEvent[],
-  flowName: string | undefined,
-  eventType: MutationEventType | "all" | undefined,
-) {
+function filterEvents(events: MutationEvent[], flowName: string | undefined, eventType: MutationEventType | "all" | undefined) {
   const normalizedFlowName = flowName?.trim().toLowerCase();
 
   return events.filter((event) => {
-    const matchesFlowName = normalizedFlowName
-      ? event.flowName.toLowerCase().includes(normalizedFlowName)
-      : true;
-    const matchesEventType = eventType && eventType !== "all"
-      ? event.type === eventType
-      : true;
+    const matchesFlowName = normalizedFlowName ? event.flowName.toLowerCase().includes(normalizedFlowName) : true;
+    const matchesEventType = eventType && eventType !== "all" ? event.type === eventType : true;
 
     return matchesFlowName && matchesEventType;
   });
@@ -286,11 +278,7 @@ export function MutationTimelinePanel({
         <ul style={listStyle}>
           {groupByFlowId
             ? groupedEvents.map((group) => (
-                <li
-                  key={group.flowId}
-                  style={itemStyle}
-                  onClick={() => onSelectEvent?.(group.latest)}
-                >
+                <li key={group.flowId} style={itemStyle} onClick={() => onSelectEvent?.(group.latest)}>
                   <div style={groupHeaderStyle}>
                     <div>
                       <strong>{group.latest.type}</strong>
@@ -314,11 +302,7 @@ export function MutationTimelinePanel({
                 </li>
               ))
             : visibleEvents.map((event) => (
-                <li
-                  key={`${event.flowId}:${event.type}:${event.timestamp}`}
-                  style={itemStyle}
-                  onClick={() => onSelectEvent?.(event)}
-                >
+                <li key={`${event.flowId}:${event.type}:${event.timestamp}`} style={itemStyle} onClick={() => onSelectEvent?.(event)}>
                   <strong>{event.type}</strong>
                   <div>flow: {event.flowName}</div>
                   <div>id: {event.flowId}</div>
@@ -343,25 +327,45 @@ export function MutationEventInspector({ event }: { event: MutationEvent | null 
       <h3 style={sectionTitleStyle}>Event Inspector</h3>
       {event ? (
         <div style={{ display: "grid", gap: 10 }}>
-          <div><strong>type:</strong> {event.type}</div>
-          <div><strong>flow:</strong> {event.flowName}</div>
-          <div><strong>flowId:</strong> {event.flowId}</div>
-          <div><strong>attempt:</strong> {event.attempt}</div>
-          <div><strong>stage:</strong> {event.stage}</div>
-          <div><strong>duration:</strong> {formatDuration(event)}</div>
-          <div><strong>target:</strong> {event.target ?? "none"}</div>
-          <div><strong>consistency:</strong> {event.consistency?.strategy ?? "none"}</div>
-          <div><strong>read-your-own-writes:</strong> {String(event.consistency?.readYourOwnWrites ?? false)}</div>
-          <div><strong>invalidations:</strong> {formatInvalidations(event)}</div>
-          <div><strong>meta:</strong> {formatMeta(event)}</div>
+          <div>
+            <strong>type:</strong> {event.type}
+          </div>
+          <div>
+            <strong>flow:</strong> {event.flowName}
+          </div>
+          <div>
+            <strong>flowId:</strong> {event.flowId}
+          </div>
+          <div>
+            <strong>attempt:</strong> {event.attempt}
+          </div>
+          <div>
+            <strong>stage:</strong> {event.stage}
+          </div>
+          <div>
+            <strong>duration:</strong> {formatDuration(event)}
+          </div>
+          <div>
+            <strong>target:</strong> {event.target ?? "none"}
+          </div>
+          <div>
+            <strong>consistency:</strong> {event.consistency?.strategy ?? "none"}
+          </div>
+          <div>
+            <strong>read-your-own-writes:</strong> {String(event.consistency?.readYourOwnWrites ?? false)}
+          </div>
+          <div>
+            <strong>invalidations:</strong> {formatInvalidations(event)}
+          </div>
+          <div>
+            <strong>meta:</strong> {formatMeta(event)}
+          </div>
           <pre style={{ margin: 0, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
             {JSON.stringify(serializeMutationEvent(event, { includeInput: true, includeResult: true }), null, 2)}
           </pre>
         </div>
       ) : (
-        <pre style={{ margin: 0, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
-          Select a timeline event to inspect it.
-        </pre>
+        <pre style={{ margin: 0, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>Select a timeline event to inspect it.</pre>
       )}
     </section>
   );
@@ -509,31 +513,66 @@ export function FaultInjectionPanel({ injector, flowNames = [] }: FaultInjection
           <span>Flow</span>
           <select value={flowName} onChange={(event) => setFlowName(event.target.value)} style={fieldStyle} name="fault-flow">
             {["*", ...flowNames.filter((name) => name !== "*")].map((name) => (
-              <option key={name} value={name}>{name === "*" ? "* (every flow)" : name}</option>
+              <option key={name} value={name}>
+                {name === "*" ? "* (every flow)" : name}
+              </option>
             ))}
           </select>
         </label>
         <label style={{ display: "grid", gap: 6 }}>
           <span>Latency (ms)</span>
-          <input name="fault-latency" inputMode="numeric" value={latencyMs} onChange={(event) => setLatencyMs(event.target.value)} style={fieldStyle} placeholder="2000" />
+          <input
+            name="fault-latency"
+            inputMode="numeric"
+            value={latencyMs}
+            onChange={(event) => setLatencyMs(event.target.value)}
+            style={fieldStyle}
+            placeholder="2000"
+          />
         </label>
         <label style={{ display: "grid", gap: 6 }}>
           <span>Server error status</span>
-          <input name="fault-status" inputMode="numeric" value={serverError} onChange={(event) => setServerError(event.target.value)} style={fieldStyle} placeholder="500" />
+          <input
+            name="fault-status"
+            inputMode="numeric"
+            value={serverError}
+            onChange={(event) => setServerError(event.target.value)}
+            style={fieldStyle}
+            placeholder="500"
+          />
         </label>
         <label style={{ display: "grid", gap: 6 }}>
           <span>Chance (%)</span>
-          <input name="fault-probability" inputMode="numeric" value={probability} onChange={(event) => setProbability(event.target.value)} style={fieldStyle} placeholder="100" />
+          <input
+            name="fault-probability"
+            inputMode="numeric"
+            value={probability}
+            onChange={(event) => setProbability(event.target.value)}
+            style={fieldStyle}
+            placeholder="100"
+          />
         </label>
       </div>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 12, marginBottom: 12 }}>
-        <label><input type="checkbox" name="fault-offline" checked={offline} onChange={(event) => setOffline(event.target.checked)} /> Offline</label>
-        <label><input type="checkbox" name="fault-lost" checked={lostResponse} onChange={(event) => setLostResponse(event.target.checked)} /> Lose the answer</label>
-        <label><input type="checkbox" name="fault-conflict" checked={conflict} onChange={(event) => setConflict(event.target.checked)} /> Conflict</label>
+        <label>
+          <input type="checkbox" name="fault-offline" checked={offline} onChange={(event) => setOffline(event.target.checked)} /> Offline
+        </label>
+        <label>
+          <input type="checkbox" name="fault-lost" checked={lostResponse} onChange={(event) => setLostResponse(event.target.checked)} />{" "}
+          Lose the answer
+        </label>
+        <label>
+          <input type="checkbox" name="fault-conflict" checked={conflict} onChange={(event) => setConflict(event.target.checked)} />{" "}
+          Conflict
+        </label>
       </div>
       <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
-        <button type="button" onClick={apply} style={buttonStyle}>Apply fault</button>
-        <button type="button" onClick={() => injector.clear()} style={buttonStyle}>Clear faults</button>
+        <button type="button" onClick={apply} style={buttonStyle}>
+          Apply fault
+        </button>
+        <button type="button" onClick={() => injector.clear()} style={buttonStyle}>
+          Clear faults
+        </button>
       </div>
       {faults.length === 0 ? (
         <div>No faults: actions run as usual.</div>
@@ -541,8 +580,12 @@ export function FaultInjectionPanel({ injector, flowNames = [] }: FaultInjection
         <ul style={listStyle}>
           {faults.map(({ flowName: name, fault }) => (
             <li key={name} style={{ ...itemStyle, cursor: "default", display: "flex", justifyContent: "space-between", gap: 8 }}>
-              <span><strong>{name}</strong>: {describeFault(fault)}</span>
-              <button type="button" onClick={() => injector.remove(name)} style={buttonStyle} aria-label={`Remove the fault of ${name}`}>Remove</button>
+              <span>
+                <strong>{name}</strong>: {describeFault(fault)}
+              </span>
+              <button type="button" onClick={() => injector.remove(name)} style={buttonStyle} aria-label={`Remove the fault of ${name}`}>
+                Remove
+              </button>
             </li>
           ))}
         </ul>
@@ -635,11 +678,19 @@ export function MutationTimeTravelPanel({ store, recording }: MutationTimeTravel
     <section style={panelStyle} aria-label="Time travel">
       <h3 style={sectionTitleStyle}>Time Travel</h3>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", marginBottom: 12 }}>
-        <button type="button" style={buttonStyle} onClick={() => setStep(0)} disabled={index <= 0}>First</button>
-        <button type="button" style={buttonStyle} onClick={() => setStep(Math.max(0, index - 1))} disabled={index <= 0}>Back</button>
+        <button type="button" style={buttonStyle} onClick={() => setStep(0)} disabled={index <= 0}>
+          First
+        </button>
+        <button type="button" style={buttonStyle} onClick={() => setStep(Math.max(0, index - 1))} disabled={index <= 0}>
+          Back
+        </button>
         <span data-testid="time-travel-step">{frames.length === 0 ? "No events" : `Step ${index + 1} of ${frames.length}`}</span>
-        <button type="button" style={buttonStyle} onClick={() => setStep(index + 1)} disabled={index >= frames.length - 1}>Next</button>
-        <button type="button" style={buttonStyle} onClick={() => setStep(frames.length - 1)} disabled={index >= frames.length - 1}>Last</button>
+        <button type="button" style={buttonStyle} onClick={() => setStep(index + 1)} disabled={index >= frames.length - 1}>
+          Next
+        </button>
+        <button type="button" style={buttonStyle} onClick={() => setStep(frames.length - 1)} disabled={index >= frames.length - 1}>
+          Last
+        </button>
         <input
           type="range"
           aria-label="Step"
@@ -652,13 +703,25 @@ export function MutationTimeTravelPanel({ store, recording }: MutationTimeTravel
           <span>Load recording</span>
           <input type="file" accept="application/json,.json" onChange={(event) => void load(event.target.files?.[0])} />
         </label>
-        {loaded && store ? <button type="button" style={buttonStyle} onClick={() => { setLoaded(undefined); setStep(0); }}>Back to this page</button> : null}
+        {loaded && store ? (
+          <button
+            type="button"
+            style={buttonStyle}
+            onClick={() => {
+              setLoaded(undefined);
+              setStep(0);
+            }}
+          >
+            Back to this page
+          </button>
+        ) : null}
       </div>
       {loadError ? <div role="alert">Could not load the recording: {loadError}</div> : null}
       {frame ? (
         <div style={{ display: "grid", gap: 10 }}>
           <div>
-            <strong>{frame.event.type}</strong> · {frame.event.flowName} · {frame.event.flowId} · attempt {frame.event.attempt} · +{frame.elapsedMs} ms
+            <strong>{frame.event.type}</strong> · {frame.event.flowName} · {frame.event.flowId} · attempt {frame.event.attempt} · +
+            {frame.elapsedMs} ms
           </div>
           <ul style={listStyle}>
             {frame.runs.map((run) => (
@@ -671,12 +734,17 @@ export function MutationTimeTravelPanel({ store, recording }: MutationTimeTravel
                   opacity: run.ended && run.flowId !== frame.event.flowId ? 0.6 : 1,
                 }}
               >
-                <strong>{run.flowName}</strong> ({run.flowId}): {run.state}{run.ended ? "" : " …"}
+                <strong>{run.flowName}</strong> ({run.flowId}): {run.state}
+                {run.ended ? "" : " …"}
               </li>
             ))}
           </ul>
           <pre style={{ margin: 0, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
-            {JSON.stringify(loaded ? frame.event : serializeMutationEvent(frame.event as MutationEvent, { includeInput: true, includeResult: true }), null, 2)}
+            {JSON.stringify(
+              loaded ? frame.event : serializeMutationEvent(frame.event as MutationEvent, { includeInput: true, includeResult: true }),
+              null,
+              2,
+            )}
           </pre>
         </div>
       ) : null}
@@ -735,7 +803,12 @@ export function OutboxPanel({ outbox }: OutboxPanelProps) {
           <li key={entry.mutationId} style={{ ...itemStyle, cursor: "default" }}>
             <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
               <strong>{entry.flowName}</strong>
-              <button type="button" style={buttonStyle} onClick={() => void outbox.discard(entry.mutationId)} aria-label={`Discard ${entry.mutationId}`}>
+              <button
+                type="button"
+                style={buttonStyle}
+                onClick={() => void outbox.discard(entry.mutationId)}
+                aria-label={`Discard ${entry.mutationId}`}
+              >
                 Discard
               </button>
             </div>
@@ -897,7 +970,12 @@ export function MutaflowDevtools({
   const label = `Mutaflow devtools: ${running} running, ${failed} new ${failed === 1 ? "failure" : "failures"}`;
 
   return (
-    <div ref={rootRef} onKeyDown={onKeyDown} data-mutaflow-devtools="" style={{ fontFamily: "ui-sans-serif, system-ui, sans-serif", fontSize: 14 }}>
+    <div
+      ref={rootRef}
+      onKeyDown={onKeyDown}
+      data-mutaflow-devtools=""
+      style={{ fontFamily: "ui-sans-serif, system-ui, sans-serif", fontSize: 14 }}
+    >
       {ui.open ? (
         <div
           role="dialog"
@@ -973,8 +1051,16 @@ export function MutaflowDevtools({
         }}
       >
         <span aria-hidden="true">mutaflow</span>
-        {running > 0 ? <span data-testid="devtools-running" aria-hidden="true">{running} ⟳</span> : null}
-        {failed > 0 ? <span data-testid="devtools-failed" aria-hidden="true">{failed} ✕</span> : null}
+        {running > 0 ? (
+          <span data-testid="devtools-running" aria-hidden="true">
+            {running} ⟳
+          </span>
+        ) : null}
+        {failed > 0 ? (
+          <span data-testid="devtools-failed" aria-hidden="true">
+            {failed} ✕
+          </span>
+        ) : null}
       </button>
     </div>
   );

@@ -7,9 +7,7 @@ import type {
   NextSafeActionResult,
 } from "../types.js";
 
-function getNextSafeActionErrorKind<TResult>(
-  result: NextSafeActionResult<TResult>,
-): NextSafeActionErrorKind {
+function getNextSafeActionErrorKind<TResult>(result: NextSafeActionResult<TResult>): NextSafeActionErrorKind {
   if (result.serverError) {
     return "server";
   }
@@ -71,14 +69,15 @@ export function createServerActionAdapter<TInput, TResult>(
   return {
     kind: "next.server-action",
     name: options.name || action.name || "serverAction",
-    run: (input, context) => options.forwardContext
-      ? action(input, {
-        flowId: context.flowId,
-        mutationId: context.mutationId,
-        ...(context.traceparent ? { traceparent: context.traceparent } : {}),
-        attempt: context.attempt,
-      })
-      : action(input),
+    run: (input, context) =>
+      options.forwardContext
+        ? action(input, {
+            flowId: context.flowId,
+            mutationId: context.mutationId,
+            ...(context.traceparent ? { traceparent: context.traceparent } : {}),
+            attempt: context.attempt,
+          })
+        : action(input),
   };
 }
 

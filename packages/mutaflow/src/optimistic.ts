@@ -42,53 +42,36 @@ function toArray<TItem>(current: TItem[] | undefined): TItem[] {
 }
 
 export const optimistic = {
-  insert<TInput, TItem>(
-    config: InsertConfig<TInput, TItem>,
-  ): OptimisticPatch<TInput, TItem[]> {
+  insert<TInput, TItem>(config: InsertConfig<TInput, TItem>): OptimisticPatch<TInput, TItem[]> {
     return {
       target: config.target,
       apply: (current, input) => {
         const items = toArray(current);
         const nextItem = config.item(input);
 
-        return config.position === "start"
-          ? [nextItem, ...items]
-          : [...items, nextItem];
+        return config.position === "start" ? [nextItem, ...items] : [...items, nextItem];
       },
     };
   },
 
-  update<TInput, TItem>(
-    config: UpdateConfig<TInput, TItem>,
-  ): OptimisticPatch<TInput, TItem[]> {
+  update<TInput, TItem>(config: UpdateConfig<TInput, TItem>): OptimisticPatch<TInput, TItem[]> {
     return {
       target: config.target,
-      apply: (current, input) =>
-        toArray(current).map((item) =>
-          config.match(item, input) ? config.update(item, input) : item,
-        ),
+      apply: (current, input) => toArray(current).map((item) => (config.match(item, input) ? config.update(item, input) : item)),
     };
   },
 
-  remove<TInput, TItem>(
-    config: RemoveConfig<TInput, TItem>,
-  ): OptimisticPatch<TInput, TItem[]> {
+  remove<TInput, TItem>(config: RemoveConfig<TInput, TItem>): OptimisticPatch<TInput, TItem[]> {
     return {
       target: config.target,
-      apply: (current, input) =>
-        toArray(current).filter((item) => !config.match(item, input)),
+      apply: (current, input) => toArray(current).filter((item) => !config.match(item, input)),
     };
   },
 
-  replace<TInput, TItem>(
-    config: ReplaceConfig<TInput, TItem>,
-  ): OptimisticPatch<TInput, TItem[]> {
+  replace<TInput, TItem>(config: ReplaceConfig<TInput, TItem>): OptimisticPatch<TInput, TItem[]> {
     return {
       target: config.target,
-      apply: (current, input) =>
-        toArray(current).map((item) =>
-          config.match(item, input) ? config.replace(item, input) : item,
-        ),
+      apply: (current, input) => toArray(current).map((item) => (config.match(item, input) ? config.replace(item, input) : item)),
     };
   },
 };

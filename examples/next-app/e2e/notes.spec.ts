@@ -14,9 +14,7 @@ async function rename(page: Page, title: string) {
 async function dropServerActions(page: Page) {
   await page.route("**/*", (route) => {
     const request = route.request();
-    return request.method() === "POST" && request.headers()["next-action"]
-      ? route.abort("internetdisconnected")
-      : route.continue();
+    return request.method() === "POST" && request.headers()["next-action"] ? route.abort("internetdisconnected") : route.continue();
   });
 }
 

@@ -29,7 +29,11 @@ function npm(args, cwd) {
   // npm is a .cmd script on Windows, which only a shell can start; the
   // arguments are paths and fixed flags from this script.
   return process.platform === "win32"
-    ? execSync(`npm ${args.map((arg) => (/[\s"]/.test(arg) ? `"${arg}"` : arg)).join(" ")}`, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })
+    ? execSync(`npm ${args.map((arg) => (/[\s"]/.test(arg) ? `"${arg}"` : arg)).join(" ")}`, {
+        cwd,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      })
     : execFileSync("npm", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 }
 
@@ -46,15 +50,18 @@ if (engines.size !== 1) fail(`the packages require different Node versions: ${[.
 
 for (const { dir, json } of manifests) {
   const name = json.name;
-  if (!json.description || PLACEHOLDER_WORDS.test(json.description)) fail(`${name}: the description is missing or a placeholder: "${json.description ?? ""}"`);
+  if (!json.description || PLACEHOLDER_WORDS.test(json.description))
+    fail(`${name}: the description is missing or a placeholder: "${json.description ?? ""}"`);
   if (!Array.isArray(json.keywords) || json.keywords.length === 0) fail(`${name}: no keywords`);
   for (const field of ["license", "repository", "homepage", "bugs", "engines", "exports", "files"]) {
     if (!json[field]) fail(`${name}: no "${field}" in package.json`);
   }
   if (json.repository?.directory !== dir) fail(`${name}: repository.directory is "${json.repository?.directory}", not "${dir}"`);
-  if (!json.files?.includes("dist") || !json.files?.includes("src")) fail(`${name}: "files" must hold dist and src (the source maps point to src)`);
+  if (!json.files?.includes("dist") || !json.files?.includes("src"))
+    fail(`${name}: "files" must hold dist and src (the source maps point to src)`);
   if (json.sideEffects !== false) fail(`${name}: sideEffects is not false`);
-  if (!new RegExp(`^## ${json.version.replace(/[.]/g, "\\.")}\\s*$`, "m").test(changelog)) fail(`${name}: CHANGELOG.md has no "## ${json.version}" section`);
+  if (!new RegExp(`^## ${json.version.replace(/[.]/g, "\\.")}\\s*$`, "m").test(changelog))
+    fail(`${name}: CHANGELOG.md has no "## ${json.version}" section`);
   const readme = readFileSync(path.join(root, dir, "README.md"), "utf8");
   if (!readme.startsWith(`# ${name}`)) fail(`${name}: README.md does not start with "# ${name}"`);
 
@@ -67,7 +74,8 @@ for (const { dir, json } of manifests) {
   }
   for (const [dependency, range] of Object.entries(json.peerDependencies ?? {})) {
     if (byName.has(dependency)) continue;
-    if (!semver.validRange(range) || /^\s*>=?/.test(range) && !range.includes("<")) fail(`${name}: peer ${dependency}@${range} has no upper bound`);
+    if (!semver.validRange(range) || (/^\s*>=?/.test(range) && !range.includes("<")))
+      fail(`${name}: peer ${dependency}@${range} has no upper bound`);
   }
 }
 
@@ -105,15 +113,19 @@ try {
   }
   peers.set("@types/node", readJson(path.join(root, "package.json")).devDependencies["@types/node"]);
   const tarballFiles = readdirSync(tarballs).map((file) => `./${path.relative(project, path.join(tarballs, file)).replace(/\\/g, "/")}`);
-  npm(["install", "--no-audit", "--no-fund", ...tarballFiles, ...[...peers].map(([dependency, range]) => `${dependency}@${range}`)], project);
+  npm(
+    ["install", "--no-audit", "--no-fund", ...tarballFiles, ...[...peers].map(([dependency, range]) => `${dependency}@${range}`)],
+    project,
+  );
 
   // 4. Source maps: each source is in the installed package.
   for (const { json } of manifests) {
     const installed = path.join(project, "node_modules", json.name);
-    const walk = (dir) => readdirSync(dir).flatMap((entry) => {
-      const full = path.join(dir, entry);
-      return statSync(full).isDirectory() ? walk(full) : [full];
-    });
+    const walk = (dir) =>
+      readdirSync(dir).flatMap((entry) => {
+        const full = path.join(dir, entry);
+        return statSync(full).isDirectory() ? walk(full) : [full];
+      });
     for (const map of walk(path.join(installed, "dist")).filter((file) => file.endsWith(".map"))) {
       for (const source of readJson(map).sources) {
         try {
@@ -126,9 +138,11 @@ try {
   }
 
   // 5. Every entry point imports in Node.
-  const specifiers = manifests.flatMap(({ json }) => Object.keys(json.exports)
-    .filter((key) => key !== "./package.json")
-    .map((key) => (key === "." ? json.name : `${json.name}/${key.slice(2)}`)));
+  const specifiers = manifests.flatMap(({ json }) =>
+    Object.keys(json.exports)
+      .filter((key) => key !== "./package.json")
+      .map((key) => (key === "." ? json.name : `${json.name}/${key.slice(2)}`)),
+  );
   const importScript = `const failed = [];
 for (const specifier of ${JSON.stringify(specifiers)}) {
   try { await import(specifier); } catch (error) { failed.push(specifier + ": " + String(error.message).split("\\n")[0]); }
@@ -139,9 +153,12 @@ console.log(JSON.stringify(failed));`;
   for (const failure of importFailures) fail(`import ${failure}`);
 
   // 6. Every entry point type-checks in a strict project, without skipLibCheck.
-  writeFileSync(path.join(project, "index.ts"), `${specifiers.map((specifier, index) => `import * as entry${index} from "${specifier}";`).join("\n")}
+  writeFileSync(
+    path.join(project, "index.ts"),
+    `${specifiers.map((specifier, index) => `import * as entry${index} from "${specifier}";`).join("\n")}
 export const entries = [${specifiers.map((_, index) => `entry${index}`).join(", ")}];
-`);
+`,
+  );
   const tsc = path.join(root, "node_modules", "typescript", "bin", "tsc");
   for (const moduleResolution of ["bundler", "node16"]) {
     const config = {
@@ -162,7 +179,9 @@ export const entries = [${specifiers.map((_, index) => `entry${index}`).join(", 
     try {
       execFileSync(process.execPath, [tsc, "-p", "tsconfig.json"], { cwd: project, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     } catch (error) {
-      fail(`types do not check with moduleResolution ${moduleResolution}:\n${String(error.stdout).trim().split("\n").slice(0, 15).join("\n")}`);
+      fail(
+        `types do not check with moduleResolution ${moduleResolution}:\n${String(error.stdout).trim().split("\n").slice(0, 15).join("\n")}`,
+      );
     }
   }
 
@@ -170,7 +189,9 @@ export const entries = [${specifiers.map((_, index) => `entry${index}`).join(", 
     console.error(`The packages are not ready to publish:\n${problems.map((problem) => `  - ${problem}`).join("\n")}`);
     process.exitCode = 1;
   } else {
-    console.log(`${manifests.length} packages, ${specifiers.length} entry points: the tarballs install, import and type-check as users get them.`);
+    console.log(
+      `${manifests.length} packages, ${specifiers.length} entry points: the tarballs install, import and type-check as users get them.`,
+    );
   }
 } finally {
   rmSync(work, { recursive: true, force: true });

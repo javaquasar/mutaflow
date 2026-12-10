@@ -37,9 +37,9 @@ export type QueryClientLike = {
  * as JSON, `queryTarget(["todos", "t1"])` is `'["todos","t1"]'`.
  */
 export function queryTarget<TValue = unknown>(queryKey: QueryKeyLike): ResourceKey<TValue> {
-  return (queryKey.length === 1 && typeof queryKey[0] === "string" && !queryKey[0].startsWith("[")
-    ? queryKey[0]
-    : JSON.stringify(queryKey)) as ResourceKey<TValue>;
+  return (
+    queryKey.length === 1 && typeof queryKey[0] === "string" && !queryKey[0].startsWith("[") ? queryKey[0] : JSON.stringify(queryKey)
+  ) as ResourceKey<TValue>;
 }
 
 /** The query key of a resource key: the reverse of `queryTarget`. */

@@ -19,7 +19,11 @@ const { createAsyncStorageOutboxStorage, createMmkvOutboxStorage } = await impor
 
 const backends = [
   ["AsyncStorage 3", (name) => createAsyncStorageOutboxStorage(createAsyncStorage(name)), (name) => createAsyncStorage(name)],
-  ["MMKV 4", (name) => createMmkvOutboxStorage(mmkvs.get(name) ?? mmkvs.set(name, createMockMMKV({ id: name })).get(name)), (name) => mmkvs.get(name)],
+  [
+    "MMKV 4",
+    (name) => createMmkvOutboxStorage(mmkvs.get(name) ?? mmkvs.set(name, createMockMMKV({ id: name })).get(name)),
+    (name) => mmkvs.get(name),
+  ],
 ];
 const mmkvs = new Map();
 

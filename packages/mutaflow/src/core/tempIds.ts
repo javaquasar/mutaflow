@@ -29,8 +29,10 @@ export class DependencyError extends Error {
 }
 
 export function isDependencyError(error: unknown): error is DependencyError {
-  return error instanceof DependencyError
-    || (error instanceof Error && error.name === "DependencyError" && typeof (error as { tempId?: unknown }).tempId === "string");
+  return (
+    error instanceof DependencyError ||
+    (error instanceof Error && error.name === "DependencyError" && typeof (error as { tempId?: unknown }).tempId === "string")
+  );
 }
 
 type Waiter = { resolve: (id: string) => void; reject: (error: unknown) => void };

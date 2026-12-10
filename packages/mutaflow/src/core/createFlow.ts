@@ -5,13 +5,7 @@ import type { FlowConfig, FlowDefinition, FlowMeta } from "../types.js";
  * and `TReconcileState` from a typed `reconcile.target` (defaults to `TState`).
  * With plain string targets both stay `any`, as before.
  */
-export function createFlow<
-  TInput,
-  TResult,
-  TMeta extends FlowMeta = FlowMeta,
-  TState = any,
-  TReconcileState = TState,
->(
+export function createFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta, TState = any, TReconcileState = TState>(
   config: FlowConfig<TInput, TResult, TMeta, TState, TReconcileState>,
 ): FlowDefinition<TInput, TResult, TMeta, TState> {
   return {

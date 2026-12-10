@@ -38,10 +38,7 @@ export const createTodo = defineMutation<CreateTodoInput, CreatedTodo>({
   input: createTodoInput,
   consistency: ({ result }) =>
     consistency.immediate({
-      tags: [
-        todoInvalidation.tags.todos.list(),
-        todoInvalidation.tags.todos.byId(result.id),
-      ],
+      tags: [todoInvalidation.tags.todos.list(), todoInvalidation.tags.todos.byId(result.id)],
       paths: [todoInvalidation.paths.todos.byId(result.id)],
     }),
 });
@@ -63,10 +60,7 @@ export const toggleTodo = defineMutation<ToggleTodoInput, ToggledTodo>({
   input: toggleTodoInput,
   consistency: ({ result }) =>
     consistency.immediate({
-      tags: [
-        todoInvalidation.tags.todos.list(),
-        todoInvalidation.tags.todos.byId(result.id),
-      ],
+      tags: [todoInvalidation.tags.todos.list(), todoInvalidation.tags.todos.byId(result.id)],
     }),
 });
 
@@ -81,9 +75,6 @@ export const deleteTodo = defineMutation<DeleteTodoInput, { id: string }>({
   input: deleteTodoInput,
   consistency: ({ result }) =>
     consistency.immediate({
-      tags: [
-        todoInvalidation.tags.todos.list(),
-        todoInvalidation.tags.todos.byId(result.id),
-      ],
+      tags: [todoInvalidation.tags.todos.list(), todoInvalidation.tags.todos.byId(result.id)],
     }),
 });
