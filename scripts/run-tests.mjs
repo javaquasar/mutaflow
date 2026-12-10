@@ -3340,6 +3340,155 @@ const tests = [
       assert.equal(captured[0].code, "conflict");
     },
   },
+  {
+    name: "useFlow: cancel without a run does nothing, and a run whose event store throws is an error the hook shows",
+    run: async () => {
+      const flow = createFlow({ name: "save", action: async () => "ok" });
+      // A hand-written event store that fails: runFlow rejects, and the hook says so.
+      const brokenEvents = {
+        emit() {
+          throw new Error("events unavailable");
+        },
+        getEvents: () => [],
+        subscribe: () => () => {},
+        clear() {},
+      };
+      let hook;
+      function Component() {
+        hook = useFlow(flow, { events: brokenEvents });
+        return React.createElement("output", null, `${hook.stage}|${hook.error?.message ?? ""}`);
+      }
+      const rendered = await renderWithRoot(Component);
+      try {
+        hook.cancel();
+        hook.cancelAll();
+        assert.equal(rendered.container.textContent, "idle|");
+
+        let rejected;
+        await act(async () => {
+          rejected = await hook.run({}).catch((error) => error);
+          await flush();
+        });
+        assert.equal(rejected.message, "events unavailable");
+        assert.equal(rendered.container.textContent, "error|events unavailable");
+      } finally {
+        await rendered.cleanup();
+      }
+    },
+  },
+  {
+    name: "useOptimisticFlow: a run that cannot start rejects, and the optimistic item goes away",
+    run: async () => {
+      const flow = createFlow({
+        name: "add",
+        action: async () => "ok",
+        optimistic: { apply: (todos, input) => [...todos, input] },
+      });
+      const brokenEvents = {
+        emit() {
+          throw new Error("events unavailable");
+        },
+        getEvents: () => [],
+        subscribe: () => () => {},
+        clear() {},
+      };
+      let mutation;
+      function Component() {
+        mutation = useOptimisticFlow(flow, [{ id: "a" }], { events: brokenEvents });
+        return React.createElement("output", null, mutation.state.map((todo) => todo.id).join(","));
+      }
+      const rendered = await renderWithRoot(Component);
+      try {
+        let rejected;
+        await act(async () => {
+          rejected = await mutation.run({ id: "b" }).catch((error) => error);
+          await flush();
+        });
+        assert.equal(rejected.message, "events unavailable");
+        assert.equal(rendered.container.textContent, "a");
+      } finally {
+        await rendered.cleanup();
+      }
+    },
+  },
+  {
+    name: "useFlowForm: needs a parse, and reads the formatted next-safe-action errors",
+    run: async () => {
+      const previousFormData = globalThis.FormData;
+      globalThis.FormData = dom.window.FormData;
+      const flow = createFlow({ name: "createTodo", action: async () => ({ id: "1" }) });
+
+      // Without parse, it says what to pass.
+      function Broken() {
+        useFlowForm(flow);
+        return null;
+      }
+      const originalError = console.error;
+      console.error = () => {};
+      try {
+        await assert.rejects(() => renderWithRoot(Broken), /pass `parse` in the options/);
+      } catch (error) {
+        // React reports a render error through the root; it may surface as an uncaught error instead.
+        assert.match(String(error?.message ?? error), /parse/);
+      } finally {
+        console.error = originalError;
+      }
+
+      let reject;
+      const failing = createFlow({
+        name: "createTodo",
+        action: () =>
+          new Promise((_, fail) => {
+            reject = fail;
+          }),
+      });
+      let form;
+      function TodoForm() {
+        form = useFlowForm(failing, { parse: (formData) => ({ title: String(formData.get("title")) }) });
+        return React.createElement(
+          "form",
+          { action: form.action },
+          React.createElement("input", { name: "title", defaultValue: "" }),
+          React.createElement(
+            "output",
+            null,
+            `${form.formState.status}|${form.fieldErrors.title?.join(";") ?? ""}|${form.formErrors.join(";")}`,
+          ),
+        );
+      }
+      const rendered = await renderWithRoot(TodoForm);
+      const output = () => rendered.container.querySelector("output").textContent;
+      async function submitAndFail(error) {
+        await act(async () => {
+          rendered.container.querySelector("input").value = "Taken";
+          rendered.container.querySelector("form").requestSubmit();
+          await flush();
+        });
+        await act(async () => {
+          reject(error);
+          await flush();
+        });
+      }
+      try {
+        // The formatted shape: { _errors, field: { _errors } }.
+        await submitAndFail(
+          new NextSafeActionError(
+            "Validation failed",
+            { validationErrors: { _errors: ["Check the form"], title: { _errors: ["Title already exists"] }, done: {} } },
+            "validation",
+          ),
+        );
+        assert.equal(output(), "invalid|Title already exists|Check the form");
+
+        // Validation errors that are not an object: an error, not a field error.
+        await submitAndFail(new NextSafeActionError("Validation failed", { validationErrors: "bad" }, "validation"));
+        assert.equal(output(), "error||");
+      } finally {
+        await rendered.cleanup();
+        globalThis.FormData = previousFormData;
+      }
+    },
+  },
 ];
 
 let failed = 0;

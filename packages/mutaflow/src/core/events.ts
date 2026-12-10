@@ -1,4 +1,5 @@
 import type { MutationEvent, MutationEventListener, MutationEventStore, MutationEventStoreOptions } from "../types.js";
+import { notifyListeners } from "./listeners.js";
 
 const DEFAULT_LIMIT = 1000;
 
@@ -17,9 +18,7 @@ export function createMutationEventStore(options: MutationEventStoreOptions = {}
   const listeners = new Set<MutationEventListener>();
 
   function notify() {
-    for (const listener of listeners) {
-      listener();
-    }
+    notifyListeners(listeners, [], "event store");
   }
 
   function append(event: MutationEvent) {

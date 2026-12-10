@@ -1,3 +1,5 @@
+import { notifyListeners } from "./listeners.js";
+
 /**
  * Temporary ids: an item created optimistically gets an id in the browser
  * (`createTempId()`), and the user can go on working with it before the
@@ -272,9 +274,7 @@ function createIdRegistryInternals(): IdRegistryInternals {
     settle(tempId, realId) {
       settleWaiters(tempId, { status: "resolved", id: realId });
 
-      for (const listener of listeners) {
-        listener(tempId, realId);
-      }
+      notifyListeners(listeners, [tempId, realId], "id registry");
     },
 
     fail(tempId, error) {

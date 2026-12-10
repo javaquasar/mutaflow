@@ -80,8 +80,10 @@ jobs:
 
       # The lowest versions the peerDependencies allow. Keep them in step with
       # packages/*/package.json when a range changes.
+      # The lowest version each peer range allows, read from the package.json files,
+      # so this job follows the ranges when they change.
       - name: Install the oldest supported versions
-        run: npm install --no-save react@19.0.0 react-dom@19.0.0 swr@2.3.0 eslint@9.0.0
+        run: npm install --no-save $(node scripts/min-versions.mjs)
 
       - name: Build and test
         run: npm test
@@ -115,6 +117,37 @@ jobs:
       # does not import. Run `npm run size -- --update` after a deliberate change.
       - name: Bundle size
         run: npm run size
+
+      # The tarballs as npm would publish them: only dist, src and the docs,
+      # metadata that holds together, source maps that resolve, and every entry
+      # point importing in Node and type-checking strictly in an empty project.
+      - name: Packages as published
+        run: npm run check:packages
+
+  style:
+    name: Formatting, lint and documentation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: npm
+
+      - run: npm ci
+
+      # Run `npm run format` to fix.
+      - name: Formatting (Prettier)
+        run: npm run format:check
+
+      - name: Lint (ESLint)
+        run: npm run lint
+
+      # Every name imported from mutaflow in the README files, the docs site,
+      # the demo guide and the JSDoc examples is exported by that entry point.
+      - name: Documentation imports exist
+        run: npm run check:docs
 
   redis:
     name: Redis idempotency store against Redis ${{ matrix.redis }}

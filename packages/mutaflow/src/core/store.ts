@@ -1,4 +1,5 @@
 import type { ResourceKey, ResourceListener, ResourceStore } from "../types.js";
+import { notifyListeners } from "./listeners.js";
 
 type Layer = { id: string; apply: (value: unknown) => unknown };
 
@@ -35,9 +36,7 @@ export function createResourceStore(initialState: Record<string, unknown> = {}):
       return;
     }
 
-    for (const listener of [...targetListeners]) {
-      listener();
-    }
+    notifyListeners(targetListeners, [], "resource store");
   }
 
   function entryOf(target: string): Entry {

@@ -26,6 +26,18 @@ npm test               # build, runtime and node:test suites
 npm run typecheck      # packages and type-level tests
 npm run test:security  # the security tests that gate releases
 npm run api:check      # the public API matches api/
+npm run format:check   # Prettier (npm run format fixes it)
+npm run lint           # ESLint
+npm run check:docs     # every name the docs import from mutaflow is exported
+npm run check:packages # the tarballs install, import and type-check as users get them
+```
+
+CI runs all of them on every pull request, and publishing runs `api:check`, `check:docs` and `check:packages` again (`scripts/check-release.mjs`), so a release cannot go out with docs that name a missing export or a package that does not install.
+
+The code was reformatted with Prettier in one commit. To keep `git blame` pointing at real changes, run once:
+
+```powershell
+git config blame.ignoreRevsFile .git-blame-ignore-revs
 ```
 
 - `npm run test:redis` runs the Redis store against a real server when `REDIS_URL` is set (`docker run -d -p 6379:6379 redis:8-alpine`), and against a simulated one otherwise.

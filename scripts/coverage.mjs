@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 // Raise them as tests are added; never lower them to make a change pass.
-const thresholds = { lines: 94, branches: 90, functions: 92 };
+const thresholds = { lines: 95, branches: 91.5, functions: 94 };
 
 const { scripts } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const files = scripts.test.split("node --test ")[1].trim().split(/\s+/);

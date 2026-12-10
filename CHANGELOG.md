@@ -16,12 +16,14 @@ All four packages are released at 1.0.0-rc.0; `@mutaflow/devtools` and `@mutaflo
 - The devtools timeline showed `duration: pending` for a finished run when its last two events had the same timestamp.
 - `createSwrStore`: before `useSwrStore` connected it to an `SWRConfig` (on the first render), an optimistic update was applied twice and the confirmed value took the optimistic one, so a toggle showed the old state.
 - `createTabSync`: a message on the channel with `type: "event"` and no event, from another script or another version, threw in the message handler. Messages without the fields of a run are now ignored.
+- A subscriber that threw (a component, a devtools panel, the app's own `subscribe` callback) stopped the other subscribers of the event store, resource store, outbox, fault injector, id registry or SWR store from hearing the change, and an event-store subscriber that threw failed the run. The error is now logged as `[mutaflow] … listener failed` and the others are still called.
 
 ### Changed
 
 - Peer dependencies have upper bounds: `react` `^19.0.0` (was `>=19.0.0`), `swr` `^2.3.0` (was `>=2.0.0`; 2.3.0 is the first SWR that supports React 19) and, for `@mutaflow/eslint-plugin`, `eslint` `^9.0.0 || ^10.0.0` (was `>=9`). CI runs the tests on the oldest of each, on Node 24 and 26, and type-checks with TypeScript 7.
 - The packages ship their TypeScript sources next to `dist`. The source maps and declaration maps pointed to `src`, which was not published: bundlers warned about missing sources, and "go to definition" did not reach the code. A stack trace now leads to `node_modules/mutaflow/src/...`. `mutaflow` is 257 kB packed (was 190 kB); what an app bundles does not change.
 - `@mutaflow/devtools` and `@mutaflow/testkit` describe what they do in `package.json` and have keywords.
+- Publishing runs `scripts/check-release.mjs` first, from the release script and from each package's `prepublishOnly`: the public API matches `api/`, every name the docs import from `mutaflow` is exported, and the tarballs hold only `dist`, `src` and the docs, have consistent metadata, source maps that resolve, and entry points that import in Node and type-check strictly in an empty project. CI runs the same checks, plus Prettier and ESLint, on every pull request.
 
 ### Removed
 

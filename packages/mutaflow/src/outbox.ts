@@ -10,6 +10,7 @@ import type {
   MutationEventStore,
   ResourceStore,
 } from "./types.js";
+import { notifyListeners } from "./core/listeners.js";
 
 export type { FlowJournalEntry, FlowRunJournal, LockManagerLike } from "./types.js";
 
@@ -219,9 +220,7 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
   });
 
   function notify() {
-    for (const listener of listeners) {
-      listener();
-    }
+    notifyListeners(listeners, [], "outbox");
   }
 
   /** Where a flow shows its optimistic update as a store layer, if it does. */

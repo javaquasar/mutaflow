@@ -10,6 +10,7 @@ import { useSWRConfig } from "swr";
 
 import { createResourceStore } from "./core/store.js";
 import type { InvalidateEntry, MutationEvent, MutationEventStore, ResourceKey, ResourceListener, ResourceStore } from "./types.js";
+import { notifyListeners } from "./core/listeners.js";
 
 /** What SWR keeps per key. */
 type SwrState = { data?: unknown; [field: string]: unknown };
@@ -69,9 +70,7 @@ export function createSwrStore(): SwrStore {
   const listeners = new Map<string, Set<ResourceListener>>();
 
   function notify(key: string) {
-    for (const listener of [...(listeners.get(key) ?? [])]) {
-      listener();
-    }
+    notifyListeners(listeners.get(key) ?? [], [], "SWR store");
   }
 
   function read(key: string) {

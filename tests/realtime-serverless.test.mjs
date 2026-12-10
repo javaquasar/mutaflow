@@ -560,3 +560,94 @@ test("polling an empty memory log does not lose the first message", async () => 
   stop();
   assert.deepEqual(seen, ["first"]);
 });
+
+test("polling: a server that is down is asked again, less often, and its changes arrive once it is back", async () => {
+  const hub = createInvalidationHub({ log: createMemoryInvalidationLog() });
+  let down = true;
+  let requests = 0;
+  const fetchFn = async (url) => {
+    requests += 1;
+    if (down) throw new TypeError("Failed to fetch");
+    return hub.pollResponse(new Request(new URL(url, "http://app.test")));
+  };
+  const seen = [];
+  const stop = subscribeToInvalidations({
+    source: pollingSource("/api/invalidations", { intervalMs: 5, maxIntervalMs: 20, fetch: fetchFn, tabs: false }),
+    onInvalidate: (_, message) => seen.push(message.action),
+  });
+
+  await sleep(60);
+  const whileDown = requests;
+  assert.ok(whileDown >= 2, "it keeps asking");
+  assert.ok(whileDown < 12, `it backs off (${whileDown} requests in 60 ms at a 5 ms interval)`);
+
+  down = false;
+  await until(() => requests > whileDown + 1, "a first answer");
+  await hub.publish({ action: "renameTodo", invalidations: todos });
+  await until(() => seen.length === 1, "the change after the server came back");
+  stop();
+  assert.deepEqual(seen, ["renameTodo"]);
+});
+
+test("polling: a tab polling for itself pauses while hidden", async (t) => {
+  const original = globalThis.document;
+  const fakeDocument = { visibilityState: "hidden" };
+  Object.defineProperty(globalThis, "document", { value: fakeDocument, configurable: true, writable: true });
+  t.after(() => Object.defineProperty(globalThis, "document", { value: original, configurable: true, writable: true }));
+
+  let requests = 0;
+  const hub = createInvalidationHub({ log: createMemoryInvalidationLog() });
+  const fetchFn = async (url) => {
+    requests += 1;
+    return hub.pollResponse(new Request(new URL(url, "http://app.test")));
+  };
+  const stop = subscribeToInvalidations({
+    source: pollingSource("/api/invalidations", { intervalMs: 5, fetch: fetchFn, tabs: false }),
+    onInvalidate: () => {},
+  });
+  await sleep(40);
+  assert.equal(requests, 0, "no requests while hidden");
+  fakeDocument.visibilityState = "visible";
+  await until(() => requests > 0, "a request once visible");
+  stop();
+});
+
+test("WebSocket: a client whose socket fails to send is dropped, and the others still get the message", async () => {
+  const hub = createInvalidationHub();
+  const received = [];
+  const broken = {
+    send: () => {
+      throw new Error("socket is closed");
+    },
+    addEventListener: () => {},
+  };
+  const healthy = { send: (text) => received.push(JSON.parse(text)), addEventListener: () => {} };
+  hub.webSocket(broken);
+  hub.webSocket(healthy);
+
+  await hub.publish({ action: "a", invalidations: todos });
+  await hub.publish({ action: "b", invalidations: todos });
+  assert.deepEqual(
+    received.filter((frame) => frame.type === "invalidate" || frame.action).map((frame) => frame.action ?? frame.message?.action),
+    ["a", "b"],
+  );
+});
+
+test("WebSocket: frames the client cannot read are ignored", async () => {
+  const listeners = { open: [], message: [], close: [] };
+  const createWebSocket = () => ({
+    addEventListener: (type, listener) => listeners[type].push(listener),
+    close: () => {},
+  });
+  const seen = [];
+  const stop = subscribeToInvalidations({
+    source: webSocketSource("wss://app.test/ws", { createWebSocket }),
+    onInvalidate: (_, message) => seen.push(message.action),
+  });
+  const deliver = (data) => listeners.message.forEach((listener) => listener({ data }));
+  deliver("not json");
+  deliver(JSON.stringify({ type: "something else" }));
+  deliver(JSON.stringify({ type: "invalidate", message: { action: "renameTodo", invalidations: todos, id: "1" } }));
+  stop();
+  assert.deepEqual(seen, ["renameTodo"]);
+});
