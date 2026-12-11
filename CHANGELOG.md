@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- `examples/published-next-app` installs `mutaflow` and `@mutaflow/devtools` 1.0.0-rc.0 from npm. It stayed on 0.8.0: its lockfile kept that version. Checked against the registry: it type-checks and builds, and in the browser a submission succeeds and a server failure rolls back.
+
 ## 1.0.0-rc.0
 
 The first release candidate of 1.0, published under the `next` dist-tag: `npm install mutaflow@next`. It removes the APIs that 0.8 deprecated, fixes the bugs below and sets upper bounds on the peer dependencies. 1.0.0 follows when it has been used in real apps and nothing in the stable API needs to change ([roadmap](docs/ROADMAP.md)).
