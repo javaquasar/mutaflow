@@ -29,8 +29,10 @@ That document explains:
 
 ## Install
 
+From the root of a clone of the repository:
+
 ```powershell
-cd C:\Workspace\prj\react\mutaflow\examples\published-next-app
+cd examples/published-next-app
 npm install
 ```
 
