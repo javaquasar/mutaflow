@@ -386,7 +386,7 @@ jobs:
           cache-dependency-path: examples/published-next-app/package-lock.json
 
       # Installs mutaflow and @mutaflow/devtools from npm, not from the workspace:
-      # this checks the install path users get from the latest release.
+      # this checks the install path users get from the newest published release.
       - run: npm ci
 
       - name: Typecheck the example

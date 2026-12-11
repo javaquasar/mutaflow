@@ -10,8 +10,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@mutaflow/devtools": "^0.8.0",
-    "mutaflow": "^0.8.0",
+    "@mutaflow/devtools": "^1.0.0-rc.0",
+    "mutaflow": "^1.0.0-rc.0",
     "next": "^16.5.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
