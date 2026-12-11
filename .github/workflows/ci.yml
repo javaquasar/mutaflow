@@ -127,6 +127,11 @@ jobs:
       - name: Benchmarks
         run: npm run bench
 
+      # The server entry points (next/server, http, realtime, redis, saga) in
+      # Cloudflare's workerd and Vercel's Edge Runtime: web APIs only, no Node.
+      - name: Edge runtimes
+        run: npm run check:edge
+
       # The tarballs as npm would publish them: only dist, src and the docs,
       # metadata that holds together, source maps that resolve, and every entry
       # point importing in Node and type-checking strictly in an empty project.

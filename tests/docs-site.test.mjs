@@ -119,7 +119,7 @@ test("recipes, migration guides and the stability policy get pages", () => {
     );
     assert.deepEqual(
       manifest.migration.map((page) => page.text),
-      ["From next-safe-action", "From TanStack Query useMutation", "Stability and deprecation policy"],
+      ["From 0.8 to 1.0", "From next-safe-action", "From TanStack Query useMutation", "Stability and deprecation policy"],
     );
     for (const page of [...manifest.recipes, ...manifest.migration]) {
       assert.ok(existsSync(join(site.out, `${page.link.slice(1)}.md`)), page.link);

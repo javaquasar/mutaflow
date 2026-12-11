@@ -120,7 +120,7 @@ describe("runs", () => {
       }),
     });
 
-    const growth = await heapGrowth(() => runFlow(toggle, { id: "1", done: true }, { events, store, retries: 1, retryDelay: 0 }));
+    const growth = await heapGrowth(() => runFlow(toggle, { id: "1", done: true }, { events, store, retries: 1 }));
     assert.ok(growth < BUDGET, `grew ${kb(growth)}`);
     assert.deepEqual(store.get(todosKey), [{ id: "1", done: false }], "every run rolled back");
     assert.equal(store.pendingLayers(todosKey), 0, "no optimistic layer left");

@@ -13,7 +13,7 @@ You describe a mutation once: its input, its optimistic update, how concurrent r
 npm install mutaflow
 ```
 
-On the server it needs Node.js 24 or later. In the browser and in React Native it needs nothing beyond what React 19 needs.
+On the server it needs Node.js 24 or later, or an edge runtime: the server entry points (`mutaflow/next/server`, `http`, `realtime`, `redis`, `saga`) use only web APIs, and CI runs them in Cloudflare's workerd and Vercel's Edge Runtime. In the browser and in React Native it needs nothing beyond what React 19 needs.
 
 ## Quick Start
 
@@ -953,14 +953,14 @@ The packages are ESM with `sideEffects: false`, and each feature is its own modu
 <!-- size-table:start (npm run size -- --readme) -->
 | Import | gzip |
 |---|---|
-| `createFlow`, `runFlow` | 5.8 kB |
-| `useFlow`, `createResourceStore`, `useResource` | 7.0 kB |
-| `useOptimisticFlow` | 6.5 kB |
-| `defineMutation`, `createServerActionAdapter` (`mutaflow/next`) | 1.6 kB |
+| `createFlow`, `runFlow` | 5.9 kB |
+| `useFlow`, `createResourceStore`, `useResource` | 7.1 kB |
+| `useOptimisticFlow` | 6.6 kB |
+| `defineMutation`, `createServerActionAdapter` (`mutaflow/next`) | 1.7 kB |
 | `createMutationOutbox`, IndexedDB storage | 7.5 kB |
 | `createQueryCacheStore` (`mutaflow/query`) | 1.5 kB |
 | `MutaflowDevtools` overlay (`@mutaflow/devtools`) | 6.5 kB |
-| everything in `mutaflow` | 10.2 kB |
+| everything in `mutaflow` | 10.3 kB |
 <!-- size-table:end -->
 
 The table is generated (`npm run size -- --readme`), and CI fails when it is out of date. CI also fails when an import grows past its budget (`scripts/bundle-budget.json`), or pulls in a module it does not import, such as record and replay or three-way merge, with esbuild or with Rollup. Run `npm run size` to see the numbers.
@@ -1113,6 +1113,7 @@ TanStack Query and SWR cache reads, and run a mutation as a request with callbac
 - consumer demo: [examples/published-next-app/README.md](https://github.com/javaquasar/mutaflow/blob/main/examples/published-next-app/README.md)
 - concepts guide: [docs/CONCEPTS.md](https://github.com/javaquasar/mutaflow/blob/main/docs/CONCEPTS.md)
 - recipes: [file upload, infinite list, autosave, payment](https://github.com/javaquasar/mutaflow/tree/main/docs/recipes)
+- [upgrading from 0.8](https://github.com/javaquasar/mutaflow/blob/main/docs/migration/from-0.8.md): what replaces each name 1.0 removed
 - migrating from [TanStack Query `useMutation`](https://github.com/javaquasar/mutaflow/blob/main/docs/migration/tanstack-query.md) or [next-safe-action](https://github.com/javaquasar/mutaflow/blob/main/docs/migration/next-safe-action.md)
 - integration examples, type-checked: [examples/integrations](https://github.com/javaquasar/mutaflow/tree/main/examples/integrations)
 

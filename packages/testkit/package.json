@@ -41,7 +41,7 @@
     }
   },
   "bin": {
-    "mutaflow-contracts": "./dist/cli.js"
+    "mutaflow-contracts": "dist/cli.js"
   },
   "files": [
     "dist",

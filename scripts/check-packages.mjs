@@ -33,8 +33,15 @@ const npmCli = process.env.npm_execpath?.endsWith(".js")
     ? path.join(path.dirname(process.execPath), "node_modules/npm/bin/npm-cli.js")
     : null;
 
+// Run from `npm publish` (a package's prepublishOnly), this process gets the
+// publish's options as npm_config_* variables: dry_run, tag, access. Passed on,
+// they would make the pack and install below a dry run, or install the peers
+// at the `next` tag. The user's own npm settings (registry, cache) stay.
+const PUBLISH_OPTIONS = /^npm_config_(dry_run|tag|access|provenance|otp|workspaces?|include_workspace_root)$/i;
+const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !PUBLISH_OPTIONS.test(name)));
+
 function npm(args, cwd) {
-  const options = { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] };
+  const options = { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] };
   return npmCli ? execFileSync(process.execPath, [npmCli, ...args], options) : execFileSync("npm", args, options);
 }
 

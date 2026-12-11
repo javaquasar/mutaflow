@@ -20,7 +20,7 @@
     "lint": "eslint .",
     "format": "prettier --write \"**/*.{ts,tsx,mjs,js,cjs,vue}\"",
     "format:check": "prettier --check \"**/*.{ts,tsx,mjs,js,cjs,vue}\"",
-    "test": "npm run build && node scripts/run-tests.mjs && node --test tests/core.test.mjs tests/next.test.mjs tests/redis.test.mjs tests/outbox.test.mjs tests/outbox-edges.test.mjs tests/core-units.test.mjs tests/outbox-optimistic.test.mjs tests/query-adapters.test.mjs tests/postgres.test.mjs tests/bundle-size.test.mjs tests/wire-formats.test.mjs tests/devtools-overlay.test.mjs tests/recipes.test.mjs tests/react-native.test.mjs tests/tabs.test.mjs tests/conflicts.test.mjs tests/coverage.test.mjs tests/replay.test.mjs tests/http.test.mjs tests/temp-ids.test.mjs tests/layers.test.mjs tests/merge.test.mjs tests/coalesce-batch.test.mjs tests/saga.test.mjs tests/guards.test.mjs tests/realtime.test.mjs tests/realtime-serverless.test.mjs tests/fuzz.test.mjs tests/faults.test.mjs tests/eslint-plugin.test.mjs tests/contracts-cli.test.mjs tests/docs-site.test.mjs tests/devtools-panels.test.mjs tests/scenarios.test.mjs tests/integrations-edges.test.mjs tests/doc-examples.test.mjs tests/properties.test.mjs tests/wire-compat.test.mjs tests/react-modes.test.mjs tests/leaks.test.mjs tests/redis-faults.test.mjs",
+    "test": "npm run build && node scripts/run-tests.mjs && node --test tests/core.test.mjs tests/next.test.mjs tests/redis.test.mjs tests/outbox.test.mjs tests/outbox-edges.test.mjs tests/core-units.test.mjs tests/outbox-optimistic.test.mjs tests/query-adapters.test.mjs tests/postgres.test.mjs tests/bundle-size.test.mjs tests/wire-formats.test.mjs tests/devtools-overlay.test.mjs tests/recipes.test.mjs tests/react-native.test.mjs tests/tabs.test.mjs tests/conflicts.test.mjs tests/coverage.test.mjs tests/replay.test.mjs tests/http.test.mjs tests/temp-ids.test.mjs tests/layers.test.mjs tests/merge.test.mjs tests/coalesce-batch.test.mjs tests/saga.test.mjs tests/guards.test.mjs tests/realtime.test.mjs tests/realtime-serverless.test.mjs tests/fuzz.test.mjs tests/faults.test.mjs tests/eslint-plugin.test.mjs tests/contracts-cli.test.mjs tests/docs-site.test.mjs tests/devtools-panels.test.mjs tests/scenarios.test.mjs tests/integrations-edges.test.mjs tests/doc-examples.test.mjs tests/properties.test.mjs tests/wire-compat.test.mjs tests/react-modes.test.mjs tests/leaks.test.mjs tests/redis-faults.test.mjs tests/upgrade.test.mjs",
     "test:coverage": "npm run build && node scripts/coverage.mjs",
     "test:security": "npm run build && node --test tests/security.test.mjs",
     "test:postgres": "npm run build && node --test --test-concurrency=1 tests/postgres.test.mjs",
@@ -43,7 +43,8 @@
     "test:browser": "npm run build && playwright test --config tests/browser/playwright.config.mjs",
     "test:mutation": "npm run build && stryker run",
     "bench": "npm run build && node scripts/bench.mjs",
-    "check:bundlers": "npm run build && node scripts/check-bundlers.mjs"
+    "check:bundlers": "npm run build && node scripts/check-bundlers.mjs",
+    "check:edge": "npm run build && node scripts/check-edge.mjs"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.5",
@@ -61,12 +62,14 @@
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
     "@typescript-eslint/parser": "^8.75.0",
+    "edge-runtime": "^4.0.1",
     "esbuild": "^0.28.2",
     "eslint": "^10.16.0",
     "fake-indexeddb": "^6.2.9",
     "globals": "^17.15.0",
     "ioredis": "^6.1.1",
     "jsdom": "^29.0.1",
+    "miniflare": "^5.20261208.1",
     "pg": "^8.23.1",
     "prettier": "^3.10.2",
     "react": "^19.2.4",

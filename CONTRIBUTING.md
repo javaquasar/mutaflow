@@ -41,6 +41,7 @@ More checks run apart from `npm test`:
 npx playwright install chromium firefox webkit  # once
 npm run test:browser   # the outbox, tabs and polling in Chromium, Firefox and WebKit (tests/browser)
 npm run check:bundlers # an app built with Vite and webpack, run in Chromium
+npm run check:edge     # the server entry points in workerd and the Edge Runtime
 npm run bench          # costs against scripts/bench-budget.json (`-- --update` after a deliberate change)
 npm run test:mutation  # Stryker mutates the core and runs the tests; report in reports/mutation (slow, weekly in CI)
 npm run wire:fixtures  # before a release: what this version writes, for later versions to read (tests/fixtures/wire)
