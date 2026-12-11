@@ -42,8 +42,15 @@ Some data leaves one process and is read by another, which may run a different v
 | Outbox entries | `{ mutationId, flowName, flowId, input, attempts, createdAt, nextAttemptAt, notBefore, lastError }` |
 | Idempotency records | `{ state: "pending", fingerprint }` or `{ state: "done", fingerprint, result }` |
 | Realtime messages | Server-Sent Events `event: invalidate` with `{ id, action, invalidations, mutationId, at }` as JSON |
+| Realtime WebSocket frames (`hub.webSocket`) | `{ type: "invalidate", message }` or `{ type: "reset" }` as JSON |
+| Realtime polling (`hub.pollResponse`) | `{ messages, cursor, reset }`; the browser keeps `cursor` and sends it back as `?after=` |
+| Realtime between servers | Redis `PUBLISH` of the message as JSON; Postgres `NOTIFY` of the message as JSON, in parts with ids `<id>#<n>` when over 8000 bytes |
+| Tab messages (`createTabSync`) | `{ type: "hello", tabId }`, `{ type: "event", tabId, event }` with a serialized event, `{ type: "bye", tabId }` on a `BroadcastChannel` named `mutaflow`; while a tab is open it holds the Web Lock `mutaflow:tab:<channel>:<tabId>`, and `tabs: true` uses `mutaflow:<flow name>:<key>` and the outbox `mutaflow:outbox:<name>` |
+| Idempotency keys | `mutaflow:<mutation name>:<scope:><mutation id>`, with the fingerprint of the input as JSON with sorted object keys |
+| Stored outbox | `localStorage` key `mutaflow:outbox` (a JSON array of entries); AsyncStorage and MMKV keys `mutaflow:outbox:<mutation id>` and `mutaflow:outbox:#index` |
+| Postgres tables | What `postgresSchema()` creates; `ensurePostgresSchema` on the tables of an earlier 1.x version leaves them working |
 
-Within one protocol version these formats only gain optional fields, and readers ignore fields they do not know. Anything else (a renamed or removed field, a new required field, a different meaning) needs a new protocol version, and the old one stays readable for at least one major release. [`tests/wire-formats.test.mjs`](../tests/wire-formats.test.mjs) pins each format, so a change to one fails a test.
+Within one protocol version these formats only gain optional fields, and readers ignore fields they do not know. Anything else (a renamed or removed field, a new required field, a different meaning) needs a new protocol version, and the old one stays readable for at least one major release. [`tests/wire-formats.test.mjs`](../tests/wire-formats.test.mjs) pins each format, so a change to one fails a test. And each published version leaves what it wrote in [`tests/fixtures/wire/`](../tests/fixtures/wire) (`npm run wire:fixtures`, required to publish): [`tests/wire-compat.test.mjs`](../tests/wire-compat.test.mjs) reads all of them with the current code, as an upgraded app meets them: an outbox written before the upgrade, a retry whose first attempt an older server stored, a tab still on the old page, a cursor a browser holds, an old recording.
 
 ## Toward 1.0
 

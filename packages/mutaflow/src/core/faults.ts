@@ -1,4 +1,5 @@
 import { conflictFailure, type ActionFailure } from "./actionFailure.js";
+import { notifyListeners } from "./listeners.js";
 
 /**
  * Fault injection for development: makes the actions of a flow slow, offline,
@@ -98,9 +99,7 @@ export function createFaultInjector(options: FaultInjectorOptions = {}): FaultIn
   const faults = new Map<string, Fault>();
   const listeners = new Set<() => void>();
   const changed = () => {
-    for (const listener of [...listeners]) {
-      listener();
-    }
+    notifyListeners(listeners, [], "fault injector");
   };
 
   const injector: FaultInjector = {
@@ -195,8 +194,7 @@ export function installFaultInjector(injector: FaultInjector): () => void {
 
 /**
  * The injector `installFaultInjector` installed, if any.
- *
- * @deprecated since 0.8: use the injector you passed to installFaultInjector. Removed from the public API in 1.0.
+ * Internal: not exported from an entry point.
  */
 export function getInstalledFaultInjector(): FaultInjector | undefined {
   return installed;

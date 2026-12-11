@@ -30,20 +30,19 @@ import { optimistic } from "../packages/mutaflow/dist/optimistic.js";
 import {
   consistency,
   createInvalidationRegistry,
-  createNextSafeActionAdapter,
   createServerActionAdapter,
   defineMutation,
   definePaths,
   defineTags,
-  NextSafeActionError,
   paths,
   tags,
 } from "../packages/mutaflow/dist/next.js";
 import {
+  createNextSafeActionAdapter,
   createNextSafeActionFlow,
   getNextSafeActionErrorKind,
   isNextSafeActionError,
-  nextSafeAction,
+  NextSafeActionError,
   unwrapNextSafeActionResult,
 } from "../packages/mutaflow/dist/next-safe-action.js";
 import {
@@ -52,7 +51,6 @@ import {
   applyNextServerConsistency,
   createMemoryIdempotencyStore,
   createMutationAction,
-  createNextServerHelpers,
   withFlowContract,
 } from "../packages/mutaflow/dist/next/server.js";
 import { useFlow } from "../packages/mutaflow/dist/react/useFlow.js";
@@ -174,9 +172,13 @@ const tests = [
 
       // No tracing sink: no traceparent in the context.
       const contexts = [];
-      await runFlow(createFlow({ action: async (_input, context) => contexts.push(context) }), {}, {
-        events: createMutationEventStore(),
-      });
+      await runFlow(
+        createFlow({ action: async (_input, context) => contexts.push(context) }),
+        {},
+        {
+          events: createMutationEventStore(),
+        },
+      );
       assert.equal("traceparent" in contexts[0], false);
 
       assert.equal(parseTraceparent("00-00000000000000000000000000000000-aaaaaaaaaaaaaaa1-01"), undefined);
@@ -482,10 +484,15 @@ const tests = [
       assert.deepEqual(await action({ user: "u2", text: "a" }, { mutationId: "m" }), { saved: "a" });
       assert.equal(attempts, 4);
 
-      const slow = withFlowContract({}, () => new Promise(() => {}), {}, {
-        name: "slow",
-        idempotency: { store, waitMs: 30 },
-      });
+      const slow = withFlowContract(
+        {},
+        () => new Promise(() => {}),
+        {},
+        {
+          name: "slow",
+          idempotency: { store, waitMs: 30 },
+        },
+      );
       slow({}, { mutationId: "s" });
       const waited = await slow({}, { mutationId: "s" });
       assert.equal(waited.code, "mutation_in_progress");
@@ -559,7 +566,10 @@ const tests = [
       let state = getMutationState(events.getEvents(), flow, { key: 1 });
       assert.equal(state.pending, true);
       // b was skipped by `latest`; a is in flight and c waits for it.
-      assert.deepEqual(state.pendingRuns.map((run) => run.input.done), [true, true]);
+      assert.deepEqual(
+        state.pendingRuns.map((run) => run.input.done),
+        [true, true],
+      );
       assert.equal(state.latest, undefined);
       assert.equal((await b).status, "cancelled");
       assert.equal(getMutationState(events.getEvents(), flow, { key: "2" }).pendingRuns.length, 1);
@@ -584,10 +594,7 @@ const tests = [
       assert.equal(failed.latest.status, "error");
       assert.equal(failed.latest.error.message, "offline");
 
-      assert.throws(
-        () => getMutationState(events.getEvents(), other, { key: 1 }),
-        /needs a flow with `concurrency: \{ mode, key \}`/,
-      );
+      assert.throws(() => getMutationState(events.getEvents(), other, { key: 1 }), /needs a flow with `concurrency: \{ mode, key \}`/);
     },
   },
   {
@@ -603,11 +610,7 @@ const tests = [
 
       function Badge() {
         const state = useMutationState(flow, { events, key: "n1" });
-        return React.createElement(
-          "div",
-          { id: "badge" },
-          state.pending ? "saving" : state.latest ? state.latest.status : "idle",
-        );
+        return React.createElement("div", { id: "badge" }, state.pending ? "saving" : state.latest ? state.latest.status : "idle");
       }
 
       const rendered = await renderWithRoot(Badge);
@@ -700,7 +703,10 @@ const tests = [
       // Only the first run's optimistic item is shown.
       assert.equal(store.get("orders:list").length, 1);
       assert.deepEqual(
-        events.getEvents().filter((event) => event.flowId === "second").map((event) => event.type),
+        events
+          .getEvents()
+          .filter((event) => event.flowId === "second")
+          .map((event) => event.type),
         ["flow:cancelled"],
       );
 
@@ -819,9 +825,12 @@ const tests = [
     name: "concurrency reports a failing key function as an error and parallel stays the default",
     run: async () => {
       const failing = createFlow({
-        concurrency: { mode: "queue", key: () => {
-          throw new Error("no key");
-        } },
+        concurrency: {
+          mode: "queue",
+          key: () => {
+            throw new Error("no key");
+          },
+        },
         action: async () => "never",
       });
       const result = await runFlow(failing, {});
@@ -855,10 +864,7 @@ const tests = [
       assert.equal(store.has("todos:list"), true);
       assert.deepEqual(store.get("todos:list"), []);
       store.set("todos:list", [{ id: "1", title: "First" }]);
-      store.update("todos:list", (current) => [
-        ...(Array.isArray(current) ? current : []),
-        { id: "2", title: "Second" },
-      ]);
+      store.update("todos:list", (current) => [...(Array.isArray(current) ? current : []), { id: "2", title: "Second" }]);
       assert.deepEqual(store.get("todos:list"), [
         { id: "1", title: "First" },
         { id: "2", title: "Second" },
@@ -904,11 +910,14 @@ const tests = [
         receivedArgs = args;
         return { id: `todo:${args[0].title}` };
       });
-      const result = await adapter.run({ title: "Hello" }, {
-        flowId: "flow-server",
-        attempt: 1,
-        signal: new AbortController().signal,
-      });
+      const result = await adapter.run(
+        { title: "Hello" },
+        {
+          flowId: "flow-server",
+          attempt: 1,
+          signal: new AbortController().signal,
+        },
+      );
       assert.deepEqual(result, { id: "todo:Hello" });
       assert.deepEqual(receivedArgs, [{ title: "Hello" }]);
     },
@@ -917,16 +926,22 @@ const tests = [
     name: "server action adapter forwards only serializable context when asked",
     run: async () => {
       let receivedContext;
-      const adapter = createServerActionAdapter(async (input, context) => {
-        receivedContext = context;
-        return { id: `${context.flowId}:${input.title}` };
-      }, { forwardContext: true, name: "createThing" });
-      const result = await adapter.run({ title: "Hello" }, {
-        flowId: "flow-server",
-        mutationId: "m-server",
-        attempt: 2,
-        signal: new AbortController().signal,
-      });
+      const adapter = createServerActionAdapter(
+        async (input, context) => {
+          receivedContext = context;
+          return { id: `${context.flowId}:${input.title}` };
+        },
+        { forwardContext: true, name: "createThing" },
+      );
+      const result = await adapter.run(
+        { title: "Hello" },
+        {
+          flowId: "flow-server",
+          mutationId: "m-server",
+          attempt: 2,
+          signal: new AbortController().signal,
+        },
+      );
       assert.equal(adapter.name, "createThing");
       assert.deepEqual(result, { id: "flow-server:Hello" });
       // Must be a plain object without AbortSignal so React can serialize it.
@@ -952,11 +967,10 @@ const tests = [
         }),
         reconcile: {
           target: "todos:list",
-          onSuccess: (current, result) => current.map((todo) => (
-            todo.title === result.title ? { ...todo, id: result.id, pending: false } : todo
-          )),
+          onSuccess: (current, result) =>
+            current.map((todo) => (todo.title === result.title ? { ...todo, id: result.id, pending: false } : todo)),
         },
-        afterSuccess: () => {
+        onSuccess: () => {
           throw new Error("analytics failed");
         },
         onSettled: ({ error, result }) => {
@@ -971,12 +985,10 @@ const tests = [
       assert.deepEqual(result.data, { id: "todo:1", title: "A" });
       assert.deepEqual(store.get("todos:list"), [{ id: "todo:1", title: "A", pending: false }]);
       assert.deepEqual(settled, [{ message: "analytics failed", result: { id: "todo:1", title: "A" } }]);
-      assert.deepEqual(events.getEvents().map((event) => event.type), [
-        "flow:start",
-        "flow:optimistic-applied",
-        "flow:reconciled",
-        "flow:error",
-      ]);
+      assert.deepEqual(
+        events.getEvents().map((event) => event.type),
+        ["flow:start", "flow:optimistic-applied", "flow:reconciled", "flow:error"],
+      );
       assert.equal(events.getEvents().at(-1).stage, "error");
     },
   },
@@ -1011,7 +1023,6 @@ const tests = [
           throw new Error("guard");
         },
         onError: () => hooks.push("onError"),
-        afterError: () => hooks.push("afterError"),
         onSettled: ({ error }) => hooks.push(`onSettled:${error.message}`),
       });
       const result = await runFlow(flow, {}, { store, events });
@@ -1019,9 +1030,12 @@ const tests = [
       assert.equal(result.status, "error");
       assert.equal(result.attempts, 0);
       assert.equal(result.error.message, "guard");
-      assert.deepEqual(hooks, ["onError", "afterError", "onSettled:guard"]);
+      assert.deepEqual(hooks, ["onError", "onSettled:guard"]);
       assert.deepEqual(store.get("todos:list"), ["existing"]);
-      assert.deepEqual(events.getEvents().map((event) => event.type), ["flow:error"]);
+      assert.deepEqual(
+        events.getEvents().map((event) => event.type),
+        ["flow:error"],
+      );
     },
   },
   {
@@ -1035,9 +1049,6 @@ const tests = [
         onError: () => {
           throw new Error("onError failed");
         },
-        afterError: () => {
-          throw new Error("afterError failed");
-        },
         onSettled: () => {
           settledCalled = true;
         },
@@ -1046,7 +1057,10 @@ const tests = [
       assert.equal(settledCalled, true);
       assert.equal(result.status, "error");
       assert.equal(result.error.message, "boom");
-      assert.deepEqual(result.hookErrors.map((error) => error.message), ["onError failed", "afterError failed"]);
+      assert.deepEqual(
+        result.hookErrors.map((error) => error.message),
+        ["onError failed"],
+      );
     },
   },
   {
@@ -1061,7 +1075,10 @@ const tests = [
       const result = await runFlow(flow, {});
       assert.equal(result.status, "success");
       assert.equal(result.data, "ok");
-      assert.deepEqual(result.hookErrors.map((error) => error.message), ["settled failed"]);
+      assert.deepEqual(
+        result.hookErrors.map((error) => error.message),
+        ["settled failed"],
+      );
     },
   },
   {
@@ -1113,11 +1130,14 @@ const tests = [
       const successAdapter = createNextSafeActionAdapter(async () => ({
         data: { id: "safe" },
       }));
-      const successResult = await successAdapter.run({}, {
-        flowId: "flow-safe",
-        attempt: 1,
-        signal: new AbortController().signal,
-      });
+      const successResult = await successAdapter.run(
+        {},
+        {
+          flowId: "flow-safe",
+          attempt: 1,
+          signal: new AbortController().signal,
+        },
+      );
       assert.deepEqual(successResult, { id: "safe" });
 
       const failingAdapter = createNextSafeActionAdapter(async () => ({
@@ -1125,11 +1145,15 @@ const tests = [
       }));
 
       await assert.rejects(
-        () => failingAdapter.run({}, {
-          flowId: "flow-safe-error",
-          attempt: 1,
-          signal: new AbortController().signal,
-        }),
+        () =>
+          failingAdapter.run(
+            {},
+            {
+              flowId: "flow-safe-error",
+              attempt: 1,
+              signal: new AbortController().signal,
+            },
+          ),
         (error) => error instanceof NextSafeActionError && error.kind === "validation",
       );
     },
@@ -1137,15 +1161,18 @@ const tests = [
   {
     name: "next-safe-action helper creates adapters with readable names",
     run: async () => {
-      const adapter = nextSafeAction(async () => ({ data: { id: "safe-helper" } }), {
+      const adapter = createNextSafeActionAdapter(async () => ({ data: { id: "safe-helper" } }), {
         name: "createSafePost",
       });
       assert.equal(adapter.name, "createSafePost");
-      const result = await adapter.run({}, {
-        flowId: "flow-safe-helper",
-        attempt: 1,
-        signal: new AbortController().signal,
-      });
+      const result = await adapter.run(
+        {},
+        {
+          flowId: "flow-safe-helper",
+          attempt: 1,
+          signal: new AbortController().signal,
+        },
+      );
       assert.deepEqual(result, { id: "safe-helper" });
     },
   },
@@ -1166,17 +1193,13 @@ const tests = [
           target: "todos:list",
           onSuccess: (current, result) =>
             (Array.isArray(current) ? current : []).map((todo) =>
-              todo.id === `temp:${result.title}`
-                ? { ...todo, id: result.id, pending: false }
-                : todo,
+              todo.id === `temp:${result.title}` ? { ...todo, id: result.id, pending: false } : todo,
             ),
         },
       });
       const result = await runFlow(flow, { title: "Ship Safe Flow" }, { store, flowId: "safe-flow" });
       assert.equal(result.data?.id, "safe:Ship Safe Flow");
-      assert.deepEqual(store.get("todos:list"), [
-        { id: "safe:Ship Safe Flow", title: "Ship Safe Flow", pending: false },
-      ]);
+      assert.deepEqual(store.get("todos:list"), [{ id: "safe:Ship Safe Flow", title: "Ship Safe Flow", pending: false }]);
     },
   },
   {
@@ -1215,8 +1238,8 @@ const tests = [
             return result;
           },
         ],
-        afterSuccess: ({ result, meta }) => {
-          calls.push(`afterSuccess:${meta.feature}:${meta.requestId}:${result.id}`);
+        onSuccess: ({ result, meta }) => {
+          calls.push(`onSuccess:${meta.feature}:${meta.requestId}:${result.id}`);
         },
         onSettled: ({ cancelled, meta }) => {
           calls.push(`onSettled:${meta.feature}:${meta.requestId}:${cancelled}`);
@@ -1227,14 +1250,14 @@ const tests = [
         "beforeRun:todos:req-1:Hooks",
         "middleware:before:1:todos:req-1",
         "middleware:after:todo:Hooks",
-        "afterSuccess:todos:req-1:todo:Hooks",
+        "onSuccess:todos:req-1:todo:Hooks",
         "onSettled:todos:req-1:false",
       ]);
       assert.deepEqual(result.meta, { feature: "todos", requestId: "req-1" });
     },
   },
   {
-    name: "runFlow executes afterError and onSettled hooks on failure",
+    name: "runFlow executes onError and onSettled hooks on failure",
     run: async () => {
       const calls = [];
       const flow = createFlow({
@@ -1257,8 +1280,8 @@ const tests = [
             }
           },
         ],
-        afterError: ({ cancelled, meta, error }) => {
-          calls.push(`afterError:${meta.feature}:${cancelled}:${error instanceof Error ? error.message : "unknown"}`);
+        onError: ({ cancelled, meta, error }) => {
+          calls.push(`onError:${meta.feature}:${cancelled}:${error instanceof Error ? error.message : "unknown"}`);
         },
         onSettled: ({ cancelled, meta, error }) => {
           calls.push(`onSettled:${meta.feature}:${cancelled}:${error instanceof Error ? error.message : "unknown"}`);
@@ -1270,7 +1293,7 @@ const tests = [
         "beforeRun:todos",
         "middleware:before:1",
         "middleware:finally:1",
-        "afterError:todos:false:boom",
+        "onError:todos:false:boom",
         "onSettled:todos:false:boom",
       ]);
     },
@@ -1329,9 +1352,7 @@ const tests = [
           target: "todos:list",
           onSuccess: (current, result) =>
             (Array.isArray(current) ? current : []).map((todo) =>
-              todo.id === `temp:${result.title}`
-                ? { ...todo, id: result.id, pending: false }
-                : todo,
+              todo.id === `temp:${result.title}` ? { ...todo, id: result.id, pending: false } : todo,
             ),
         },
       });
@@ -1346,21 +1367,25 @@ const tests = [
       const testStore = createTestStore({ "todos:list": [] });
       const deferred = createDeferred();
       const flow = createFlow({
-        action: (async (_input, context) => {
+        action: async (_input, context) => {
           context.signal.addEventListener("abort", () => deferred.reject(createAbortError()), { once: true });
           return deferred.promise;
-        }),
+        },
         optimistic: optimistic.insert({
           target: "todos:list",
           item: (input) => ({ id: `temp:${input.title}`, title: input.title, pending: true }),
         }),
       });
 
-      const pendingRun = runFlow(flow, { title: "Pending" }, {
-        store: testStore.store,
-        events: testStore.events,
-        flowId: "testkit-pending",
-      });
+      const pendingRun = runFlow(
+        flow,
+        { title: "Pending" },
+        {
+          store: testStore.store,
+          events: testStore.events,
+          flowId: "testkit-pending",
+        },
+      );
       expectOptimisticState(testStore, "todos:list", [{ id: "temp:Pending", title: "Pending", pending: true }]);
       deferred.resolve({ id: "todo:Pending", title: "Pending" });
       await pendingRun;
@@ -1395,9 +1420,7 @@ const tests = [
           target: "todos:list",
           onSuccess: (current, result) =>
             (Array.isArray(current) ? current : []).map((todo) =>
-              todo.id === "temp:Ship Mutaflow"
-                ? { ...todo, id: result.id, pending: false }
-                : todo,
+              todo.id === "temp:Ship Mutaflow" ? { ...todo, id: result.id, pending: false } : todo,
             ),
         },
       });
@@ -1422,24 +1445,26 @@ const tests = [
       let calls = 0;
       const events = createMutationEventStore();
       const flow = createFlow({
-        action: createServerActionAdapter(async (_input, context) => {
-          calls += 1;
-          if (context.attempt === 1) {
-            throw new Error("temporary");
-          }
-          return { id: "ok" };
-        }, { forwardContext: true }),
+        action: createServerActionAdapter(
+          async (_input, context) => {
+            calls += 1;
+            if (context.attempt === 1) {
+              throw new Error("temporary");
+            }
+            return { id: "ok" };
+          },
+          { forwardContext: true },
+        ),
       });
       const result = await runFlow(flow, { title: "Retry" }, { events, retries: 1, flowId: "retry-flow" });
       assert.equal(calls, 2);
       assert.equal(result.cancelled, false);
       assert.equal(result.attempts, 2);
       assert.equal(result.data?.id, "ok");
-      assert.deepEqual(events.getEvents().map((event) => event.type), [
-        "flow:start",
-        "flow:retrying",
-        "flow:success",
-      ]);
+      assert.deepEqual(
+        events.getEvents().map((event) => event.type),
+        ["flow:start", "flow:retrying", "flow:success"],
+      );
     },
   },
   {
@@ -1463,12 +1488,10 @@ const tests = [
       assert.equal(result.error instanceof Error, true);
       assert.equal(result.cancelled, false);
       assert.deepEqual(store.get("todos:list"), [{ id: "1", title: "Existing", pending: false }]);
-      assert.deepEqual(events.getEvents().map((event) => event.type), [
-        "flow:start",
-        "flow:optimistic-applied",
-        "flow:rolled-back",
-        "flow:error",
-      ]);
+      assert.deepEqual(
+        events.getEvents().map((event) => event.type),
+        ["flow:start", "flow:optimistic-applied", "flow:rolled-back", "flow:error"],
+      );
     },
   },
   {
@@ -1479,33 +1502,35 @@ const tests = [
       const events = createMutationEventStore();
       const controller = new AbortController();
       const flow = createFlow({
-        action: (async (_input, context) => {
+        action: async (_input, context) => {
           context.signal.addEventListener("abort", () => deferred.reject(createAbortError()), { once: true });
           return deferred.promise;
-        }),
+        },
         optimistic: optimistic.insert({
           target: "todos:list",
           item: (input) => ({ id: `temp:${input.title}`, title: input.title, pending: true }),
         }),
       });
-      const runPromise = runFlow(flow, { title: "Cancel me" }, {
-        store,
-        events,
-        signal: controller.signal,
-        flowId: "cancel-flow",
-      });
+      const runPromise = runFlow(
+        flow,
+        { title: "Cancel me" },
+        {
+          store,
+          events,
+          signal: controller.signal,
+          flowId: "cancel-flow",
+        },
+      );
       controller.abort();
       const result = await runPromise;
       assert.equal(result.flowId, "cancel-flow");
       assert.equal(result.cancelled, true);
       assert.equal(result.error instanceof Error, true);
       assert.deepEqual(store.get("todos:list"), []);
-      assert.deepEqual(events.getEvents().map((event) => event.type), [
-        "flow:start",
-        "flow:optimistic-applied",
-        "flow:rolled-back",
-        "flow:cancelled",
-      ]);
+      assert.deepEqual(
+        events.getEvents().map((event) => event.type),
+        ["flow:start", "flow:optimistic-applied", "flow:rolled-back", "flow:cancelled"],
+      );
     },
   },
   {
@@ -1545,10 +1570,11 @@ const tests = [
     run: async () => {
       const contract = defineFlowContract({
         invalidate: ({ result }) => [tags.todos.list(), tags.todos.byId(result.id)],
-        consistency: ({ result }) => consistency.immediate({
-          tags: [tags.todos.list()],
-          paths: [paths.todos(result.id)],
-        }),
+        consistency: ({ result }) =>
+          consistency.immediate({
+            tags: [tags.todos.list()],
+            paths: [paths.todos(result.id)],
+          }),
       });
       const resolved = resolveFlowContract(contract, { title: "A" }, { id: "1" });
       assert.deepEqual(resolved.invalidations, [
@@ -1566,10 +1592,11 @@ const tests = [
       const calls = [];
       const summaries = [];
       const contract = defineFlowContract({
-        consistency: ({ result }) => consistency.immediate({
-          tags: [tags.todos.list(), tags.todos.byId(result.id)],
-          paths: [paths.todos(result.id)],
-        }),
+        consistency: ({ result }) =>
+          consistency.immediate({
+            tags: [tags.todos.list(), tags.todos.byId(result.id)],
+            paths: [paths.todos(result.id)],
+          }),
       });
       let receivedArgs;
       const action = withFlowContract(
@@ -1589,12 +1616,7 @@ const tests = [
       const result = await action({ title: "Ship" });
       assert.deepEqual(result, { id: "todo-1", title: "Ship" });
       assert.deepEqual(receivedArgs, [{ title: "Ship" }]);
-      assert.deepEqual(calls, [
-        "action",
-        "updateTag:todos.list",
-        "updateTag:todos.byId.todo-1",
-        "revalidatePath:/todos/todo-1",
-      ]);
+      assert.deepEqual(calls, ["action", "updateTag:todos.list", "updateTag:todos.byId.todo-1", "revalidatePath:/todos/todo-1"]);
       assert.equal(summaries.length, 1);
       assert.equal(summaries[0].strategy, "immediate");
     },
@@ -1626,13 +1648,9 @@ const tests = [
       });
       assert.deepEqual(calls, ["updateTag:todos.byId.todo-7", "revalidatePath:/todos/inbox:page"]);
 
-      // The server helpers bind it too, and it returns what was applied.
+      // It returns what was applied.
       calls.length = 0;
-      const summary = await createNextServerHelpers(bindings).applyContract(
-        defineFlowContract({ invalidate: [tags.todos.list()] }),
-        {},
-        "ok",
-      );
+      const summary = await applyFlowContract(defineFlowContract({ invalidate: [tags.todos.list()] }), {}, "ok", bindings);
       assert.deepEqual(calls, ["revalidateTag:todos.list"]);
       assert.equal(summary.strategy, "manual");
       assert.deepEqual(summary.revalidatedTags, ["todos.list"]);
@@ -1663,14 +1681,10 @@ const tests = [
     name: "withFlowContract uses revalidateTag for plain invalidate entries",
     run: async () => {
       const calls = [];
-      const helpers = createNextServerHelpers({
+      const action = withFlowContract(defineFlowContract({ invalidate: [tags.todos.list()] }), async () => "ok", {
         updateTag: async (tag) => calls.push(`updateTag:${tag}`),
         revalidateTag: async (tag, profile) => calls.push(`revalidateTag:${tag}:${JSON.stringify(profile)}`),
       });
-      const action = helpers.withContract(
-        defineFlowContract({ invalidate: [tags.todos.list()] }),
-        async () => "ok",
-      );
       assert.equal(await action({}), "ok");
       // Expire now, like the one-argument call that Next.js 16 deprecates.
       assert.deepEqual(calls, ['revalidateTag:todos.list:{"expire":0}']);
@@ -1688,15 +1702,9 @@ const tests = [
         calls.push(`${tag}:${JSON.stringify(profile)}`);
       };
 
-      await applyNextServerConsistency(
-        consistency.staleWhileRevalidate({ tags: [tags.todos.list()] }),
-        { revalidateTag },
-      );
+      await applyNextServerConsistency(consistency.staleWhileRevalidate({ tags: [tags.todos.list()] }), { revalidateTag });
       // immediate without updateTag (Next.js 15) falls back to expiring now.
-      await applyNextServerConsistency(
-        consistency.immediate({ tags: [tags.todos.byId("1")] }),
-        { revalidateTag },
-      );
+      await applyNextServerConsistency(consistency.immediate({ tags: [tags.todos.byId("1")] }), { revalidateTag });
       const action = withFlowContract(
         defineFlowContract({ invalidate: [tags.todos.list()] }),
         async () => "ok",
@@ -1705,11 +1713,7 @@ const tests = [
       );
       await action({});
 
-      assert.deepEqual(calls, [
-        'todos.list:"max"',
-        'todos.byId.1:{"expire":0}',
-        'todos.list:"hours"',
-      ]);
+      assert.deepEqual(calls, ['todos.list:"max"', 'todos.byId.1:{"expire":0}', 'todos.list:"hours"']);
     },
   },
   {
@@ -1752,9 +1756,10 @@ const tests = [
       });
       const createTodoAction = createMutationAction(
         createTodo,
-        async (input) => input.title === "taken"
-          ? actionFailure({ code: "conflict", fieldErrors: { title: ["Already exists"] } })
-          : { id: `todo-${input.title}`, title: input.title },
+        async (input) =>
+          input.title === "taken"
+            ? actionFailure({ code: "conflict", fieldErrors: { title: ["Already exists"] } })
+            : { id: `todo-${input.title}`, title: input.title },
         { updateTag: (tag) => serverTags.push(tag) },
       );
       const flow = createTodo.client(createTodoAction, {
@@ -1769,7 +1774,10 @@ const tests = [
       const result = await runFlow(flow, { title: "a" }, { events });
       assert.equal(result.status, "success");
       assert.deepEqual(serverTags, ["todos.list", "todos.byId.todo-a"]);
-      assert.deepEqual(result.invalidations.map((entry) => entry.value), serverTags);
+      assert.deepEqual(
+        result.invalidations.map((entry) => entry.value),
+        serverTags,
+      );
       assert.ok(events.getEvents().every((event) => event.flowName === "createTodo"));
 
       // An expected failure comes back as a FlowActionError and invalidates nothing.
@@ -1794,7 +1802,10 @@ const tests = [
 
       const invalid = new FormData();
       invalid.set("title", " ");
-      const error = await createTodo.parse(invalid).then(() => undefined, (caught) => caught);
+      const error = await createTodo.parse(invalid).then(
+        () => undefined,
+        (caught) => caught,
+      );
       assert.equal(isFlowFormValidationError(error), true);
       assert.deepEqual(error.fieldErrors, { title: ["Title is required"] });
 
@@ -1807,16 +1818,15 @@ const tests = [
     name: "a shared contract yields identical invalidations on the server and in client flow events",
     run: async () => {
       const contract = defineFlowContract({
-        consistency: ({ result }) => consistency.staleWhileRevalidate({
-          tags: [tags.todos.list(), tags.todos.byId(result.id)],
-        }),
+        consistency: ({ result }) =>
+          consistency.staleWhileRevalidate({
+            tags: [tags.todos.list(), tags.todos.byId(result.id)],
+          }),
       });
       const serverTags = [];
-      const serverAction = withFlowContract(
-        contract,
-        async (input) => ({ id: "todo-9", title: input.title }),
-        { revalidateTag: async (tag) => serverTags.push(tag) },
-      );
+      const serverAction = withFlowContract(contract, async (input) => ({ id: "todo-9", title: input.title }), {
+        revalidateTag: async (tag) => serverTags.push(tag),
+      });
       const events = createMutationEventStore();
       const flow = createFlow({ action: serverAction, ...contract });
       const result = await runFlow(flow, { title: "Same" }, { events });
@@ -1844,28 +1854,28 @@ const tests = [
         paths: [{ kind: "path", value: "/todos/1" }],
       });
       const summary = await applyNextServerConsistency(preset, bindings);
-      assert.deepEqual(calls, [
-        "updateTag:todos.list",
-        "revalidatePath:/todos/1",
-      ]);
+      assert.deepEqual(calls, ["updateTag:todos.list", "revalidatePath:/todos/1"]);
       assert.deepEqual(summary.updatedTags, ["todos.list"]);
       assert.deepEqual(summary.revalidatedPaths, ["/todos/1"]);
     },
   },
   {
-    name: "next/server helpers can execute stale-while-revalidate invalidations directly",
+    name: "applyNextInvalidations can execute stale-while-revalidate invalidations directly",
     run: async () => {
-      const helpers = createNextServerHelpers({
-        revalidateTag: async () => {},
-        revalidatePath: async () => {},
-      });
-      const summary = await helpers.applyInvalidations([
-        { kind: "tag", value: "todos.list" },
-        { kind: "path", value: "/todos/1" },
-      ], {
-        strategy: "stale-while-revalidate",
-        readYourOwnWrites: false,
-      });
+      const summary = await applyNextInvalidations(
+        [
+          { kind: "tag", value: "todos.list" },
+          { kind: "path", value: "/todos/1" },
+        ],
+        {
+          revalidateTag: async () => {},
+          revalidatePath: async () => {},
+        },
+        {
+          strategy: "stale-while-revalidate",
+          readYourOwnWrites: false,
+        },
+      );
       assert.equal(summary.strategy, "stale-while-revalidate");
       assert.equal(summary.readYourOwnWrites, false);
     },
@@ -1966,12 +1976,12 @@ const tests = [
       const deferredA = createDeferred();
       const deferredB = createDeferred();
       const flow = createFlow({
-        action: (async (input, context) => {
+        action: async (input, context) => {
           const deferred = context.flowId === "flow-a" ? deferredA : deferredB;
           context.signal.addEventListener("abort", () => deferred.reject(createAbortError()), { once: true });
           const result = await deferred.promise;
           return { id: result.id, title: input.title };
-        }),
+        },
         optimistic: optimistic.insert({
           target: "todos:list",
           position: "start",
@@ -1981,9 +1991,7 @@ const tests = [
           target: "todos:list",
           onSuccess: (current, result) =>
             (Array.isArray(current) ? current : []).map((todo) =>
-              String(todo.id).startsWith("temp:") && todo.title === result.title
-                ? { ...todo, id: result.id, pending: false }
-                : todo,
+              String(todo.id).startsWith("temp:") && todo.title === result.title ? { ...todo, id: result.id, pending: false } : todo,
             ),
         },
       });
@@ -2010,7 +2018,11 @@ const tests = [
           React.createElement("div", { id: "active-count" }, String(mutation.activeCount)),
           React.createElement("div", { id: "current-flow-id" }, mutation.currentFlowId ?? "none"),
           React.createElement("div", { id: "event-count" }, String(mutationEvents.length)),
-          React.createElement("div", { id: "todo-text" }, todos.map((todo) => `${todo.title}:${todo.pending ? "pending" : "done"}`).join(",")),
+          React.createElement(
+            "div",
+            { id: "todo-text" },
+            todos.map((todo) => `${todo.title}:${todo.pending ? "pending" : "done"}`).join(","),
+          ),
         );
       }
       const rendered = await renderWithRoot(Component);
@@ -2037,7 +2049,10 @@ const tests = [
         assert.equal(rendered.container.querySelector("#active-count")?.textContent, "0");
         assert.equal(rendered.container.querySelector("#hook-stage")?.textContent, "success");
         assert.equal(rendered.container.querySelector("#todo-text")?.textContent, "A:done");
-        assert.equal(events.getEvents().some((event) => event.type === "flow:cancelled" && event.flowId === "flow-b"), true);
+        assert.equal(
+          events.getEvents().some((event) => event.type === "flow:cancelled" && event.flowId === "flow-b"),
+          true,
+        );
       } finally {
         await rendered.cleanup();
       }
@@ -2083,7 +2098,10 @@ const tests = [
         });
         assert.equal(rendered.container.querySelector("#hook-stage")?.textContent, "success");
         assert.equal(rendered.container.querySelector("#event-stage")?.textContent, "success");
-        assert.equal(events.getEvents().some((event) => event.type === "flow:retrying"), true);
+        assert.equal(
+          events.getEvents().some((event) => event.type === "flow:retrying"),
+          true,
+        );
       } finally {
         await rendered.cleanup();
       }
@@ -2198,21 +2216,23 @@ const tests = [
           item: (input) => ({ id: "temp", title: input.title }),
         }),
       });
-      const result = await runFlow(flow, { title: "A" }, {
-        store,
-        events,
-        applyOptimistic: (input) => applied.push(input),
-      });
+      const result = await runFlow(
+        flow,
+        { title: "A" },
+        {
+          store,
+          events,
+          applyOptimistic: (input) => applied.push(input),
+        },
+      );
       assert.deepEqual(applied, [{ title: "A" }]);
       assert.deepEqual(store.get("todos:list"), []);
       assert.equal(result.status, "error");
       assert.equal(result.rolledBack, true);
-      assert.deepEqual(events.getEvents().map((event) => event.type), [
-        "flow:start",
-        "flow:optimistic-applied",
-        "flow:rolled-back",
-        "flow:error",
-      ]);
+      assert.deepEqual(
+        events.getEvents().map((event) => event.type),
+        ["flow:start", "flow:optimistic-applied", "flow:rolled-back", "flow:error"],
+      );
     },
   },
   {
@@ -2223,7 +2243,7 @@ const tests = [
       let setServerTodos;
       let mutation;
       const flow = createFlow({
-        action: async function createTodo(input) {
+        action: async function createTodo(_input) {
           const created = await deferred.promise;
           // Mimics Next.js applying the revalidated RSC payload inside the action's transition.
           startTransition(() => setServerTodos((current) => [created, ...current]));
@@ -2259,11 +2279,10 @@ const tests = [
           await flush();
         });
         assert.equal(rendered.container.textContent, "success|todo-1,todo-0");
-        assert.deepEqual(events.getEvents().map((event) => event.type), [
-          "flow:start",
-          "flow:optimistic-applied",
-          "flow:success",
-        ]);
+        assert.deepEqual(
+          events.getEvents().map((event) => event.type),
+          ["flow:start", "flow:optimistic-applied", "flow:success"],
+        );
       } finally {
         await rendered.cleanup();
       }
@@ -2305,7 +2324,10 @@ const tests = [
           await flush();
         });
         assert.equal(rendered.container.textContent, "rolled_back|todo-0");
-        assert.equal(events.getEvents().some((event) => event.type === "flow:rolled-back"), true);
+        assert.equal(
+          events.getEvents().some((event) => event.type === "flow:rolled-back"),
+          true,
+        );
       } finally {
         await rendered.cleanup();
       }
@@ -2404,6 +2426,25 @@ const tests = [
     },
   },
   {
+    name: "devtools timeline shows the last event of a run when two share a millisecond",
+    run: async () => {
+      const events = createMutationEventStore();
+      const at = Date.now();
+      const base = { flowName: "toggleTodo", flowId: "flow-same-ms", attempt: 1 };
+      events.emit({ ...base, type: "flow:start", timestamp: at - 700, stage: "optimistic" });
+      events.emit({ ...base, type: "flow:reconciled", timestamp: at, stage: "success" });
+      events.emit({ ...base, type: "flow:success", timestamp: at, stage: "success", durationMs: 700 });
+      const rendered = await renderWithRoot(() => React.createElement(MutationTimelinePanel, { store: events, groupByFlowId: true }));
+      try {
+        const text = rendered.container.textContent ?? "";
+        assert.equal(text.includes("duration: 700 ms"), true, text);
+        assert.equal(text.includes("duration: pending"), false, text);
+      } finally {
+        await rendered.cleanup();
+      }
+    },
+  },
+  {
     name: "event store keeps the latest events up to its limit and forwards every event to sinks",
     run: async () => {
       const received = [];
@@ -2427,7 +2468,10 @@ const tests = [
         events.emit({ type: "flow:start", flowId, flowName: "f", attempt: 1, stage: "running", timestamp: 1 });
       }
 
-      assert.deepEqual(events.getEvents().map((event) => event.flowId), ["b", "c"]);
+      assert.deepEqual(
+        events.getEvents().map((event) => event.flowId),
+        ["b", "c"],
+      );
       assert.deepEqual(received, ["a", "b", "c"]);
       assert.deepEqual(sinkErrors, ["sink down:a", "sink down:b", "sink down:c"]);
       assert.equal(notifications, 3);
@@ -2710,7 +2754,10 @@ const tests = [
       assert.equal(success.options.attributes["mutaflow.flow.name"], "createTodo");
       assert.equal(success.options.attributes["app.user"], "u1");
       assert.equal(success.options.attributes["mutaflow.target"], "todos:list");
-      assert.deepEqual(success.events.map((event) => event.name), ["flow:optimistic-applied", "flow:retrying"]);
+      assert.deepEqual(
+        success.events.map((event) => event.name),
+        ["flow:optimistic-applied", "flow:retrying"],
+      );
       assert.equal(success.events[1].attributes["mutaflow.error.message"], "flaky");
       assert.equal(success.attributes["mutaflow.status"], "success");
       assert.equal(success.attributes["mutaflow.attempts"], 2);
@@ -2756,12 +2803,10 @@ const tests = [
       controller.abort();
       await runFlow(failing, {}, { events, signal: controller.signal });
 
-      assert.deepEqual(breadcrumbs.map((crumb) => crumb.message), [
-        "deleteTodo flow:start",
-        "deleteTodo flow:error",
-        "deleteTodo flow:start",
-        "deleteTodo flow:cancelled",
-      ]);
+      assert.deepEqual(
+        breadcrumbs.map((crumb) => crumb.message),
+        ["deleteTodo flow:start", "deleteTodo flow:error", "deleteTodo flow:start", "deleteTodo flow:cancelled"],
+      );
       assert.equal(breadcrumbs[1].level, "error");
       assert.equal(breadcrumbs[1].data.error, "forbidden");
       assert.equal(breadcrumbs[3].level, "warning");
@@ -2774,11 +2819,13 @@ const tests = [
 
       const quiet = [];
       const noCapture = createMutationEventStore({
-        sinks: [createSentrySink({
-          sentry: { addBreadcrumb() {}, captureException: (error) => quiet.push(error) },
-          breadcrumbs: false,
-          captureError: false,
-        })],
+        sinks: [
+          createSentrySink({
+            sentry: { addBreadcrumb() {}, captureException: (error) => quiet.push(error) },
+            breadcrumbs: false,
+            captureError: false,
+          }),
+        ],
       });
       await runFlow(failing, {}, { events: noCapture });
       assert.equal(quiet.length, 0);
@@ -2819,14 +2866,20 @@ const tests = [
       const events = createMutationEventStore();
       const named = createFlow({
         name: "createTodo",
-        action: createServerActionAdapter(async function a(input) {
-          return input;
-        }, { name: "adapterName" }),
+        action: createServerActionAdapter(
+          async function a(input) {
+            return input;
+          },
+          { name: "adapterName" },
+        ),
       });
       const adapterNamed = createFlow({
-        action: createServerActionAdapter(async function a(input) {
-          return input;
-        }, { name: "adapterName" }),
+        action: createServerActionAdapter(
+          async function a(input) {
+            return input;
+          },
+          { name: "adapterName" },
+        ),
       });
       const functionNamed = createFlow({
         action: async function deleteTodo(input) {
@@ -2955,11 +3008,13 @@ const tests = [
         deferred = createDeferred();
         await submit("Taken");
         await act(async () => {
-          deferred.reject(new NextSafeActionError(
-            "Validation failed",
-            { validationErrors: { formErrors: ["Try again"], fieldErrors: { title: ["Title already exists"] } } },
-            "validation",
-          ));
+          deferred.reject(
+            new NextSafeActionError(
+              "Validation failed",
+              { validationErrors: { formErrors: ["Try again"], fieldErrors: { title: ["Title already exists"] } } },
+              "validation",
+            ),
+          );
           await flush();
         });
         assert.equal(output(), "invalid|rolled_back|false|todo-0|Title already exists|Try again");
@@ -3114,7 +3169,10 @@ const tests = [
       assert.deepEqual(error.fieldErrors, { title: ["Already exists"] });
       assert.deepEqual(error.toFailure(), failure);
 
-      assert.throws(() => unwrapActionResult(failure), (thrown) => isFlowActionError(thrown) && thrown.code === "conflict");
+      assert.throws(
+        () => unwrapActionResult(failure),
+        (thrown) => isFlowActionError(thrown) && thrown.code === "conflict",
+      );
       assert.deepEqual(unwrapActionResult({ id: "1" }), { id: "1" });
 
       const wrapped = withActionFailures(async (input) => {
@@ -3157,12 +3215,10 @@ const tests = [
       assert.equal(isFlowActionError(result.error), true);
       assert.deepEqual(result.error.fieldErrors, { title: ["Existing already exists"] });
       assert.deepEqual(store.get("todos:list"), [{ id: "1", title: "Existing" }]);
-      assert.deepEqual(events.getEvents().map((event) => event.type), [
-        "flow:start",
-        "flow:optimistic-applied",
-        "flow:rolled-back",
-        "flow:error",
-      ]);
+      assert.deepEqual(
+        events.getEvents().map((event) => event.type),
+        ["flow:start", "flow:optimistic-applied", "flow:rolled-back", "flow:error"],
+      );
       assert.equal(serializeMutationEvent(events.getEvents()[3]).error.code, "conflict");
     },
   },
@@ -3176,18 +3232,22 @@ const tests = [
       };
       const contract = defineFlowContract({ invalidate: [{ kind: "tag", value: "todos.list" }] });
 
-      const action = withFlowContract(contract, async (input) => {
-        if (input.mode === "return") {
-          return actionFailure({ formErrors: ["Quota reached"] });
-        }
-        if (input.mode === "throw") {
-          throw new FlowActionError({ code: "conflict", fieldErrors: { title: ["Taken"] } });
-        }
-        if (input.mode === "crash") {
-          throw new Error("db down");
-        }
-        return { id: "todo-1" };
-      }, bindings);
+      const action = withFlowContract(
+        contract,
+        async (input) => {
+          if (input.mode === "return") {
+            return actionFailure({ formErrors: ["Quota reached"] });
+          }
+          if (input.mode === "throw") {
+            throw new FlowActionError({ code: "conflict", fieldErrors: { title: ["Taken"] } });
+          }
+          if (input.mode === "crash") {
+            throw new Error("db down");
+          }
+          return { id: "todo-1" };
+        },
+        bindings,
+      );
 
       const returned = await action({ mode: "return" });
       assert.equal(isActionFailure(returned), true);
@@ -3280,6 +3340,155 @@ const tests = [
       assert.equal(captured[0].code, "conflict");
     },
   },
+  {
+    name: "useFlow: cancel without a run does nothing, and a run whose event store throws is an error the hook shows",
+    run: async () => {
+      const flow = createFlow({ name: "save", action: async () => "ok" });
+      // A hand-written event store that fails: runFlow rejects, and the hook says so.
+      const brokenEvents = {
+        emit() {
+          throw new Error("events unavailable");
+        },
+        getEvents: () => [],
+        subscribe: () => () => {},
+        clear() {},
+      };
+      let hook;
+      function Component() {
+        hook = useFlow(flow, { events: brokenEvents });
+        return React.createElement("output", null, `${hook.stage}|${hook.error?.message ?? ""}`);
+      }
+      const rendered = await renderWithRoot(Component);
+      try {
+        hook.cancel();
+        hook.cancelAll();
+        assert.equal(rendered.container.textContent, "idle|");
+
+        let rejected;
+        await act(async () => {
+          rejected = await hook.run({}).catch((error) => error);
+          await flush();
+        });
+        assert.equal(rejected.message, "events unavailable");
+        assert.equal(rendered.container.textContent, "error|events unavailable");
+      } finally {
+        await rendered.cleanup();
+      }
+    },
+  },
+  {
+    name: "useOptimisticFlow: a run that cannot start rejects, and the optimistic item goes away",
+    run: async () => {
+      const flow = createFlow({
+        name: "add",
+        action: async () => "ok",
+        optimistic: { apply: (todos, input) => [...todos, input] },
+      });
+      const brokenEvents = {
+        emit() {
+          throw new Error("events unavailable");
+        },
+        getEvents: () => [],
+        subscribe: () => () => {},
+        clear() {},
+      };
+      let mutation;
+      function Component() {
+        mutation = useOptimisticFlow(flow, [{ id: "a" }], { events: brokenEvents });
+        return React.createElement("output", null, mutation.state.map((todo) => todo.id).join(","));
+      }
+      const rendered = await renderWithRoot(Component);
+      try {
+        let rejected;
+        await act(async () => {
+          rejected = await mutation.run({ id: "b" }).catch((error) => error);
+          await flush();
+        });
+        assert.equal(rejected.message, "events unavailable");
+        assert.equal(rendered.container.textContent, "a");
+      } finally {
+        await rendered.cleanup();
+      }
+    },
+  },
+  {
+    name: "useFlowForm: needs a parse, and reads the formatted next-safe-action errors",
+    run: async () => {
+      const previousFormData = globalThis.FormData;
+      globalThis.FormData = dom.window.FormData;
+      const flow = createFlow({ name: "createTodo", action: async () => ({ id: "1" }) });
+
+      // Without parse, it says what to pass.
+      function Broken() {
+        useFlowForm(flow);
+        return null;
+      }
+      const originalError = console.error;
+      console.error = () => {};
+      try {
+        await assert.rejects(() => renderWithRoot(Broken), /pass `parse` in the options/);
+      } catch (error) {
+        // React reports a render error through the root; it may surface as an uncaught error instead.
+        assert.match(String(error?.message ?? error), /parse/);
+      } finally {
+        console.error = originalError;
+      }
+
+      let reject;
+      const failing = createFlow({
+        name: "createTodo",
+        action: () =>
+          new Promise((_, fail) => {
+            reject = fail;
+          }),
+      });
+      let form;
+      function TodoForm() {
+        form = useFlowForm(failing, { parse: (formData) => ({ title: String(formData.get("title")) }) });
+        return React.createElement(
+          "form",
+          { action: form.action },
+          React.createElement("input", { name: "title", defaultValue: "" }),
+          React.createElement(
+            "output",
+            null,
+            `${form.formState.status}|${form.fieldErrors.title?.join(";") ?? ""}|${form.formErrors.join(";")}`,
+          ),
+        );
+      }
+      const rendered = await renderWithRoot(TodoForm);
+      const output = () => rendered.container.querySelector("output").textContent;
+      async function submitAndFail(error) {
+        await act(async () => {
+          rendered.container.querySelector("input").value = "Taken";
+          rendered.container.querySelector("form").requestSubmit();
+          await flush();
+        });
+        await act(async () => {
+          reject(error);
+          await flush();
+        });
+      }
+      try {
+        // The formatted shape: { _errors, field: { _errors } }.
+        await submitAndFail(
+          new NextSafeActionError(
+            "Validation failed",
+            { validationErrors: { _errors: ["Check the form"], title: { _errors: ["Title already exists"] }, done: {} } },
+            "validation",
+          ),
+        );
+        assert.equal(output(), "invalid|Title already exists|Check the form");
+
+        // Validation errors that are not an object: an error, not a field error.
+        await submitAndFail(new NextSafeActionError("Validation failed", { validationErrors: "bad" }, "validation"));
+        assert.equal(output(), "error||");
+      } finally {
+        await rendered.cleanup();
+        globalThis.FormData = previousFormData;
+      }
+    },
+  },
 ];
 
 let failed = 0;
@@ -3299,11 +3508,3 @@ if (failed > 0) {
 } else {
   console.log(`\nAll ${tests.length} tests passed.`);
 }
-
-
-
-
-
-
-
-

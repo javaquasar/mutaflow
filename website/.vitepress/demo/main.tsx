@@ -7,6 +7,10 @@ import "./demo.css";
 
 export function mount(element: HTMLElement) {
   const root = createRoot(element);
-  root.render(<StrictMode><App /></StrictMode>);
+  root.render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
   return () => root.unmount();
 }

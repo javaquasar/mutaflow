@@ -118,9 +118,7 @@ export function conflictFailure<TInput = unknown, TCurrent = unknown>(
   init: Omit<ActionFailureInit<TInput>, "conflict" | "code"> = {},
 ): ActionFailure<TInput> {
   return normalize({
-    message: conflict.currentVersion === null
-      ? "This record no longer exists."
-      : "This record was changed by someone else.",
+    message: conflict.currentVersion === null ? "This record no longer exists." : "This record was changed by someone else.",
     ...init,
     code: "conflict",
     conflict,
@@ -128,9 +126,7 @@ export function conflictFailure<TInput = unknown, TCurrent = unknown>(
 }
 
 export function isActionFailure(value: unknown): value is ActionFailure<any> {
-  return Boolean(value)
-    && typeof value === "object"
-    && (value as { kind?: unknown }).kind === ACTION_FAILURE_KIND;
+  return Boolean(value) && typeof value === "object" && (value as { kind?: unknown }).kind === ACTION_FAILURE_KIND;
 }
 
 /**
@@ -185,9 +181,7 @@ export class FlowActionError<TInput = unknown> extends Error {
  * ```
  */
 export function getConflict<TCurrent = unknown>(error: unknown): MutationConflict<TCurrent> | undefined {
-  return error instanceof FlowActionError && error.conflict
-    ? (error.conflict as MutationConflict<TCurrent>)
-    : undefined;
+  return error instanceof FlowActionError && error.conflict ? (error.conflict as MutationConflict<TCurrent>) : undefined;
 }
 
 export function isFlowActionError(error: unknown): error is FlowActionError<any> {
@@ -196,8 +190,7 @@ export function isFlowActionError(error: unknown): error is FlowActionError<any>
 
 /**
  * Throws `FlowActionError` for a failure and returns any other value unchanged.
- *
- * @deprecated since 0.8: use isActionFailure(value) and throw new FlowActionError(value). Removed from the public API in 1.0.
+ * Internal: not exported from an entry point.
  */
 export function unwrapActionResult<T>(value: T): ActionResult<T> {
   if (isActionFailure(value)) {

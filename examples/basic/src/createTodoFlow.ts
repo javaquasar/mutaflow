@@ -1,11 +1,5 @@
 import { createFlow, defineResource, optimistic } from "mutaflow";
-import {
-  consistency,
-  createInvalidationRegistry,
-  createServerActionAdapter,
-  definePaths,
-  defineTags,
-} from "mutaflow/next";
+import { consistency, createInvalidationRegistry, createServerActionAdapter, definePaths, defineTags } from "mutaflow/next";
 
 export type CreateTodoInput = {
   title: string;
@@ -71,16 +65,11 @@ export const createTodoFlow = createFlow({
     target: todosResource,
     // `current` is Todo[]: no Array.isArray or property checks needed.
     onSuccess: (current, result) =>
-      current.map((todo) =>
-        todo.id.startsWith("temp:") ? { ...todo, id: result.id, pending: false } : todo,
-      ),
+      current.map((todo) => (todo.id.startsWith("temp:") ? { ...todo, id: result.id, pending: false } : todo)),
   },
   consistency: ({ result }) =>
     consistency.immediate({
-      tags: [
-        todoInvalidation.tags.todos.list(),
-        todoInvalidation.tags.todos.byId(result.id),
-      ],
+      tags: [todoInvalidation.tags.todos.list(), todoInvalidation.tags.todos.byId(result.id)],
       paths: [todoInvalidation.paths.todos.byId(result.id)],
     }),
   onSuccess: ({ result, meta, consistency }) => {

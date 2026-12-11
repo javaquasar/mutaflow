@@ -71,9 +71,7 @@ test("optimistic.update, remove, and replace transform array resources", () => {
     { id: "2", title: "Second", completed: true },
   ]);
 
-  assert.deepEqual(remove.apply?.(items, { id: "1" }), [
-    { id: "2", title: "Second", completed: false },
-  ]);
+  assert.deepEqual(remove.apply?.(items, { id: "1" }), [{ id: "2", title: "Second", completed: false }]);
 
   assert.deepEqual(replace.apply?.(items, { id: "1", title: "Updated" }), [
     { id: "1", title: "Updated", completed: true },
@@ -81,36 +79,65 @@ test("optimistic.update, remove, and replace transform array resources", () => {
   ]);
 });
 
-test("onSuccess and onError get the run's full context, like afterSuccess and afterError", async () => {
+test("onSuccess and onError get the run's full context", async () => {
   const seen = [];
   const ok = createFlow({
     name: "hooksOk",
     action: async (input) => ({ id: input.id }),
     meta: { source: "test" },
-    onSuccess: (ctx) => seen.push(["onSuccess", ctx]),
-    afterSuccess: (ctx) => seen.push(["afterSuccess", ctx]),
+    onSuccess: (ctx) => seen.push(ctx),
   });
   await runFlow(ok, { id: "a" });
 
   const failing = createFlow({
     name: "hooksFail",
-    action: async () => { throw new Error("nope"); },
-    onError: (ctx) => seen.push(["onError", ctx]),
-    afterError: (ctx) => seen.push(["afterError", ctx]),
+    action: async () => {
+      throw new Error("nope");
+    },
+    onError: (ctx) => seen.push(ctx),
   });
   const failed = await runFlow(failing, { id: "b" });
   assert.equal(failed.status, "error");
 
-  const [onSuccess, afterSuccess, onError, afterError] = seen;
-  assert.equal(onSuccess[0], "onSuccess");
-  assert.deepEqual(onSuccess[1].result, { id: "a" });
-  assert.equal(typeof onSuccess[1].flowId, "string");
-  assert.equal(onSuccess[1].attempt, 1);
-  assert.ok(Array.isArray(onSuccess[1].invalidations));
-  assert.equal(afterSuccess[1], onSuccess[1]);
-  assert.equal(onError[0], "onError");
-  assert.equal(onError[1].error.message, "nope");
-  assert.equal(onError[1].cancelled, false);
-  assert.deepEqual(onError[1].input, { id: "b" });
-  assert.equal(afterError[1], onError[1]);
+  const [onSuccess, onError] = seen;
+  assert.deepEqual(onSuccess.result, { id: "a" });
+  assert.equal(typeof onSuccess.flowId, "string");
+  assert.equal(onSuccess.attempt, 1);
+  assert.equal(onSuccess.meta.source, "test");
+  assert.ok(Array.isArray(onSuccess.invalidations));
+  assert.equal(onError.error.message, "nope");
+  assert.equal(onError.cancelled, false);
+  assert.deepEqual(onError.input, { id: "b" });
+});
+
+test("a queued run starts after the run before it is confirmed, so it reads the new version", async () => {
+  const { createResourceStore, defineResource } = await import("../packages/mutaflow/dist/index.js");
+  const key = defineResource("todos");
+  let server = { id: "1", done: false, version: 1 };
+  const store = createResourceStore({ [key]: [{ ...server }] });
+  const sent = [];
+  const flow = createFlow({
+    name: "toggleQueued",
+    concurrency: { mode: "queue", key: (input) => input.id },
+    action: async (input) => {
+      sent.push(store.getConfirmed(key).find((todo) => todo.id === input.id).version);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      server = { ...server, done: input.done, version: server.version + 1 };
+      return { ...server };
+    },
+    optimistic: {
+      target: key,
+      apply: (todos, input) => todos.map((todo) => (todo.id === input.id ? { ...todo, done: input.done } : todo)),
+      onSuccess: (todos, result) => todos.map((todo) => (todo.id === result.id ? result : todo)),
+    },
+  });
+
+  const results = await Promise.all([true, false, true].map((done) => runFlow(flow, { id: "1", done }, { store })));
+
+  assert.deepEqual(
+    results.map((result) => result.status),
+    ["success", "success", "success"],
+  );
+  assert.deepEqual(sent, [1, 2, 3]);
+  assert.deepEqual(store.getConfirmed(key), [{ id: "1", done: true, version: 4 }]);
 });

@@ -11,9 +11,8 @@ Where Mutaflow goes next. Everything this page planned up to 0.7 has shipped (se
 - **Stabilize `defineMutation`.** It has been experimental since 0.3 and has had no breaking change since 0.4 (three minor releases). It and `Mutation` become stable, together with `createMutationAction` and `createMutationHandler`, which take it.
 - **Review the public API** ([API-REVIEW-1.0.md](API-REVIEW-1.0.md), all eight proposals accepted and done): internals exported by accident, two names for one thing, options that only mutaflow's own modules pass. Each accepted change is a deprecation in 0.8 (`@deprecated since 0.8: use ...`, checked by `npm run api:check`), so apps get one release to move, and a removal in 1.0.
 - **Node.js 24 or later** (`engines.node`): the active LTS line. Node 20 reached its end of life in April 2026, and Node 22 gets only maintenance fixes. After 1.0, raising the minimum Node version takes a major release.
-- **Migration guide** ([Migrating to 1.0](migration/to-1.0.md)) listing every deprecation and what replaces it.
 
-### 1.0.0-rc
+### 1.0.0-rc (1.0.0-rc.0 released)
 
 - Published under the `next` dist-tag, with the deprecated APIs removed.
 - Tried in real apps (the examples, and apps of early users) for a few weeks; 1.0.0 follows when nothing in the stable API needs to change.
@@ -36,6 +35,6 @@ Where Mutaflow goes next. Everything this page planned up to 0.7 has shipped (se
 | 0.5 | Redis idempotency store, public API reports checked in CI |
 | 0.6 | Offline outbox, tab sync, conflicts and three-way merge, optimistic layers, temporary ids, coalescing and batching, server guards, sagas, realtime invalidation over SSE, fault injection, record and replay, cache coverage, the ESLint plugin, the documentation site and its live demo |
 | 0.7 | Queued changes stay on screen, TanStack Query and SWR stores, Postgres stores, realtime on serverless hosts, React Native, the devtools overlay, recipes and migration guides, stability tiers, deprecations and protocol version 1, bundle budgets |
-| 0.8 | `defineMutation` stable, the API review for 1.0 (deprecations listed in [Migrating to 1.0](migration/to-1.0.md)), Node.js 24 |
+| 0.8 | `defineMutation` stable, the API review for 1.0, Node.js 24 |
 
 The [changelog](../CHANGELOG.md) has the details of each release.

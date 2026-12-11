@@ -20,9 +20,7 @@ export default async function Page() {
           boxShadow: "0 24px 60px rgba(18, 43, 70, 0.08)",
         }}
       >
-        <span style={{ fontSize: 12, letterSpacing: 1.4, textTransform: "uppercase", color: "#145da0" }}>
-          Next App Router Example
-        </span>
+        <span style={{ fontSize: 12, letterSpacing: 1.4, textTransform: "uppercase", color: "#145da0" }}>Next App Router Example</span>
         <h1 style={{ margin: 0, fontSize: 40 }}>Mutaflow with real server actions and a devtools panel</h1>
         <p style={{ margin: 0, color: "#425466", maxWidth: 760 }}>
           This example shows a real App Router page using a server action, optimistic updates through React <code>useOptimistic</code>,
@@ -32,7 +30,8 @@ export default async function Page() {
           <Link href="/pay/demo-order">Payment example</Link>: one charge per order, whatever the clicks and the network do.
         </p>
         <p style={{ margin: 0 }}>
-          <Link href="/notes/demo-note">Note editor</Link>: edits that survive going offline, show in every tab, and ask what to keep on a conflict.
+          <Link href="/notes/demo-note">Note editor</Link>: edits that survive going offline, show in every tab, and ask what to keep on a
+          conflict.
         </p>
       </section>
 

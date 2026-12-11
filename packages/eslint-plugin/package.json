@@ -1,6 +1,6 @@
 {
   "name": "@mutaflow/eslint-plugin",
-  "version": "0.8.0",
+  "version": "1.0.0-rc.0",
   "description": "ESLint rules for Mutaflow: contracts on server actions, idempotent writes, registry tags and stable flow names",
   "license": "MIT",
   "repository": {
@@ -34,6 +34,7 @@
   },
   "files": [
     "dist",
+    "src",
     "README.md",
     "LICENSE"
   ],
@@ -42,9 +43,9 @@
     "prebuild": "npm run clean",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm run build && node ../../scripts/check-release.mjs"
   },
   "peerDependencies": {
-    "eslint": ">=9"
+    "eslint": "^9.0.0 || ^10.0.0"
   }
 }

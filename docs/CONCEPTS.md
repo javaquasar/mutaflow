@@ -60,7 +60,7 @@ Mutaflow can keep optimistic state in one of two places.
 
 Resource store keys are strings. Declare them with `defineResource` to give them a value type:
 
-```ts
+```ts nocheck
 export const todosResource = defineResource<Todo[]>("todos:list");
 
 store.get(todosResource);                  // Todo[] | undefined
@@ -296,6 +296,7 @@ Next.js already sends the Server Actions of a page one at a time, in order. They
 - The optimistic update is shown at once; only the server call waits for its turn.
 - A Server Action cannot be stopped once it was sent, so no mode aborts a call in flight.
 - A skipped run ends as `cancelled` with a `MutationSkippedError` (`reason` is `"busy"` or `"superseded"`), and its optimistic update is rolled back. `isMutationSkippedError(result.error)` tells it apart from a cancellation by the user.
+- Cancelling a run whose action was already called aborts the `signal` the action got (`context.signal`). An action that stops on it, such as a `fetch` with that signal, ends the run as `cancelled` and rolls back its update. A Server Action cannot be stopped once sent: the run waits for its answer and ends with it, so a change the server made stays on screen.
 - Runs are scheduled per flow across all components, and runs with different keys never wait for each other.
 - `defineMutation(...).client(action, { concurrency })` takes the same option.
 - `useFlowForm` submissions of one form are already queued by React's `useActionState`; `concurrency` coordinates runs across forms and components.

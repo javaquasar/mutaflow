@@ -197,7 +197,14 @@ test("flush({ force: true }) sends entries waiting for their next attempt, not t
 
   await runFlow(flow, { title: "x" }, { outbox });
   // A run in its undo window, recorded by another page that was closed.
-  await outbox.begin({ mutationId: "m-held", flowName: "held", flowId: "f-held", input: {}, notBefore: Date.now() + 60_000, createdAt: Date.now() });
+  await outbox.begin({
+    mutationId: "m-held",
+    flowName: "held",
+    flowId: "f-held",
+    input: {},
+    notBefore: Date.now() + 60_000,
+    createdAt: Date.now(),
+  });
   server.online = true;
 
   assert.equal((await outbox.flush()).waiting, 2);
@@ -246,8 +253,14 @@ test("entries older than maxAgeMs are dropped, not sent", async () => {
 test("entries of flows the outbox does not know wait instead of failing", async () => {
   const storage = createMemoryOutboxStorage();
   storage.put({
-    mutationId: "m-1", flowName: "renamedLater", flowId: "f", input: {},
-    createdAt: Date.now(), notBefore: 0, nextAttemptAt: 0, attempts: 1,
+    mutationId: "m-1",
+    flowName: "renamedLater",
+    flowId: "f",
+    input: {},
+    createdAt: Date.now(),
+    notBefore: 0,
+    nextAttemptAt: 0,
+    attempts: 1,
   });
   const outbox = createMutationOutbox({ storage, flows: [] });
 
@@ -284,8 +297,14 @@ test("two tabs sharing the storage send each entry from one tab only", async () 
   const flow = createFlow({ name: "save", action: server.action });
   for (const id of ["m-1", "m-2"]) {
     storage.put({
-      mutationId: id, flowName: "save", flowId: id, input: { title: id },
-      createdAt: Date.now(), notBefore: 0, nextAttemptAt: 0, attempts: 1,
+      mutationId: id,
+      flowName: "save",
+      flowId: id,
+      input: { title: id },
+      createdAt: Date.now(),
+      notBefore: 0,
+      nextAttemptAt: 0,
+      attempts: 1,
     });
   }
   // Two outboxes over one storage and the real Web Locks of this process: two tabs.
@@ -302,10 +321,15 @@ test("two tabs sharing the storage send each entry from one tab only", async () 
 test("with idempotency on the server, a lost response and a flush apply the mutation once", async () => {
   let handlerRuns = 0;
   let loseResponse = true;
-  const serverAction = withFlowContract({}, async (input) => {
-    handlerRuns += 1;
-    return { id: `note-${handlerRuns}`, title: input.title };
-  }, {}, { name: "createNote", idempotency: { store: createMemoryIdempotencyStore() } });
+  const serverAction = withFlowContract(
+    {},
+    async (input) => {
+      handlerRuns += 1;
+      return { id: `note-${handlerRuns}`, title: input.title };
+    },
+    {},
+    { name: "createNote", idempotency: { store: createMemoryIdempotencyStore() } },
+  );
   const flow = createFlow({
     name: "createNote",
     action: async (input, context) => {
@@ -346,9 +370,20 @@ test("the outbox notifies subscribers when entries change", async () => {
 
 test("a storage that cannot record the run fails it before the action is called", async () => {
   let called = false;
-  const flow = createFlow({ name: "save", action: async () => { called = true; } });
+  const flow = createFlow({
+    name: "save",
+    action: async () => {
+      called = true;
+    },
+  });
   const outbox = createMutationOutbox({
-    storage: { list: () => [], put: () => { throw new Error("QuotaExceededError"); }, delete: () => {} },
+    storage: {
+      list: () => [],
+      put: () => {
+        throw new Error("QuotaExceededError");
+      },
+      delete: () => {},
+    },
     flows: [flow],
   });
 
@@ -363,8 +398,14 @@ test("IndexedDB storage keeps entries by structured clone and shares them betwee
   const indexedDB = new IDBFactory();
   const first = createIndexedDbOutboxStorage({ indexedDB, database: "outbox-test" });
   const entry = {
-    mutationId: "m-1", flowName: "save", flowId: "f", input: { due: new Date("2026-12-24T00:00:00Z"), tags: new Set(["a"]) },
-    createdAt: 1, notBefore: 0, nextAttemptAt: 0, attempts: 0,
+    mutationId: "m-1",
+    flowName: "save",
+    flowId: "f",
+    input: { due: new Date("2026-12-24T00:00:00Z"), tags: new Set(["a"]) },
+    createdAt: 1,
+    notBefore: 0,
+    nextAttemptAt: 0,
+    attempts: 0,
   };
 
   await first.put(entry);
@@ -386,7 +427,16 @@ test("localStorage storage keeps entries as JSON and ignores damaged data", asyn
   const data = new Map();
   const storage = { getItem: (key) => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) };
   const outboxStorage = createLocalStorageOutboxStorage({ storage, key: "outbox" });
-  const entry = { mutationId: "m-1", flowName: "save", flowId: "f", input: { title: "x" }, createdAt: 1, notBefore: 0, nextAttemptAt: 0, attempts: 0 };
+  const entry = {
+    mutationId: "m-1",
+    flowName: "save",
+    flowId: "f",
+    input: { title: "x" },
+    createdAt: 1,
+    notBefore: 0,
+    nextAttemptAt: 0,
+    attempts: 0,
+  };
 
   outboxStorage.put(entry);
   outboxStorage.put({ ...entry, attempts: 1 });

@@ -26,3 +26,11 @@ onBeforeUnmount(() => unmount?.());
     <div ref="element" data-testid="mutaflow-demo"></div>
   </div>
 </template>
+
+<style scoped>
+/* Holds the demo's place while React loads, so the text under it does not
+   jump down when it appears (a layout shift of 0.24 on a desktop). */
+[data-testid="mutaflow-demo"]:empty {
+  min-height: 1150px;
+}
+</style>

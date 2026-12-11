@@ -61,12 +61,19 @@ jobs:
       - run: npm run build
         working-directory: website
 
+      # VitePress fails on links to pages that do not exist; this also checks
+      # the links to headings, and the images.
+      - name: Check the links
+        run: npm run check:links
+        working-directory: website
+
       - name: Install the Playwright browser
         run: npx playwright install --with-deps chromium
         working-directory: website
 
-      # Drives the live demo (/demo) of the built site in a browser.
-      - name: Test the live demo
+      # Drives the live demo (/demo) of the built site in a browser, and checks
+      # every page with axe and at the width of a phone.
+      - name: Test the live demo, accessibility and phones
         run: npm run test:demo
         working-directory: website
 

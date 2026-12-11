@@ -5,12 +5,7 @@ import type { MutationEvent, MutationEventSink } from "./types.js";
  * depend on it. A real `Tracer` from `trace.getTracer(...)` fits `OtelTracerLike`.
  */
 export type OtelAttributeValue =
-  | string
-  | number
-  | boolean
-  | Array<string | null | undefined>
-  | Array<number | null | undefined>
-  | Array<boolean | null | undefined>;
+  string | number | boolean | Array<string | null | undefined> | Array<number | null | undefined> | Array<boolean | null | undefined>;
 
 export type OtelAttributes = { [key: string]: OtelAttributeValue | undefined };
 
@@ -43,11 +38,7 @@ export interface OtelTracerLike {
    * Optional. When present, server spans use it, so spans started inside the
    * action (database calls, fetches) become children of the mutation span.
    */
-  startActiveSpan?<F extends (span: OtelSpanLike) => unknown>(
-    name: string,
-    options: OtelSpanOptions,
-    fn: F,
-  ): ReturnType<F>;
+  startActiveSpan?<F extends (span: OtelSpanLike) => unknown>(name: string, options: OtelSpanOptions, fn: F): ReturnType<F>;
 }
 
 /** `trace` from `@opentelemetry/api`: only the two functions used here. */
@@ -170,12 +161,16 @@ export function createOpenTelemetrySink(options: OpenTelemetrySinkOptions): Muta
 
     if (!isTerminal(event)) {
       if (event.type !== "flow:start") {
-        span.addEvent(event.type, compact({
-          "mutaflow.attempt": event.attempt,
-          "mutaflow.stage": event.stage,
-          "mutaflow.target": event.target,
-          "mutaflow.error.message": errorMessage(event.error),
-        }), event.timestamp);
+        span.addEvent(
+          event.type,
+          compact({
+            "mutaflow.attempt": event.attempt,
+            "mutaflow.stage": event.stage,
+            "mutaflow.target": event.target,
+            "mutaflow.error.message": errorMessage(event.error),
+          }),
+          event.timestamp,
+        );
       }
 
       return;
@@ -183,19 +178,21 @@ export function createOpenTelemetrySink(options: OpenTelemetrySinkOptions): Muta
 
     spans.delete(event.flowId);
 
-    span.setAttributes(compact({
-      "mutaflow.status": event.type === "flow:success" ? "success" : event.type === "flow:error" ? "error" : "cancelled",
-      "mutaflow.stage": event.stage,
-      "mutaflow.attempts": event.attempt,
-      "mutaflow.duration_ms": event.durationMs,
-      "mutaflow.invalidations": event.invalidations?.map((entry) => `${entry.kind}:${entry.value}`),
-      "mutaflow.consistency": event.consistency?.strategy,
-      "mutaflow.redirect_to": event.redirectTo,
-    }));
+    span.setAttributes(
+      compact({
+        "mutaflow.status": event.type === "flow:success" ? "success" : event.type === "flow:error" ? "error" : "cancelled",
+        "mutaflow.stage": event.stage,
+        "mutaflow.attempts": event.attempt,
+        "mutaflow.duration_ms": event.durationMs,
+        "mutaflow.invalidations": event.invalidations?.map((entry) => `${entry.kind}:${entry.value}`),
+        "mutaflow.consistency": event.consistency?.strategy,
+        "mutaflow.redirect_to": event.redirectTo,
+      }),
+    );
 
     if (event.type === "flow:error") {
       const message = errorMessage(event.error);
-      span.recordException(event.error instanceof Error ? event.error : message ?? "Unknown error", event.timestamp);
+      span.recordException(event.error instanceof Error ? event.error : (message ?? "Unknown error"), event.timestamp);
       span.setStatus({ code: STATUS_ERROR, ...(message ? { message } : {}) });
     }
 

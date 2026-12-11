@@ -3,14 +3,9 @@
 [![CI](https://github.com/javaquasar/mutaflow/actions/workflows/ci.yml/badge.svg)](https://github.com/javaquasar/mutaflow/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-Mutation orchestration for Next.js Server Actions.
+**Mutations that survive real users.** Optimistic UI, retries, conflicts, offline queues and cache invalidation for React and Next.js, declared once per mutation and tested like code.
 
-Mutaflow helps with the layer after an action already exists:
-- optimistic UI
-- rollback and reconcile
-- invalidation and consistency
-- mutation lifecycle hooks and middleware
-- Next cache integration
+You describe a mutation once: its input, its optimistic update, how concurrent runs behave, what may be retried and which caches it refreshes. The server action and the client both use that definition, devtools show every run, and tests can replay it. It works with Server Actions, next-safe-action, React Router 7, TanStack Start and React Native. [Why Mutaflow](#why-mutaflow) · [Documentation](https://javaquasar.github.io/mutaflow/) · [Live demo](https://javaquasar.github.io/mutaflow/demo)
 
 ## Install
 
@@ -18,9 +13,17 @@ Mutaflow helps with the layer after an action already exists:
 npm install mutaflow
 ```
 
-On the server it needs Node.js 24 or later. In the browser and in React Native it needs nothing beyond what React 19 needs.
+On the server it needs Node.js 24 or later, or an edge runtime: the server entry points (`mutaflow/next/server`, `http`, `realtime`, `redis`, `saga`) use only web APIs, and CI runs them in Cloudflare's workerd and Vercel's Edge Runtime. In the browser and in React Native it needs nothing beyond what React 19 needs.
 
 ## Quick Start
+
+A Next.js page that creates posts. `Post` and `CreatePostInput` are your types, and `db` is your data layer:
+
+```ts
+// lib/posts.ts
+export type Post = { id: string; title: string; pending?: boolean };
+export type CreatePostInput = { title: string };
+```
 
 Declare the cache effects of a mutation once, in a module shared by the server and the client:
 
@@ -28,6 +31,7 @@ Declare the cache effects of a mutation once, in a module shared by the server a
 // lib/post-contract.ts (no "use client" / "use server")
 import { defineFlowContract } from "mutaflow";
 import { consistency, tags, paths } from "mutaflow/next";
+import type { CreatePostInput, Post } from "./posts";
 
 export const createPostContract = defineFlowContract<CreatePostInput, Post>({
   consistency: ({ result }) =>
@@ -45,6 +49,9 @@ The server action applies the contract after it succeeds. `updateTag` exists fro
 "use server";
 import { revalidatePath, revalidateTag, updateTag } from "next/cache";
 import { withFlowContract } from "mutaflow/next/server";
+import { db } from "@/lib/db";
+import { createPostContract } from "@/lib/post-contract";
+import type { CreatePostInput } from "@/lib/posts";
 
 export const createPost = withFlowContract(
   createPostContract,
@@ -60,23 +67,49 @@ The client flow uses the same contract, so its events and devtools report exactl
 "use client";
 import { createFlow, optimistic } from "mutaflow";
 import { createServerActionAdapter } from "mutaflow/next";
+import { createPost } from "@/app/actions";
+import { createPostContract } from "./post-contract";
+import type { CreatePostInput, Post } from "./posts";
 
 export const createPostFlow = createFlow({
   name: "createPost",
   action: createServerActionAdapter(createPost),
   ...createPostContract,
-  optimistic: optimistic.insert({
+  optimistic: optimistic.insert<CreatePostInput, Post>({
     target: "posts:list",
     item: (input) => ({ id: `temp:${input.title}`, title: input.title, pending: true }),
   }),
 });
 ```
 
-Render it with `useOptimisticFlow`. The optimistic item is layered on top of the data from your Server Component and replaced by the real post when the revalidated data arrives; there is no client store to hydrate:
+The page caches the posts under the tag the contract invalidates, so after the action it reads them again, with the new post. This is `cacheComponents`, on in new Next.js 16 apps; without it, `unstable_cache(() => db.posts.list(), ["posts"], { tags: cacheTags(tags.posts.list()) })` does the same:
 
 ```tsx
+// app/posts/page.tsx
+import { cacheTag } from "next/cache";
+import { cacheTags, tags } from "mutaflow/next";
+import { db } from "@/lib/db";
+import { Posts } from "./posts-list";
+
+async function listPosts() {
+  "use cache";
+  cacheTag(...cacheTags(tags.posts.list()));
+  return db.posts.list();
+}
+
+export default async function PostsPage() {
+  return <Posts posts={await listPosts()} />;
+}
+```
+
+Render them with `useOptimisticFlow`. The optimistic item is layered on top of the data from the page and replaced by the real post when the revalidated data arrives; there is no client store to hydrate:
+
+```tsx
+// app/posts/posts-list.tsx
 "use client";
 import { useOptimisticFlow } from "mutaflow/react";
+import { createPostFlow } from "@/lib/flows";
+import type { Post } from "@/lib/posts";
 
 export function Posts({ posts }: { posts: Post[] }) {
   const createPost = useOptimisticFlow(createPostFlow, posts);
@@ -86,7 +119,13 @@ export function Posts({ posts }: { posts: Post[] }) {
       <button disabled={createPost.pending} onClick={() => createPost.run({ title: "Hello" })}>
         New post
       </button>
-      {createPost.state.map((post) => <PostRow key={post.id} post={post} />)}
+      <ul>
+        {createPost.state.map((post) => (
+          <li key={post.id} style={{ opacity: post.pending ? 0.5 : 1 }}>
+            {post.title}
+          </li>
+        ))}
+      </ul>
     </>
   );
 }
@@ -160,6 +199,7 @@ export const toggleTodoFlow = createFlow({
 - The optimistic update is shown at once; only the server call waits for its turn.
 - A Server Action cannot be stopped once it was sent, so no mode aborts a call in flight.
 - A skipped run ends as `cancelled` with a `MutationSkippedError` (`reason` is `"busy"` or `"superseded"`), and its optimistic update is rolled back. `isMutationSkippedError(result.error)` tells it apart from a cancellation by the user.
+- Cancelling a run whose action was already called aborts the `signal` the action got (`context.signal`). An action that stops on it, such as a `fetch` with that signal, ends the run as `cancelled` and rolls back its update. A Server Action cannot be stopped once sent: the run waits for its answer and ends with it, so a change the server made stays on screen.
 - Runs are scheduled per flow across all components, and runs with different keys never wait for each other.
 - `defineMutation(...).client(action, { concurrency })` takes the same option.
 - `useFlowForm` submissions of one form are already queued by React's `useActionState`; `concurrency` coordinates runs across forms and components.
@@ -168,7 +208,7 @@ export const toggleTodoFlow = createFlow({
 
 Four quick clicks on a checkbox: Next.js would send four calls, one after another. With `latest` per todo, only the call in flight and the newest click reach the server, and the end state is the last click. Other todos do not wait. This is the toggle in [`examples/next-app`](https://github.com/javaquasar/mutaflow/tree/main/examples/next-app); its end-to-end test clicks four times and counts two calls:
 
-```ts
+```tsx
 // lib/flows.ts
 export const toggleTodoFlow = toggleTodo.client(toggleTodoAction, {
   concurrency: { mode: "latest", key: (input) => input.id },
@@ -272,6 +312,10 @@ What the server does with a call that has a mutation id:
 | still running (a retry arrived first) | waits up to `waitMs` (10 s) for the result, then returns `actionFailure` with code `"mutation_in_progress"` |
 | stored with another input | `actionFailure` with code `"idempotency_key_reused"` |
 
+- When the store fails:
+  - **Down when the call comes in:** the call throws and the handler does not run.
+  - **Fails after the handler ran:** the caller gets the handler's answer all the same, and the store error is logged. The change was made, and an error would make the client roll it back and retry.
+  - **The id while the handler runs:** it is claimed for `pendingTtlMs` (5 minutes), not `ttlMs`. If the server dies mid-call, or the result could not be stored, retries get `"mutation_in_progress"` until then, and the next one runs the handler again. Keep it longer than your slowest call.
 - A new run (a new click or submit) has a new id; only the attempts of one run share it. Pass `mutationId` to `runFlow` to choose it.
 - Calls without an id (a plain `action(input)`) run as before.
 - `createMemoryIdempotencyStore()` is for development, tests and a single server. With several instances, use the Redis store below, or implement `IdempotencyStore` (`claim`, `get`, `complete`, `release`) over a table; `claim` must be atomic. Check your own store with `idempotencyStoreConformance` from `@mutaflow/testkit`.
@@ -504,7 +548,7 @@ export const deleteTodoAction = createMutationAction(deleteTodo, (input) => db.d
 - Order: the rate limit first, on the raw input; then validation; then `authorize`, the precondition and the handler, on the validated input.
 - A call over the limit is answered with code `"rate_limited"` and `retryAfterMs`; the flow fails without retrying, and `error.retryAfterMs` says when to try again. Over HTTP it is a 429 with `Retry-After`, and `"forbidden"` is a 403.
 - Audit entries: `{ action, mutationId, outcome, code, at, durationMs, traceparent, input }`, where `outcome` is `success`, `replayed` (a retry answered from the idempotency store), `failure` (with its `code`, also `forbidden` and `rate_limited`) or `error` (the handler threw). A `write` that throws is logged and does not change the answer.
-- Limiters: `createMemoryRateLimiter()` for tests and one server, `createRedisRateLimiter(client)` from `mutaflow/redis` (one atomic script per call), or your own `RateLimiter` (`hit(key, limit, windowMs)`).
+- Limiters: `createMemoryRateLimiter()` for tests and one server, `createRedisRateLimiter(client)` from `mutaflow/redis` (one atomic script per call), or your own `RateLimiter` (`hit(key, limit, windowMs)`). A limiter that throws (Redis down) makes the call throw, and the handler does not run.
 
 ## Multi-step Mutations (Sagas)
 
@@ -622,18 +666,28 @@ export function LiveRefresh() {
 import Redis from "ioredis";
 import { createRedisInvalidationTransport } from "mutaflow/redis";
 
-const redis = new Redis(process.env.REDIS_URL);
-const subscriber = new Redis(process.env.REDIS_URL);
+const redis = new Redis(process.env.REDIS_URL!);
+const subscriber = new Redis(process.env.REDIS_URL!);
 
 export const hub = createInvalidationHub({
-  transport: createRedisInvalidationTransport(redis, (channel, listener) => {
+  transport: createRedisInvalidationTransport(redis, (channel, listener, onGap) => {
     const onMessage = (from: string, text: string) => { if (from === channel) listener(text); };
-    subscriber.on("message", onMessage);
-    void subscriber.subscribe(channel);
-    return () => { subscriber.off("message", onMessage); void subscriber.unsubscribe(channel); };
+    // Redis keeps nothing for a connection that is down: after a reconnect, browsers refresh.
+    let dropped = false;
+    const onClose = () => { dropped = true; };
+    const onReady = () => { if (dropped) { dropped = false; onGap(); } };
+    subscriber.on("message", onMessage).on("close", onClose).on("ready", onReady);
+    subscriber.subscribe(channel).catch(() => {});
+    return () => {
+      subscriber.off("message", onMessage).off("close", onClose).off("ready", onReady);
+      subscriber.unsubscribe(channel).catch(() => {});
+    };
   }),
 });
 ```
+
+- Messages published while the subscriber's connection is down are lost: Redis pub/sub keeps nothing. Call `onGap` once it is back, and the hub sends browsers a `reset` (refresh everything). `RedisSubscribe` shows the same for node-redis.
+- Catch the promises of `subscribe` and `unsubscribe`. One that rejects while Redis is down, unhandled, stops the Node process.
 
 Or without Redis, with Postgres LISTEN/NOTIFY: `createPostgresInvalidationTransport(pool, connect)` from `mutaflow/postgres`, where `connect` opens a `pg.Client`. When that connection drops, the transport opens a new one, and the hub sends browsers a `reset`, since messages sent meanwhile are lost. A message over NOTIFY's 8000-byte limit is sent in parts, each with some of its invalidations.
 
@@ -699,7 +753,7 @@ export const payFlow = pay.client(payAction, {
 
 - With `"drop"`, a payment in flight in one tab skips a click in another (`MutationSkippedError` with reason `"busy"`). With `"queue"` and `"latest"`, tabs take turns.
 - Runs of other tabs have `origin` set to that tab's id. They are added to the log without going through this tab's sinks, so OpenTelemetry and Sentry see each run once.
-- A new tab learns the runs in flight in the others. When a tab is closed, the others end its runs in flight as cancelled.
+- A new tab learns the runs in flight in the others. When a tab is closed, the others end its runs in flight as cancelled (`TabClosedError`). Each tab holds a Web Lock while it is open, and the browser lets it go however the tab ends, so this also happens when a tab crashes or the browser discards it and it never said goodbye.
 - Inputs and results are sent to the other tabs of the same origin, as they are kept in each tab's log.
 
 ## Conflicts
@@ -826,6 +880,7 @@ Offline, 5xx and lost answers fail with `InjectedFaultError` (retried, and queue
 ```ts
 // app/routes/api.todos.rename.ts (React Router 7)
 import { createMutationHandler } from "mutaflow/http";
+import type { Route } from "./+types/api.todos.rename";
 
 const handle = createMutationHandler(renameTodo, (input) => db.renameTodo(input), {
   idempotency: { store },
@@ -870,6 +925,8 @@ const toggleTodo = useFlow(toggleTodoFlow, { store, events });
 
 ```tsx
 // SWR
+import { useEffect } from "react";
+import useSWR, { SWRConfig, useSWRConfig } from "swr";
 import { createSwrStore, revalidateOnSuccess, useSwrStore } from "mutaflow/swr";
 
 const store = createSwrStore();
@@ -881,6 +938,7 @@ function Todos() {
   useEffect(() => revalidateOnSuccess(events, mutate), [mutate]);
   const { data } = useSWR<Todo[]>("/api/todos", fetchTodos);
   const toggleTodo = useFlow(toggleTodoFlow, { store, events }); // optimistic.target: "/api/todos"
+  return <TodoList todos={data ?? []} onToggle={toggleTodo.run} />;
 }
 ```
 
@@ -895,30 +953,38 @@ The packages are ESM with `sideEffects: false`, and each feature is its own modu
 <!-- size-table:start (npm run size -- --readme) -->
 | Import | gzip |
 |---|---|
-| `createFlow`, `runFlow` | 5.7 kB |
-| `useFlow`, `createResourceStore`, `useResource` | 6.9 kB |
-| `useOptimisticFlow` | 6.5 kB |
-| `defineMutation`, `createServerActionAdapter` (`mutaflow/next`) | 1.6 kB |
-| `createMutationOutbox`, IndexedDB storage | 7.4 kB |
-| `createQueryCacheStore` (`mutaflow/query`) | 1.4 kB |
+| `createFlow`, `runFlow` | 5.9 kB |
+| `useFlow`, `createResourceStore`, `useResource` | 7.1 kB |
+| `useOptimisticFlow` | 6.6 kB |
+| `defineMutation`, `createServerActionAdapter` (`mutaflow/next`) | 1.7 kB |
+| `createMutationOutbox`, IndexedDB storage | 7.5 kB |
+| `createQueryCacheStore` (`mutaflow/query`) | 1.5 kB |
 | `MutaflowDevtools` overlay (`@mutaflow/devtools`) | 6.5 kB |
-| everything in `mutaflow` | 10.2 kB |
+| everything in `mutaflow` | 10.3 kB |
 <!-- size-table:end -->
 
 The table is generated (`npm run size -- --readme`), and CI fails when it is out of date. CI also fails when an import grows past its budget (`scripts/bundle-budget.json`), or pulls in a module it does not import, such as record and replay or three-way merge, with esbuild or with Rollup. Run `npm run size` to see the numbers.
 
 ## Why Mutaflow
 
-Mutaflow is aimed at teams that like Server Actions but do not want mutation logic to dissolve into ad hoc glue code.
+Calling a Server Action takes one line. The rest of the work starts when users click twice, lose the connection halfway through a save, edit in two tabs, or change a record a colleague just changed. Mutaflow handles that part.
 
-It gives one place to describe:
-- optimistic apply
-- rollback
-- reconcile
-- invalidation
-- consistency policy
-- retries and cancellation
-- lifecycle hooks
+- **One definition, both sides.** `defineMutation` holds a mutation's name, input schema and cache contract. The server action validates and invalidates with it, and the client flow reports exactly what the server refreshed. The ESLint plugin and the `mutaflow-contracts` CLI catch drift in CI.
+- **Correct when users are not careful.**
+  - Concurrency per key (`queue`, `drop`, `latest`) handles double clicks and autosave.
+  - A lost response is retried with the same mutation id, so the server applies the change once.
+  - A stale edit comes back as a conflict that can be merged.
+  - While offline, changes wait in an outbox and survive a reload. Several tabs share one queue.
+- **Optimistic UI that never lies.** Each run's optimistic update is a layer over the confirmed data, and a failed run removes only its own layer. Temporary ids turn into real ids in links and in later requests. This works over Server Component data, a store of its own, or the TanStack Query and SWR caches.
+- **Cache refresh you can check.** Tags and paths come from a typed registry that reads use too. A coverage test fails when a read is never refreshed or an invalidation is never read. Other users' screens refresh over `mutaflow/realtime`.
+- **Every run, visible and replayable.**
+  - Each run writes an event log, which feeds the devtools, OpenTelemetry and Sentry.
+  - A race recorded in the browser can be replayed as a test.
+  - `fuzzRaces` tries hundreds of orderings, and fault injection works in development.
+- **Fits the stack you have.** Adopt it one mutation at a time, next to the action library and the read cache you already use. It is tree-shaken: see [Bundle Size](#bundle-size).
+- **Built to be relied on.** 1.0 freezes the stable API under semantic versioning and a written deprecation policy. The wire protocol is versioned. Packages are published from CI with npm provenance.
+
+**When to use it:** an app with many mutations and users who should not lose work, such as dashboards, admin panels, collaborative editors, apps on flaky networks, or buttons that must not charge twice. **When not to:** for a form that posts and reloads the page, a plain Server Action is enough. To cache reads, keep TanStack Query or SWR next to Mutaflow.
 
 ## Visuals
 
@@ -959,7 +1025,7 @@ The two libraries solve different halves of a mutation, and they work together.
 | Devtools, OpenTelemetry, Sentry | no | `@mutaflow/devtools`, `mutaflow/otel`, `mutaflow/sentry` |
 | One trace from the click to the server handler | no | the flow sends `traceparent`; `continueTrace` on the server action |
 | Test helpers | no | `@mutaflow/testkit` |
-| Maturity | v8, widely used | v0.x, the API may still change |
+| Maturity | v8, widely used | 1.0 release candidate: the stable API is frozen under semver |
 
 **Choose `next-safe-action` alone** when you mainly need safe, validated actions with auth middleware, and the client only calls them and shows the result.
 
@@ -1012,11 +1078,13 @@ export const createTodoFlow = createNextSafeActionFlow({
 
 `createNextSafeActionFlow` turns `serverError` and `validationErrors` into a typed `NextSafeActionError`, and `useFlowForm` maps `validationErrors` (flattened or formatted) to form fields. In this setup, report expected errors the `next-safe-action` way (`returnValidationErrors`), not with `actionFailure`: `next-safe-action` would return an `actionFailure` as successful `data`.
 
+### Mutaflow vs TanStack Query and SWR
+
+TanStack Query and SWR cache reads, and run a mutation as a request with callbacks around it. Mutaflow is about the mutation itself: an id the server deduplicates, a queue that survives going offline, conflicts, and a cache contract that the server applies. It works alongside them: `mutaflow/query` and `mutaflow/swr` keep Mutaflow's optimistic layers in their caches (see [TanStack Query and SWR](#tanstack-query-and-swr)).
+
 ### Mutaflow vs Handwritten Server Action Glue
 
-Handwritten glue gives total freedom, but usually spreads mutation behavior across multiple places.
-
-Mutaflow centralizes that behavior in flow definitions and gives you a more inspectable system.
+`useOptimistic` plus `revalidateTag` is fine for one form. Across a whole app, the same questions come back in every component: what happens on a double click, on a lost response, offline, or in a second tab. Mutaflow answers them once, in the flow, and makes every answer visible in devtools and testable.
 
 ## Key Surfaces
 
@@ -1045,9 +1113,10 @@ Mutaflow centralizes that behavior in flow definitions and gives you a more insp
 - consumer demo: [examples/published-next-app/README.md](https://github.com/javaquasar/mutaflow/blob/main/examples/published-next-app/README.md)
 - concepts guide: [docs/CONCEPTS.md](https://github.com/javaquasar/mutaflow/blob/main/docs/CONCEPTS.md)
 - recipes: [file upload, infinite list, autosave, payment](https://github.com/javaquasar/mutaflow/tree/main/docs/recipes)
+- [upgrading from 0.8](https://github.com/javaquasar/mutaflow/blob/main/docs/migration/from-0.8.md): what replaces each name 1.0 removed
 - migrating from [TanStack Query `useMutation`](https://github.com/javaquasar/mutaflow/blob/main/docs/migration/tanstack-query.md) or [next-safe-action](https://github.com/javaquasar/mutaflow/blob/main/docs/migration/next-safe-action.md)
 - integration examples, type-checked: [examples/integrations](https://github.com/javaquasar/mutaflow/tree/main/examples/integrations)
 
 ## Status
 
-`v0.7` is the current release line; 0.8 is the last minor release before 1.0, which freezes the stable APIs ([roadmap](https://github.com/javaquasar/mutaflow/blob/main/docs/ROADMAP.md)). The entry points listed in [docs/STABILITY.md](https://github.com/javaquasar/mutaflow/blob/main/docs/STABILITY.md) are experimental. See the [changelog](https://github.com/javaquasar/mutaflow/blob/main/CHANGELOG.md) for what changed in each release.
+`v0.8` is the current release line, and `1.0.0-rc.0` (`npm install mutaflow@next`) is the release candidate of 1.0, which freezes the stable APIs ([roadmap](https://github.com/javaquasar/mutaflow/blob/main/docs/ROADMAP.md)). The entry points listed in [docs/STABILITY.md](https://github.com/javaquasar/mutaflow/blob/main/docs/STABILITY.md) are experimental. See the [changelog](https://github.com/javaquasar/mutaflow/blob/main/CHANGELOG.md) for what changed in each release.

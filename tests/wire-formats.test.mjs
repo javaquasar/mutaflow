@@ -10,7 +10,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-
 import {
   actionFailure,
   conflictFailure,
@@ -75,9 +74,13 @@ test("ActionFailure: a plain object marked with its kind", () => {
 test("HTTP: the request carries { input } and the mutation id header; the answer is { ok, result } or { ok, failure }", async () => {
   assert.equal(MUTATION_ID_HEADER, "x-mutaflow-mutation-id");
   const renameTodo = defineMutation({ name: "renameTodo" });
-  const handler = createMutationHandler(renameTodo, async (input) => (input.title ? { id: input.id } : actionFailure({ code: "invalid_input" })), {
-    idempotency: { store: createMemoryIdempotencyStore() },
-  });
+  const handler = createMutationHandler(
+    renameTodo,
+    async (input) => (input.title ? { id: input.id } : actionFailure({ code: "invalid_input" })),
+    {
+      idempotency: { store: createMemoryIdempotencyStore() },
+    },
+  );
   const seen = [];
   const action = createHttpAction("http://app.test/rename", {
     fetch: async (url, init) => {
@@ -89,19 +92,23 @@ test("HTTP: the request carries { input } and the mutation id header; the answer
   assert.deepEqual(await action({ id: "t1", title: "Oat" }, { mutationId: "m-1" }), { id: "t1" });
   assertHasFields(seen[0], { body: { input: { id: "t1", title: "Oat" } }, header: "m-1" });
 
-  const ok = await handler(new Request("http://app.test/rename", {
-    method: "POST",
-    headers: { "content-type": "application/json", [MUTATION_ID_HEADER]: "m-2" },
-    body: JSON.stringify({ input: { id: "t1", title: "Soy" } }),
-  }));
+  const ok = await handler(
+    new Request("http://app.test/rename", {
+      method: "POST",
+      headers: { "content-type": "application/json", [MUTATION_ID_HEADER]: "m-2" },
+      body: JSON.stringify({ input: { id: "t1", title: "Soy" } }),
+    }),
+  );
   assert.equal(ok.status, 200);
   assertHasFields(await ok.json(), { ok: true, result: { id: "t1" } });
 
-  const failed = await handler(new Request("http://app.test/rename", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ input: { id: "t1", title: "" } }),
-  }));
+  const failed = await handler(
+    new Request("http://app.test/rename", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ input: { id: "t1", title: "" } }),
+    }),
+  );
   assert.equal(failed.status, 422);
   const body = await failed.json();
   assertHasFields(body, { ok: false, failure: { kind: "mutaflow.action-failure", code: "invalid_input" } });
@@ -112,7 +119,10 @@ test("events and recordings: version 1, with the fields a replay needs", async (
   const flow = createFlow({ name: "renameTodo", action: async (input) => ({ id: input.id }) });
   await runFlow(flow, { id: "t1" }, { events, flowId: "f-1", mutationId: "m-1" });
 
-  const success = serializeMutationEvent(events.getEvents().find((event) => event.type === "flow:success"), { includeInput: true, includeResult: true });
+  const success = serializeMutationEvent(
+    events.getEvents().find((event) => event.type === "flow:success"),
+    { includeInput: true, includeResult: true },
+  );
   for (const field of ["type", "timestamp", "flowName", "flowId", "attempt", "stage", "mutationId", "input", "result"]) {
     assert.ok(field in success, `serialized events keep ${field}`);
   }
@@ -127,7 +137,12 @@ test("events and recordings: version 1, with the fields a replay needs", async (
 
 test("outbox entries: what a page wrote before a reload or an upgrade", async () => {
   const storage = createMemoryOutboxStorage();
-  const flow = createFlow({ name: "saveNote", action: async () => { throw new TypeError("Failed to fetch"); } });
+  const flow = createFlow({
+    name: "saveNote",
+    action: async () => {
+      throw new TypeError("Failed to fetch");
+    },
+  });
   const outbox = createMutationOutbox({ storage, flows: [flow] });
 
   await runFlow(flow, { title: "Draft" }, { outbox, mutationId: "m-1", flowId: "f-1" });
@@ -160,7 +175,12 @@ test("realtime: Server-Sent Events of type invalidate, with the message as JSON"
 
   const frame = text.slice(text.indexOf("id: e-1"));
   assert.match(frame, /^id: e-1\nevent: invalidate\ndata: /);
-  const message = JSON.parse(frame.split("\n").find((line) => line.startsWith("data: ")).slice(6));
+  const message = JSON.parse(
+    frame
+      .split("\n")
+      .find((line) => line.startsWith("data: "))
+      .slice(6),
+  );
   assertHasFields(message, { id: "e-1", action: "renameTodo", invalidations: [{ kind: "tag", value: "todos" }], mutationId: "m-1", at: 1 });
 });
 
@@ -176,7 +196,16 @@ test("readers accept fields they do not know, as a newer writer may add them", a
   const flow = createFlow({ name: "saveNote", action: async (input) => input });
   const storage = createMemoryOutboxStorage();
   const outbox = createMutationOutbox({ storage, flows: [flow] });
-  await runFlow(createFlow({ name: "saveNote", action: async () => { throw new TypeError("Failed to fetch"); } }), { title: "Draft" }, { outbox, mutationId: "m-1" });
+  await runFlow(
+    createFlow({
+      name: "saveNote",
+      action: async () => {
+        throw new TypeError("Failed to fetch");
+      },
+    }),
+    { title: "Draft" },
+    { outbox, mutationId: "m-1" },
+  );
   const [entry] = await storage.list();
   await storage.put({ ...entry, priority: "high" });
   assert.equal((await outbox.flush({ force: true })).settled, 1);

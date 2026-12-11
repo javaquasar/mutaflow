@@ -51,7 +51,10 @@ function calleeName(node: Node | undefined): string | undefined {
 function unwrap(node: Node | undefined): Node | undefined {
   let current = node;
 
-  while (current && ["AwaitExpression", "TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression", "ParenthesizedExpression"].includes(current.type)) {
+  while (
+    current &&
+    ["AwaitExpression", "TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression", "ParenthesizedExpression"].includes(current.type)
+  ) {
     current = current.type === "AwaitExpression" ? current.argument : current.expression;
   }
 
@@ -72,10 +75,6 @@ function findProperty(object: Node, name: string): Node | undefined {
 function isStringLike(node: Node | undefined): boolean {
   const value = unwrap(node);
   return Boolean(value && ((value.type === "Literal" && typeof value.value === "string") || value.type === "TemplateLiteral"));
-}
-
-function programOf(context: RuleContext): Node {
-  return (context.sourceCode ?? context.getSourceCode!()).ast;
 }
 
 function hasUseServer(program: Node): boolean {
@@ -101,16 +100,19 @@ const serverActionContract: RuleModule = {
     type: "problem",
     docs: { description: "Require a Mutaflow contract on exported server actions", url: `${DOCS}server-action-contract` },
     messages: {
-      missing: "The server action \"{{name}}\" has no contract: export createMutationAction(mutation, handler, cache) instead of a bare function.",
+      missing:
+        'The server action "{{name}}" has no contract: export createMutationAction(mutation, handler, cache) instead of a bare function.',
     },
-    schema: [{
-      type: "object",
-      properties: {
-        allow: { type: "array", items: { type: "string" } },
-        wrappers: { type: "array", items: { type: "string" } },
+    schema: [
+      {
+        type: "object",
+        properties: {
+          allow: { type: "array", items: { type: "string" } },
+          wrappers: { type: "array", items: { type: "string" } },
+        },
+        additionalProperties: false,
       },
-      additionalProperties: false,
-    }],
+    ],
   },
   create(context) {
     const options = context.options[0] ?? {};
@@ -118,7 +120,8 @@ const serverActionContract: RuleModule = {
     const wrappers = new Set<string>([...CONTRACT_WRAPPERS, ...(options.wrappers ?? [])]);
     let active = false;
 
-    const isFunction = (node: Node | undefined) => Boolean(node && ["ArrowFunctionExpression", "FunctionExpression", "FunctionDeclaration"].includes(node.type));
+    const isFunction = (node: Node | undefined) =>
+      Boolean(node && ["ArrowFunctionExpression", "FunctionExpression", "FunctionDeclaration"].includes(node.type));
     const isWrapped = (node: Node | undefined) => {
       const value = unwrap(node);
       return Boolean(value && value.type === "CallExpression" && wrappers.has(calleeName(value.callee) ?? ""));
@@ -175,11 +178,13 @@ const idempotentWrites: RuleModule = {
     messages: {
       missing: "{{wrapper}} has neither idempotency nor precondition: a retry after a lost answer applies the change twice.",
     },
-    schema: [{
-      type: "object",
-      properties: { allow: { type: "array", items: { type: "string" } } },
-      additionalProperties: false,
-    }],
+    schema: [
+      {
+        type: "object",
+        properties: { allow: { type: "array", items: { type: "string" } } },
+        additionalProperties: false,
+      },
+    ],
   },
   create(context) {
     const allow = new Set<string>(context.options[0]?.allow ?? []);
@@ -216,8 +221,8 @@ const noStringTags: RuleModule = {
     type: "suggestion",
     docs: { description: "Use the tag registry instead of string cache tags", url: `${DOCS}no-string-tags` },
     messages: {
-      call: "{{fn}}(\"...\") with a string: use a tag from the registry, e.g. {{fn}}(...cacheTags(tags.todos.list())).",
-      entry: "A tag written as { kind: \"tag\", value: \"...\" }: use a tag from the registry, e.g. tags.todos.list().",
+      call: '{{fn}}("...") with a string: use a tag from the registry, e.g. {{fn}}(...cacheTags(tags.todos.list())).',
+      entry: 'A tag written as { kind: "tag", value: "..." }: use a tag from the registry, e.g. tags.todos.list().',
     },
     schema: [],
   },
@@ -250,7 +255,7 @@ const flowName: RuleModule = {
     type: "problem",
     docs: { description: "Require a stable string name on createFlow", url: `${DOCS}flow-name` },
     messages: {
-      missing: "createFlow without a name: give it name: \"renameTodo\"; the outbox, tabs and recordings find flows by name.",
+      missing: 'createFlow without a name: give it name: "renameTodo"; the outbox, tabs and recordings find flows by name.',
       unstable: "The flow name must be a string literal: a computed name changes between builds and reloads.",
     },
     schema: [],
@@ -270,8 +275,9 @@ const flowName: RuleModule = {
         }
 
         const value = unwrap(name.value);
-        const stable = value?.type === "Literal" && typeof value.value === "string" && value.value.length > 0
-          || value?.type === "TemplateLiteral" && value.expressions.length === 0;
+        const stable =
+          (value?.type === "Literal" && typeof value.value === "string" && value.value.length > 0) ||
+          (value?.type === "TemplateLiteral" && value.expressions.length === 0);
         if (!stable) {
           context.report({ node: name, messageId: "unstable" });
         }

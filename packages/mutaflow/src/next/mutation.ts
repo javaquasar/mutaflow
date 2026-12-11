@@ -112,9 +112,7 @@ export function defineMutation<TInput, TResult>(definition: MutationDefinition<T
   const parseWithSchema = schema ? formParser(schema) : undefined;
 
   async function parse(formData: FormData): Promise<TInput> {
-    return parseWithSchema
-      ? parseWithSchema(formData)
-      : (formDataToObject(formData) as TInput);
+    return parseWithSchema ? parseWithSchema(formData) : (formDataToObject(formData) as TInput);
   }
 
   return {
@@ -147,7 +145,9 @@ export function defineMutation<TInput, TResult>(definition: MutationDefinition<T
       }
 
       if (!conflict.current || typeof conflict.current !== "object") {
-        throw new Error(`defineMutation(${name}): merge needs the current record in the conflict (precondition \`current\` with \`value\`).`);
+        throw new Error(
+          `defineMutation(${name}): merge needs the current record in the conflict (precondition \`current\` with \`value\`).`,
+        );
       }
 
       // Only the fields of the input, all on the version of the edit: the

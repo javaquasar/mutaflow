@@ -61,9 +61,7 @@ function toCommand(client: RedisClientLike): RedisCommand {
     return (args) => node.sendCommand(args);
   }
 
-  throw new TypeError(
-    "createRedisIdempotencyStore: pass an ioredis or node-redis client, or a function (args) => Promise<reply>.",
-  );
+  throw new TypeError("createRedisIdempotencyStore: pass an ioredis or node-redis client, or a function (args) => Promise<reply>.");
 }
 
 function replyText(reply: unknown): string | undefined {
@@ -117,10 +115,7 @@ const CLAIM_ATTEMPTS = 5;
  *
  * The package does not depend on a Redis client: pass the one your app uses.
  */
-export function createRedisIdempotencyStore(
-  client: RedisClientLike,
-  options: RedisIdempotencyStoreOptions = {},
-): IdempotencyStore {
+export function createRedisIdempotencyStore(client: RedisClientLike, options: RedisIdempotencyStoreOptions = {}): IdempotencyStore {
   const command = toCommand(client);
   const prefix = options.prefix ?? "";
   const serializer = options.serializer ?? JSON;
@@ -255,28 +250,47 @@ export function createRedisRateLimiter(client: RedisClientLike, options: { prefi
 /**
  * Subscribes a Redis connection to a channel; returns a function that
  * unsubscribes. A connection in subscribe mode sends no other commands, so
- * use a connection of its own:
+ * use a connection of its own.
+ *
+ * Redis keeps no messages for a connection that is down. Call `onGap` when
+ * the connection is back after a drop: the hub then tells browsers to
+ * refresh, instead of leaving them without the invalidations they missed.
+ * Catch the promises of `subscribe` and `unsubscribe`: one that rejects
+ * while Redis is down would otherwise stop the Node process.
  *
  * ```ts
  * // ioredis
  * const subscriber = new Redis(redisUrl);
- * const subscribe: RedisSubscribe = (channel, listener) => {
+ * const subscribe: RedisSubscribe = (channel, listener, onGap) => {
  *   const onMessage = (from: string, text: string) => { if (from === channel) listener(text); };
- *   subscriber.on("message", onMessage);
- *   void subscriber.subscribe(channel);
- *   return () => { subscriber.off("message", onMessage); void subscriber.unsubscribe(channel); };
+ *   let dropped = false;
+ *   const onClose = () => { dropped = true; };
+ *   const onReady = () => { if (dropped) { dropped = false; onGap(); } };
+ *   subscriber.on("message", onMessage).on("close", onClose).on("ready", onReady);
+ *   subscriber.subscribe(channel).catch(() => {});
+ *   return () => {
+ *     subscriber.off("message", onMessage).off("close", onClose).off("ready", onReady);
+ *     subscriber.unsubscribe(channel).catch(() => {});
+ *   };
  * };
  *
  * // node-redis
  * const subscriber = client.duplicate();
  * await subscriber.connect();
- * const subscribe: RedisSubscribe = (channel, listener) => {
- *   void subscriber.subscribe(channel, listener);
- *   return () => void subscriber.unsubscribe(channel, listener);
+ * const subscribe: RedisSubscribe = (channel, listener, onGap) => {
+ *   let dropped = false;
+ *   const onDrop = () => { dropped = true; };
+ *   const onReady = () => { if (dropped) { dropped = false; onGap(); } };
+ *   subscriber.on("reconnecting", onDrop).on("ready", onReady);
+ *   subscriber.subscribe(channel, listener).catch(() => {});
+ *   return () => {
+ *     subscriber.off("reconnecting", onDrop).off("ready", onReady);
+ *     subscriber.unsubscribe(channel, listener).catch(() => {});
+ *   };
  * };
  * ```
  */
-export type RedisSubscribe = (channel: string, listener: (text: string) => void) => () => void;
+export type RedisSubscribe = (channel: string, listener: (text: string) => void, onGap: () => void) => () => void;
 
 /**
  * Carries the invalidations of `createInvalidationHub` (`mutaflow/realtime`)
@@ -296,20 +310,24 @@ export function createRedisInvalidationTransport(
     async publish(message) {
       await command(["PUBLISH", channel, serializer.stringify(message)]);
     },
-    subscribe(listener) {
-      return subscribe(channel, (text) => {
-        let message: InvalidationMessage;
+    subscribe(listener, onGap) {
+      return subscribe(
+        channel,
+        (text) => {
+          let message: InvalidationMessage;
 
-        try {
-          message = serializer.parse(text) as InvalidationMessage;
-        } catch {
-          return;
-        }
+          try {
+            message = serializer.parse(text) as InvalidationMessage;
+          } catch {
+            return;
+          }
 
-        if (message && typeof message.id === "string" && Array.isArray(message.invalidations)) {
-          listener(message);
-        }
-      });
+          if (message && typeof message.id === "string" && Array.isArray(message.invalidations)) {
+            listener(message);
+          }
+        },
+        () => onGap?.(),
+      );
     },
   };
 }

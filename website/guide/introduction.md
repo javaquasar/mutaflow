@@ -1,6 +1,6 @@
 # Introduction
 
-Mutaflow is a library for the part of a mutation that starts after the request is sent. A Server Action (or an HTTP endpoint) changes data on the server; Mutaflow describes everything around that change on the client and the server:
+**Mutations that survive real users.** Mutaflow is a library for the part of a mutation that starts after the request is sent. A Server Action (or an HTTP endpoint) changes data on the server; Mutaflow describes everything around that change on the client and the server:
 
 - what the screen shows while the request is in flight, and how it goes back when the request fails;
 - what happens when the user clicks twice, edits while a save is running, or opens a second tab;
@@ -22,6 +22,33 @@ A Server Action is easy to call. A mutation that behaves well under real conditi
 | Cache refresh | `revalidateTag("...")` strings in every action | one contract, tags from a registry, checked in CI |
 | Other users' screens | polling or a reload | `mutaflow/realtime` over Server-Sent Events |
 | Debugging a race | logs, guesswork | event log, devtools, recordings, `replayRecording`, `fuzzRaces` |
+
+## Why Mutaflow
+
+- **One definition, both sides.** The name, input schema and cache contract of a mutation live in one place (`defineMutation`). The server action applies them, and the client reports them. Lint rules and a CLI catch drift in CI.
+- **Correct when users are not careful.** Each case in the table above is an option on the flow or the action, and the [live demo](/demo) lets you trigger every one of them.
+- **Optimistic UI that never lies.** Each run's update is a layer of its own, so a failure removes only that run's change and fresh server data does not wipe out the runs still in flight.
+- **Cache refresh you can check.** Reads and mutations use the same tag registry, and a test fails when a read is never refreshed.
+- **Every run, visible and replayable.**
+  - Devtools, OpenTelemetry and Sentry are fed from one event log.
+  - A race recorded in the browser can be replayed as a test.
+  - Faults can be injected on purpose.
+- **Fits the stack you have.**
+  - Mutaflow works with Server Actions, next-safe-action, React Router 7, TanStack Start and React Native, and next to TanStack Query or SWR.
+  - You can adopt it one mutation at a time.
+  - `createFlow` and `runFlow` are 5.7 kB gzip.
+- **Built to be relied on.** From 1.0 the stable API follows semantic versioning and a [deprecation policy](/migration/stability), and packages are published from CI with npm provenance.
+
+## When to use it
+
+| Your app | Mutaflow? |
+|---|---|
+| Many mutations, optimistic UI, users who should not lose work | Yes: this is what it is for |
+| Two people may edit the same record | Yes: versions, conflicts and merging |
+| Used on phones or poor networks | Yes: retries, the offline outbox, React Native |
+| Buttons that must happen once (payments, orders) | Yes: `drop` concurrency and idempotency by mutation id |
+| A form that posts and reloads the page | No: a plain Server Action is enough |
+| You need a cache for reads | Keep TanStack Query or SWR; Mutaflow writes its optimistic updates into their caches |
 
 ## The pieces
 

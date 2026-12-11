@@ -17,7 +17,11 @@ export function PayButton({ orderId, total, paid }: { orderId: string; total: nu
       : null;
 
   if (paid) {
-    return <p role="status" style={{ margin: 0, color: "#1a7f37", fontWeight: 600 }}>Paid</p>;
+    return (
+      <p role="status" style={{ margin: 0, color: "#1a7f37", fontWeight: 600 }}>
+        Paid
+      </p>
+    );
   }
 
   return (
@@ -34,7 +38,11 @@ export function PayButton({ orderId, total, paid }: { orderId: string; total: nu
       >
         {pay.pending ? "Paying…" : `Pay $${total.toFixed(2)}`}
       </button>
-      {failure && !pay.pending ? <div role="alert" style={{ color: "#d1242f", fontSize: 14 }}>{failure}</div> : null}
+      {failure && !pay.pending ? (
+        <div role="alert" style={{ color: "#d1242f", fontSize: 14 }}>
+          {failure}
+        </div>
+      ) : null}
     </div>
   );
 }

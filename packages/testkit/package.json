@@ -1,7 +1,17 @@
 {
   "name": "@mutaflow/testkit",
-  "version": "0.8.0",
-  "description": "Testing helpers for Mutaflow optimistic flows",
+  "version": "1.0.0-rc.0",
+  "description": "Testing helpers for Mutaflow: assertions on events, optimistic state, rollbacks and cache invalidation, race fuzzing, recording replay and contract coverage",
+  "keywords": [
+    "mutaflow",
+    "testing",
+    "mutations",
+    "optimistic-ui",
+    "fuzzing",
+    "replay",
+    "nextjs",
+    "server-actions"
+  ],
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -31,10 +41,11 @@
     }
   },
   "bin": {
-    "mutaflow-contracts": "./dist/cli.js"
+    "mutaflow-contracts": "dist/cli.js"
   },
   "files": [
     "dist",
+    "src",
     "README.md",
     "LICENSE"
   ],
@@ -43,10 +54,10 @@
     "prebuild": "npm run clean",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm run build && node ../../scripts/check-release.mjs"
   },
   "peerDependencies": {
-    "mutaflow": "^0.8.0"
+    "mutaflow": "^1.0.0-rc.0"
   },
   "devDependencies": {
     "mutaflow": "file:../mutaflow"

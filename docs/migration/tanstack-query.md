@@ -18,9 +18,12 @@ Keep your queries. Each `useMutation` with `onMutate` / `onError` / `onSettled` 
 Before:
 
 ```ts
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+
+const queryClient = useQueryClient();
 useMutation({
   mutationFn: toggleTodoAction,
-  onMutate: async (input) => {
+  onMutate: async (input: { id: string; done: boolean }) => {
     await queryClient.cancelQueries({ queryKey: ["todos"] });
     const previous = queryClient.getQueryData<Todo[]>(["todos"]);
     queryClient.setQueryData<Todo[]>(["todos"], (todos = []) => todos.map((todo) => (todo.id === input.id ? { ...todo, done: input.done } : todo)));
@@ -41,7 +44,7 @@ export const toggleTodo = createFlow({
   name: "toggleTodo",
   action: toggleTodoAction,
   concurrency: { mode: "latest", key: (input) => input.id },
-  optimistic: { target: queryTarget(["todos"]), apply: (todos = [], input) => todos.map((todo) => (todo.id === input.id ? { ...todo, done: input.done } : todo)) },
+  optimistic: { target: queryTarget<Todo[]>(["todos"]), apply: (todos = [], input) => todos.map((todo) => (todo.id === input.id ? { ...todo, done: input.done } : todo)) },
   invalidate: [{ kind: "tag", value: "todos" }],
 });
 

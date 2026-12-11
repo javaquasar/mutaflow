@@ -394,7 +394,9 @@ function parseMessage(data: unknown): InvalidationMessage | undefined {
 export function eventSourceSource(url: string, createEventSource?: (url: string) => EventSourceLike): InvalidationSource {
   return {
     listen(onMessage, onReset) {
-      const source = (createEventSource ?? ((target) => new EventSource(target, { withCredentials: true }) as unknown as EventSourceLike))(url);
+      const source = (createEventSource ?? ((target) => new EventSource(target, { withCredentials: true }) as unknown as EventSourceLike))(
+        url,
+      );
       source.addEventListener("invalidate", (event) => {
         const message = parseMessage(event.data);
         if (message) onMessage(message);
@@ -525,8 +527,9 @@ export function pollingSource(url: string, options: PollingSourceOptions = {}): 
       const tabsOption = options.tabs ?? true;
       const tabs = typeof tabsOption === "object" ? tabsOption : {};
       const locks = tabsOption === false ? undefined : (tabs.locks ?? defaultLockManager());
-      const createChannel = tabs.createChannel
-        ?? (typeof BroadcastChannel === "function" ? (name: string) => new BroadcastChannel(name) as unknown as PollChannelLike : undefined);
+      const createChannel =
+        tabs.createChannel ??
+        (typeof BroadcastChannel === "function" ? (name: string) => new BroadcastChannel(name) as unknown as PollChannelLike : undefined);
       const shared = Boolean(locks && createChannel && tabsOption !== false);
       const name = `mutaflow:poll:${url}`;
       const channel = shared ? createChannel!(name) : undefined;
@@ -561,17 +564,24 @@ export function pollingSource(url: string, options: PollingSourceOptions = {}): 
           if (stopped) return true;
           const first = cursor === undefined;
           apply(page, first);
-          channel?.postMessage({ type: "page", messages: page.messages, cursor: page.cursor, reset: page.reset, first } satisfies PollBroadcast);
+          channel?.postMessage({
+            type: "page",
+            messages: page.messages,
+            cursor: page.cursor,
+            reset: page.reset,
+            first,
+          } satisfies PollBroadcast);
           return true;
         } catch {
           return false; // Offline or the server is down.
         }
       };
 
-      const sleep = (ms: number) => new Promise<void>((resolve) => {
-        wake = resolve;
-        timer = setTimeout(resolve, ms);
-      });
+      const sleep = (ms: number) =>
+        new Promise<void>((resolve) => {
+          wake = resolve;
+          timer = setTimeout(resolve, ms);
+        });
 
       /** Polls until stopped; `pauseWhenHidden` for a tab polling only for itself. */
       const loop = async (pauseWhenHidden: boolean) => {

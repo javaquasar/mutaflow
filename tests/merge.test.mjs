@@ -3,7 +3,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { conflictFailure, deepEqual, getConflict, mergeChanges, mergeStrategies, mergeText, runFlow } from "../packages/mutaflow/dist/index.js";
+import { conflictFailure, getConflict, mergeChanges, mergeStrategies, mergeText, runFlow } from "../packages/mutaflow/dist/index.js";
+// Internal: not exported from an entry point.
+import { deepEqual } from "../packages/mutaflow/dist/core/merge.js";
 import { defineMutation } from "../packages/mutaflow/dist/next.js";
 import { createMutationAction } from "../packages/mutaflow/dist/next/server.js";
 
@@ -58,7 +60,14 @@ test("strategies: union for tags, max for counters, mine and theirs", () => {
       mine: { tags: ["a", "c"], views: 12, color: "blue", size: "m" },
       theirs: { tags: ["a", "b", "d"], views: 15, color: "green", size: "l" },
     },
-    { strategies: { tags: mergeStrategies.union(), views: mergeStrategies.max(), color: mergeStrategies.mine(), size: mergeStrategies.theirs() } },
+    {
+      strategies: {
+        tags: mergeStrategies.union(),
+        views: mergeStrategies.max(),
+        color: mergeStrategies.mine(),
+        size: mergeStrategies.theirs(),
+      },
+    },
   );
 
   assert.deepEqual(result.merged, { tags: ["a", "d", "c"], views: 15, color: "blue", size: "l" });
@@ -67,7 +76,10 @@ test("strategies: union for tags, max for counters, mine and theirs", () => {
 
 test("text merges line by line, and the same lines changed twice are a conflict", () => {
   const base = "Buy milk\nBuy bread\nCall mom";
-  assert.equal(mergeText(base, "Buy oat milk\nBuy bread\nCall mom", "Buy milk\nBuy bread\nCall mom tonight"), "Buy oat milk\nBuy bread\nCall mom tonight");
+  assert.equal(
+    mergeText(base, "Buy oat milk\nBuy bread\nCall mom", "Buy milk\nBuy bread\nCall mom tonight"),
+    "Buy oat milk\nBuy bread\nCall mom tonight",
+  );
   assert.equal(mergeText(base, "Buy milk\nBuy bread\nCall mom\nPay rent", base), "Buy milk\nBuy bread\nCall mom\nPay rent");
   assert.equal(mergeText(base, "Buy soy milk\nBuy bread\nCall mom", "Buy oat milk\nBuy bread\nCall mom"), undefined);
   assert.equal(mergeText(base, "Buy bread\nCall mom", "Buy bread\nCall mom"), "Buy bread\nCall mom");
@@ -99,12 +111,26 @@ const updateNote = defineMutation({
 
 function createNoteServer() {
   let note = { id: "n1", title: "Groceries", body: "Milk", pinned: false, version: 1 };
-  const action = createMutationAction(updateNote, async (input) => {
-    if (input.version !== note.version) return conflictFailure({ expectedVersion: input.version, currentVersion: note.version, current: note });
-    note = { ...input, version: note.version + 1 };
-    return note;
-  }, {}, { precondition: { current: () => ({ version: note.version, value: note }) } });
-  return { action, get note() { return note; }, set note(value) { note = value; } };
+  const action = createMutationAction(
+    updateNote,
+    async (input) => {
+      if (input.version !== note.version)
+        return conflictFailure({ expectedVersion: input.version, currentVersion: note.version, current: note });
+      note = { ...input, version: note.version + 1 };
+      return note;
+    },
+    {},
+    { precondition: { current: () => ({ version: note.version, value: note }) } },
+  );
+  return {
+    action,
+    get note() {
+      return note;
+    },
+    set note(value) {
+      note = value;
+    },
+  };
 }
 
 test("mutation.merge saves an edit over a change to other fields without asking", async () => {
@@ -138,12 +164,18 @@ test("mutation.merge reports fields both changed, with the current version", asy
   const result = updateNote.merge(mine, getConflict(first.error), loaded);
 
   assert.equal(result.clean, false);
-  assert.deepEqual(result.conflicts.map((conflict) => [conflict.path, conflict.mine, conflict.theirs]), [["title", "Groceries for Friday", "Shopping"]]);
+  assert.deepEqual(
+    result.conflicts.map((conflict) => [conflict.path, conflict.mine, conflict.theirs]),
+    [["title", "Groceries for Friday", "Shopping"]],
+  );
   assert.equal(result.input.version, 2);
 });
 
 test("mutation.merge needs a version, an existing record and its current value", () => {
-  assert.throws(() => defineMutation({ name: "plain" }).merge({}, { expectedVersion: 1, currentVersion: 2, current: {} }, {}), /needs `version`/);
+  assert.throws(
+    () => defineMutation({ name: "plain" }).merge({}, { expectedVersion: 1, currentVersion: 2, current: {} }, {}),
+    /needs `version`/,
+  );
   assert.throws(() => updateNote.merge({ version: 1 }, { expectedVersion: 1, currentVersion: null }, {}), /deleted/);
   assert.throws(() => updateNote.merge({ version: 1 }, { expectedVersion: 1, currentVersion: 2 }, {}), /current record/);
 });

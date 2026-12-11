@@ -3,9 +3,7 @@
  * once it succeeded. `fingerprint` is the input of the call that claimed the
  * id, so a reused id with another input is not answered with a wrong result.
  */
-export type IdempotencyRecord =
-  | { state: "pending"; fingerprint: string }
-  | { state: "done"; fingerprint: string; result: unknown };
+export type IdempotencyRecord = { state: "pending"; fingerprint: string } | { state: "done"; fingerprint: string; result: unknown };
 
 /**
  * Where `idempotency` keeps the results of mutations by id. Implement it over
@@ -43,6 +41,14 @@ export type IdempotencyOptions<TInput = unknown> = {
    * Default: 10 seconds.
    */
   waitMs?: number;
+  /**
+   * How long the id stays claimed while the first call runs. If the server
+   * dies mid-call, or the store fails before the result is stored, retries
+   * get `"mutation_in_progress"` until this passes, then run the handler
+   * again. Keep it longer than your slowest call (and your platform's
+   * function timeout). Default: 5 minutes, at most `ttlMs`.
+   */
+  pendingTtlMs?: number;
 };
 
 type Entry = { record: IdempotencyRecord; expiresAt: number };
@@ -94,13 +100,15 @@ export function createMemoryIdempotencyStore(options: { now?: () => number } = {
 
 /** JSON with sorted object keys, so that `{ a, b }` and `{ b, a }` match. */
 export function fingerprintInput(input: unknown): string {
-  return JSON.stringify(input, (_key, value: unknown) => {
-    if (value && typeof value === "object" && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype) {
-      return Object.fromEntries(Object.entries(value as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
-    }
+  return (
+    JSON.stringify(input, (_key, value: unknown) => {
+      if (value && typeof value === "object" && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype) {
+        return Object.fromEntries(Object.entries(value as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+      }
 
-    return value;
-  }) ?? "undefined";
+      return value;
+    }) ?? "undefined"
+  );
 }
 
 const MAX_MUTATION_ID_LENGTH = 200;

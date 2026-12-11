@@ -8,22 +8,11 @@ async function verifyCreateTodoSafeFlow() {
     [todosResource]: [],
   });
 
-  const run = await runFlowAndCollectEvents(
-    createTodoSafeFlow,
-    { title: "Ship Mutaflow" },
-    testStore,
-  );
+  const run = await runFlowAndCollectEvents(createTodoSafeFlow, { title: "Ship Mutaflow" }, testStore);
 
-  expectEvents(run, [
-    "flow:start",
-    "flow:optimistic-applied",
-    "flow:reconciled",
-    "flow:success",
-  ]);
+  expectEvents(run, ["flow:start", "flow:optimistic-applied", "flow:reconciled", "flow:success"]);
 
-  expectReconciled(run, todosResource, [
-    { id: "safe-ship-mutaflow", title: "Ship Mutaflow", pending: false },
-  ]);
+  expectReconciled(run, todosResource, [{ id: "safe-ship-mutaflow", title: "Ship Mutaflow", pending: false }]);
 }
 
 void verifyCreateTodoSafeFlow();

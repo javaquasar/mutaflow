@@ -10,18 +10,23 @@ import MutaflowDemo from "./.vitepress/components/MutaflowDemo.vue";
 
 # Live Demo
 
-A todo list built with Mutaflow, running in this page. The server is a pretend one in the page too: it answers after a network delay, keeps its answers by mutation id, as `idempotency` does, and refuses an edit made on an old version. Faults are set with [`createFaultInjector`](/features/fault-injection), the way you would in development.
+The things that break mutations in production, made to happen on purpose: a slow network, going offline, an answer that never arrives, a colleague's edit, a change of mind. The todo list below runs on Mutaflow and stays correct through each one, and the devtools under it show what every run did.
+
+The server is a pretend one, in the page too. It answers after a network delay, keeps its answers by mutation id as `idempotency` does, and refuses an edit made on an old version. Faults are set with [`createFaultInjector`](/features/fault-injection), the way you would set them in development.
+
+Start with **Try this** at the top of the demo: six short steps, each with what to do, what to watch for and the code behind it. *Reset demo* starts over at any time.
 
 <MutaflowDemo />
 
-## Things to try
+## The network presets
 
-- **Optimistic updates.** Add or tick a todo: the list changes at once and shows *saving…* until the server answers. Tick the same todo several times quickly: the clicks are sent one after another (`concurrency: "queue"` by todo), so the last one wins.
-- **Undo.** Delete a todo and press *Undo* within 4 seconds: the request is never sent ([Undo Window](/features/undo)).
-- **Offline.** Pick *Offline*, then change a few todos. Each change stays on screen, marked *waiting*, and waits in the outbox. Pick *Normal*: the outbox sends them, with the same mutation ids ([Offline Outbox](/features/outbox)).
-- **A lost answer.** Pick *Lost answer* and tick a todo. The server saves the change, but the answer never arrives; the retry gets the saved answer instead of saving twice. The server log shows *answered from the idempotency store* ([Idempotent Retries](/features/idempotency)).
-- **Conflicts.** Press *Ann edits* on a todo, as if another user renamed it, then tick it here. The server answers with a conflict that carries the todo as it is now; choose to apply your change on top or keep Ann's ([Conflicts](/features/conflicts)).
-- **Devtools.** *Timeline* lists every event of every run, *Faults* sets any fault per flow (latency, a 5xx, a conflict, a chance), and *Time travel* steps through the runs event by event ([`@mutaflow/devtools`](/packages/devtools)).
+- **Normal.** Every request is answered after 700 ms.
+- **Offline.** Requests fail without an answer: changes stay on screen, marked *waiting*, and the outbox sends them when you go back to *Normal* ([Offline Outbox](/features/outbox)).
+- **Lost answer.** The next request is saved, but its answer is lost; the retry is answered from the idempotency store ([Idempotent Retries](/features/idempotency)).
+- **Server error.** The next two attempts fail with 503: the flow retries once, then the outbox sends the change later.
+- **Slow network.** Every request waits 2.5 s more; the list does not.
+
+The *Faults* tab sets any fault per flow: latency, a 5xx, a conflict, a chance ([Fault Injection](/features/fault-injection)).
 
 ## How it is built
 

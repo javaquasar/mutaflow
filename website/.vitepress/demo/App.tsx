@@ -4,6 +4,7 @@ import { useFlow, useMutationState, useOutbox, useResource } from "mutaflow/reac
 import { FaultInjectionPanel, MutaflowDevtools, MutationTimelinePanel, MutationTimeTravelPanel } from "@mutaflow/devtools";
 
 import { createDemo, todosKey, type ClientTodo, type Demo, type Todo } from "./flows";
+import { Guide } from "./Guide";
 
 type PendingConflict = { input: { id: string; done: boolean }; conflict: MutationConflict<Todo> };
 
@@ -11,13 +12,23 @@ type PendingConflict = { input: { id: string; done: boolean }; conflict: Mutatio
 const PRESETS: Array<{ label: string; fault: Fault | null; hint: string }> = [
   { label: "Normal", fault: null, hint: "Every request is answered." },
   { label: "Offline", fault: { offline: true }, hint: "Requests fail without an answer: changes stay on screen and wait in the outbox." },
-  { label: "Lost answer", fault: { lostResponse: true, times: 1 }, hint: "The next request is saved, but its answer is lost: the retry gets the saved answer." },
-  { label: "Server error", fault: { serverError: 503, times: 2 }, hint: "The next two attempts fail with 503: the flow retries once, then the outbox sends it later." },
+  {
+    label: "Lost answer",
+    fault: { lostResponse: true, times: 1 },
+    hint: "The next request is saved, but its answer is lost: the retry gets the saved answer.",
+  },
+  {
+    label: "Server error",
+    fault: { serverError: 503, times: 2 },
+    hint: "The next two attempts fail with 503: the flow retries once, then the outbox sends it later.",
+  },
   { label: "Slow network", fault: { latencyMs: 2500 }, hint: "Every request waits 2.5 s more: the list does not." },
 ];
 
 export function App() {
-  const demo = useMemo(createDemo, []);
+  // A new generation starts the demo over: list, server, outbox and events.
+  const [generation, setGeneration] = useState(0);
+  const demo = useMemo(createDemo, [generation]);
 
   useEffect(() => {
     // The outbox sends waiting changes every few seconds and when the browser goes online.
@@ -30,10 +41,10 @@ export function App() {
     };
   }, [demo]);
 
-  return <DemoApp demo={demo} />;
+  return <DemoApp key={generation} demo={demo} onReset={() => setGeneration((value) => value + 1)} />;
 }
 
-function DemoApp({ demo }: { demo: Demo }) {
+function DemoApp({ demo, onReset }: { demo: Demo; onReset: () => void }) {
   const { store, events, faults, outbox, flows, server } = demo;
   const options = { store, events, outbox, retries: 1 };
   const createTodo = useFlow(flows.createTodo, options);
@@ -45,14 +56,23 @@ function DemoApp({ demo }: { demo: Demo }) {
   const waiting = useOutbox(outbox);
   const deletes = useMutationState(flows.deleteTodo, { events });
   const toggles = useMutationState(flows.toggleTodo, { events });
-  const faultList = useSyncExternalStore(faults.subscribe, () => JSON.stringify(faults.list()), () => "[]");
+  const faultList = useSyncExternalStore(
+    faults.subscribe,
+    () => JSON.stringify(faults.list()),
+    () => "[]",
+  );
   const activeFaults = (JSON.parse(faultList) as unknown[]).length;
   const [title, setTitle] = useState("");
   const [conflict, setConflict] = useState<PendingConflict | null>(null);
   const [tab, setTab] = useState<"timeline" | "faults" | "time-travel">("timeline");
 
   const savingIds = new Set(toggles.pendingRuns.map((run) => run.input.id));
-  const queuedIds = new Set(waiting.entries.map((entry) => (entry.input as { id?: string; tempId?: string }).id ?? ""));
+  // The outbox records every run until the server answers; the ones that got
+  // no answer yet (offline, a lost answer) are the ones waiting.
+  const queuedEntries = waiting.entries.filter((entry) => entry.attempts > 0);
+  const queuedIds = new Set(
+    queuedEntries.map((entry) => (entry.input as { id?: string; tempId?: string }).id ?? (entry.input as { tempId?: string }).tempId ?? ""),
+  );
   const undoable = deletes.pendingRuns.filter((run) => run.undoable);
 
   function preset(fault: Fault | null) {
@@ -81,20 +101,38 @@ function DemoApp({ demo }: { demo: Demo }) {
     setConflict(null);
     // This page now knows the todo as the server has it.
     store.update(todosKey, (current = []) =>
-      found.current ? current.map((todo) => (todo.id === input.id ? found.current! : todo)) : current.filter((todo) => todo.id !== input.id));
+      found.current
+        ? current.map((todo) => (todo.id === input.id ? found.current! : todo))
+        : current.filter((todo) => todo.id !== input.id),
+    );
     if (keep === "mine" && found.current) void toggle({ ...found.current, done: !input.done });
   }
 
   return (
     <div className="mf-demo">
+      <Guide base={(import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? "/"} onPreset={preset} />
+
       <section className="mf-card">
         <div className="mf-row mf-between">
           <strong>Network</strong>
-          <span className="mf-muted">Faults go through <code>createFaultInjector</code>, as in development.</span>
+          <span className="mf-row">
+            <span className="mf-muted">
+              Faults go through <code>createFaultInjector</code>, as in development.
+            </span>
+            <button
+              type="button"
+              className="mf-link"
+              onClick={onReset}
+              title="Start over: the three todos, an empty server log and no events"
+            >
+              Reset demo
+            </button>
+          </span>
         </div>
         <div className="mf-presets" role="group" aria-label="Network">
           {PRESETS.map((item) => {
-            const pressed = item.fault === null ? activeFaults === 0 : JSON.stringify(faults.get("*") ?? null) === JSON.stringify(item.fault);
+            const pressed =
+              item.fault === null ? activeFaults === 0 : JSON.stringify(faults.get("*") ?? null) === JSON.stringify(item.fault);
             return (
               <button key={item.label} type="button" aria-pressed={pressed} title={item.hint} onClick={() => preset(item.fault)}>
                 {item.label}
@@ -102,7 +140,10 @@ function DemoApp({ demo }: { demo: Demo }) {
             );
           })}
         </div>
-        <p className="mf-muted mf-hint">{PRESETS.find((item) => item.fault && JSON.stringify(faults.get("*") ?? null) === JSON.stringify(item.fault))?.hint ?? (activeFaults ? "Custom faults are set in the Devtools tab." : PRESETS[0].hint)}</p>
+        <p className="mf-muted mf-hint">
+          {PRESETS.find((item) => item.fault && JSON.stringify(faults.get("*") ?? null) === JSON.stringify(item.fault))?.hint ??
+            (activeFaults ? "Custom faults are set in the Devtools tab." : PRESETS[0].hint)}
+        </p>
       </section>
 
       <div className="mf-grid">
@@ -120,16 +161,34 @@ function DemoApp({ demo }: { demo: Demo }) {
               return (
                 <li key={todo.id} data-testid="todo" className={pending ? "mf-pending" : undefined}>
                   <label>
-                    <input type="checkbox" aria-label={`Done: ${todo.title}`} checked={todo.done} disabled={todo.pending} onChange={() => void toggle(todo)} />
+                    <input
+                      type="checkbox"
+                      aria-label={`Done: ${todo.title}`}
+                      checked={todo.done}
+                      disabled={todo.pending}
+                      onChange={() => void toggle(todo)}
+                    />
                     <span className={todo.done ? "mf-done" : undefined}>{todo.title}</span>
                   </label>
                   <span className="mf-badges">
                     {pending ? <span className="mf-badge">saving…</span> : null}
                     {queued ? <span className="mf-badge mf-warn">waiting</span> : null}
-                    <button type="button" className="mf-link" disabled={todo.pending} onClick={() => server.editAsOtherUser(todo.id)} title="Rename this todo on the server, as another user would">
+                    <button
+                      type="button"
+                      className="mf-link"
+                      disabled={todo.pending}
+                      onClick={() => server.editAsOtherUser(todo.id)}
+                      title="Rename this todo on the server, as another user would"
+                    >
                       Ann edits
                     </button>
-                    <button type="button" className="mf-link" disabled={todo.pending} aria-label={`Delete ${todo.title}`} onClick={() => void deleteTodo.run({ id: todo.id, title: todo.title }).catch(() => {})}>
+                    <button
+                      type="button"
+                      className="mf-link"
+                      disabled={todo.pending}
+                      aria-label={`Delete ${todo.title}`}
+                      onClick={() => void deleteTodo.run({ id: todo.id, title: todo.title }).catch(() => {})}
+                    >
                       Delete
                     </button>
                   </span>
@@ -142,30 +201,51 @@ function DemoApp({ demo }: { demo: Demo }) {
           {undoable.map((run) => (
             <div key={run.flowId} className="mf-toast" role="status">
               Deleted “{(run.input as { title: string }).title}”.
-              <button type="button" onClick={() => deleteTodo.cancel(run.flowId)}>Undo</button>
+              <button type="button" onClick={() => deleteTodo.cancel(run.flowId)}>
+                Undo
+              </button>
             </div>
           ))}
 
           {conflict ? (
             <div className="mf-conflict" role="alert">
               <p>
-                {conflict.conflict.current
-                  ? <>Ann changed this todo meanwhile: it is now “{conflict.conflict.current.title}”, {conflict.conflict.current.done ? "done" : "not done"}. You marked it {conflict.input.done ? "done" : "not done"}.</>
-                  : <>Ann deleted this todo meanwhile.</>}
-                {" "}Your change was not saved.
+                {conflict.conflict.current ? (
+                  <>
+                    Ann changed this todo meanwhile: it is now “{conflict.conflict.current.title}”,{" "}
+                    {conflict.conflict.current.done ? "done" : "not done"}. You marked it {conflict.input.done ? "done" : "not done"}.
+                  </>
+                ) : (
+                  <>Ann deleted this todo meanwhile.</>
+                )}{" "}
+                Your change was not saved.
               </p>
               <div className="mf-row">
-                {conflict.conflict.current ? <button type="button" onClick={() => resolve("mine")}>Apply mine on top</button> : null}
-                <button type="button" onClick={() => resolve("theirs")}>Keep theirs</button>
+                {conflict.conflict.current ? (
+                  <button type="button" onClick={() => resolve("mine")}>
+                    Apply mine on top
+                  </button>
+                ) : null}
+                <button type="button" onClick={() => resolve("theirs")}>
+                  Keep theirs
+                </button>
               </div>
             </div>
           ) : null}
 
           <div className="mf-row mf-between mf-outbox">
             <span data-testid="outbox">
-              {waiting.pending === 0 ? "All changes are saved." : `${waiting.pending} change${waiting.pending === 1 ? "" : "s"} waiting in the outbox.`}
+              {queuedEntries.length > 0
+                ? `${queuedEntries.length} change${queuedEntries.length === 1 ? "" : "s"} waiting in the outbox.`
+                : waiting.pending > 0
+                  ? "Saving…"
+                  : "All changes are saved."}
             </span>
-            {waiting.pending > 0 ? <button type="button" onClick={() => void waiting.flush({ force: true })}>Send now</button> : null}
+            {queuedEntries.length > 0 ? (
+              <button type="button" onClick={() => void waiting.flush({ force: true })}>
+                Send now
+              </button>
+            ) : null}
           </div>
         </section>
 
@@ -173,6 +253,14 @@ function DemoApp({ demo }: { demo: Demo }) {
       </div>
 
       <section className="mf-card mf-devtools">
+        <p className="mf-muted">
+          What the devtools record for each run. Errors and cancelled runs here are the faults you set and the deletes you undid; the list
+          above stayed correct through them.{" "}
+          <button type="button" className="mf-link" onClick={onReset}>
+            Reset demo
+          </button>{" "}
+          to start over.
+        </p>
         <div className="mf-tabs" role="tablist">
           {(["timeline", "faults", "time-travel"] as const).map((name) => (
             <button key={name} type="button" role="tab" aria-selected={tab === name} onClick={() => setTab(name)}>
@@ -186,7 +274,10 @@ function DemoApp({ demo }: { demo: Demo }) {
       </section>
 
       {/* The same panels as a floating overlay, as an app would add it in development. */}
-      <MutaflowDevtools store={events} faults={faults} outbox={outbox} storageKey="mutaflow-demo-devtools" />
+      {/* Hidden on narrow screens, where it would cover the panels above. */}
+      <div className="mf-overlay">
+        <MutaflowDevtools store={events} faults={faults} outbox={outbox} storageKey="mutaflow-demo-devtools" />
+      </div>
     </div>
   );
 }

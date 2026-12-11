@@ -21,7 +21,10 @@ function autosaveFlow(action, coalesce = {}) {
 
 test("runs started together are sent once, with the merged input, and all end with its result", async () => {
   const calls = [];
-  const flow = autosaveFlow(async (input) => { calls.push(input); return { saved: true, ...input }; });
+  const flow = autosaveFlow(async (input) => {
+    calls.push(input);
+    return { saved: true, ...input };
+  });
   const store = createResourceStore({ draft: { id: "d1", title: "", body: "" } });
   const events = createMutationEventStore();
 
@@ -32,7 +35,10 @@ test("runs started together are sent once, with the merged input, and all end wi
   ]);
 
   assert.deepEqual(calls, [{ id: "d1", title: "Hello", body: "World" }]);
-  assert.deepEqual(runs.map((run) => run.status), ["success", "success", "success"]);
+  assert.deepEqual(
+    runs.map((run) => run.status),
+    ["success", "success", "success"],
+  );
   assert.ok(runs.every((run) => run.data.title === "Hello"));
   assert.deepEqual(store.get("draft"), { id: "d1", title: "Hello", body: "World" });
   assert.equal(store.pendingLayers("draft"), 0);
@@ -41,7 +47,13 @@ test("runs started together are sent once, with the merged input, and all end wi
 
 test("delayMs waits for typing to pause; a later run is sent on its own", async () => {
   const calls = [];
-  const flow = autosaveFlow(async (input) => { calls.push(input.title); return input; }, { delayMs: 40 });
+  const flow = autosaveFlow(
+    async (input) => {
+      calls.push(input.title);
+      return input;
+    },
+    { delayMs: 40 },
+  );
 
   const typing = [
     runFlow(flow, { id: "d1", title: "a" }),
@@ -56,7 +68,13 @@ test("delayMs waits for typing to pause; a later run is sent on its own", async 
 
 test("maxWaitMs sends while runs keep joining", async () => {
   const calls = [];
-  const flow = autosaveFlow(async (input) => { calls.push(input.title); return input; }, { delayMs: 30, maxWaitMs: 50 });
+  const flow = autosaveFlow(
+    async (input) => {
+      calls.push(input.title);
+      return input;
+    },
+    { delayMs: 30, maxWaitMs: 50 },
+  );
 
   const runs = [];
   for (let i = 1; i <= 8; i += 1) {
@@ -71,7 +89,10 @@ test("maxWaitMs sends while runs keep joining", async () => {
 
 test("runs with different keys are not merged", async () => {
   const calls = [];
-  const flow = autosaveFlow(async (input) => { calls.push(input.id); return input; });
+  const flow = autosaveFlow(async (input) => {
+    calls.push(input.id);
+    return input;
+  });
 
   await Promise.all([runFlow(flow, { id: "d1", title: "a" }), runFlow(flow, { id: "d2", title: "b" })]);
 
@@ -79,21 +100,31 @@ test("runs with different keys are not merged", async () => {
 });
 
 test("when the merged call fails, every merged run fails and rolls back", async () => {
-  const flow = autosaveFlow(async () => { throw new Error("500"); });
+  const flow = autosaveFlow(async () => {
+    throw new Error("500");
+  });
   const store = createResourceStore({ draft: { id: "d1", title: "" } });
 
-  const runs = await Promise.all([
-    runFlow(flow, { id: "d1", title: "a" }, { store }),
-    runFlow(flow, { id: "d1", title: "ab" }, { store }),
-  ]);
+  const runs = await Promise.all([runFlow(flow, { id: "d1", title: "a" }, { store }), runFlow(flow, { id: "d1", title: "ab" }, { store })]);
 
-  assert.deepEqual(runs.map((run) => [run.status, run.error.message, run.rolledBack]), [["error", "500", true], ["error", "500", true]]);
+  assert.deepEqual(
+    runs.map((run) => [run.status, run.error.message, run.rolledBack]),
+    [
+      ["error", "500", true],
+      ["error", "500", true],
+    ],
+  );
   assert.deepEqual(store.get("draft"), { id: "d1", title: "" });
 });
 
 test("cancelling the run that waits to send cancels the runs merged into it", async () => {
   let called = false;
-  const flow = autosaveFlow(async () => { called = true; }, { delayMs: 50 });
+  const flow = autosaveFlow(
+    async () => {
+      called = true;
+    },
+    { delayMs: 50 },
+  );
   const controller = new AbortController();
 
   const first = runFlow(flow, { id: "d1", title: "a" }, { signal: controller.signal });
@@ -117,12 +148,12 @@ test("offline, the merged runs are one outbox entry with the merged input", asyn
   const storage = createMemoryOutboxStorage();
   const outbox = createMutationOutbox({ storage, flows: [flow], retryDelayMs: () => 0 });
 
-  const runs = await Promise.all([
-    runFlow(flow, { id: "d1", title: "a" }, { outbox }),
-    runFlow(flow, { id: "d1", body: "b" }, { outbox }),
-  ]);
+  const runs = await Promise.all([runFlow(flow, { id: "d1", title: "a" }, { outbox }), runFlow(flow, { id: "d1", body: "b" }, { outbox })]);
 
-  assert.deepEqual(runs.map((run) => run.queued), [true, true]);
+  assert.deepEqual(
+    runs.map((run) => run.queued),
+    [true, true],
+  );
   assert.equal(storage.size(), 1);
   assert.deepEqual((await storage.list())[0].input, { id: "d1", title: "a", body: "b" });
 
@@ -148,7 +179,13 @@ test("calls of different flows in the same tick travel in one batch, each with i
   ]);
 
   assert.equal(batches.length, 1);
-  assert.deepEqual(batches[0].map((item) => [item.name, item.context.mutationId]), [["renameTodo", "m-1"], ["toggleTodo", "m-2"]]);
+  assert.deepEqual(
+    batches[0].map((item) => [item.name, item.context.mutationId]),
+    [
+      ["renameTodo", "m-1"],
+      ["toggleTodo", "m-2"],
+    ],
+  );
   assert.deepEqual(renamed.data, { name: "renameTodo", id: "t1", title: "Milk" });
   assert.deepEqual(toggled.data, { name: "toggleTodo", id: "t2", done: true });
 });
@@ -159,10 +196,28 @@ test("createBatchAction runs each call through its own action, with idempotency 
   let renames = 0;
   let toggles = 0;
   const store = createMemoryIdempotencyStore();
-  const batch = createBatchAction({
-    renameTodo: createMutationAction(renameTodo, async (input) => { renames += 1; return { ...input, version: renames }; }, {}, { idempotency: { store } }),
-    toggleTodo: createMutationAction(toggleTodo, async () => { toggles += 1; throw new Error("db down"); }, {}),
-  }, { onError: (error, name) => assert.equal(`${name}: ${error.message}`, "toggleTodo: db down") });
+  const batch = createBatchAction(
+    {
+      renameTodo: createMutationAction(
+        renameTodo,
+        async (input) => {
+          renames += 1;
+          return { ...input, version: renames };
+        },
+        {},
+        { idempotency: { store } },
+      ),
+      toggleTodo: createMutationAction(
+        toggleTodo,
+        async () => {
+          toggles += 1;
+          throw new Error("db down");
+        },
+        {},
+      ),
+    },
+    { onError: (error, name) => assert.equal(`${name}: ${error.message}`, "toggleTodo: db down") },
+  );
   const batcher = createActionBatcher(batch);
   const renameFlow = renameTodo.client(batcher.action("renameTodo"));
   const toggleFlow = toggleTodo.client(batcher.action("toggleTodo"));
@@ -193,15 +248,21 @@ test("unknown names are answered with a failure, and an oversized batch is refus
 
 test("a batch that does not reach the server fails every call; maxSize sends at once", async () => {
   let sent = 0;
-  const batcher = createActionBatcher(async (items) => {
-    sent += 1;
-    if (sent === 1) throw new TypeError("Failed to fetch");
-    return items.map((item) => ({ ok: true, value: item.input }));
-  }, { maxSize: 2, delayMs: 10_000 });
+  const batcher = createActionBatcher(
+    async (items) => {
+      sent += 1;
+      if (sent === 1) throw new TypeError("Failed to fetch");
+      return items.map((item) => ({ ok: true, value: item.input }));
+    },
+    { maxSize: 2, delayMs: 10_000 },
+  );
   const action = batcher.action("save");
 
   const results = await Promise.allSettled([action(1), action(2)]);
-  assert.deepEqual(results.map((result) => result.status), ["rejected", "rejected"]);
+  assert.deepEqual(
+    results.map((result) => result.status),
+    ["rejected", "rejected"],
+  );
 
   const later = action(3);
   await batcher.flush();

@@ -1,7 +1,21 @@
 {
   "name": "mutaflow",
-  "version": "0.8.0",
-  "description": "Mutation orchestration for Next.js Server Actions",
+  "version": "1.0.0-rc.0",
+  "description": "Mutations that survive real users: optimistic UI, retries, conflicts, offline queues and cache invalidation for React and Next.js",
+  "keywords": [
+    "react",
+    "nextjs",
+    "server-actions",
+    "mutations",
+    "optimistic-ui",
+    "optimistic-updates",
+    "offline",
+    "idempotency",
+    "retries",
+    "conflicts",
+    "cache-invalidation",
+    "react-native"
+  ],
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -92,6 +106,7 @@
   },
   "files": [
     "dist",
+    "src",
     "README.md",
     "LICENSE"
   ],
@@ -100,11 +115,11 @@
     "prebuild": "npm run clean",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm run build && node ../../scripts/check-release.mjs"
   },
   "peerDependencies": {
-    "react": ">=19.0.0",
-    "swr": ">=2.0.0"
+    "react": "^19.0.0",
+    "swr": "^2.3.0"
   },
   "peerDependenciesMeta": {
     "swr": {

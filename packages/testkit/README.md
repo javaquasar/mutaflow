@@ -1,6 +1,6 @@
 # @mutaflow/testkit
 
-Testing helpers for Mutaflow optimistic flows.
+Testing helpers for Mutaflow: assertions on events, optimistic state, rollbacks and cache invalidation, race fuzzing, recording replay and contract coverage.
 
 ## Install
 
@@ -42,7 +42,7 @@ import {
 } from "@mutaflow/testkit";
 
 const flow = createFlow({
-  action: async (input) => ({ id: `todo:${input.title}`, title: input.title }),
+  action: async (input: { title: string }) => ({ id: `todo:${input.title}`, title: input.title }),
   optimistic: optimistic.insert({
     target: "todos:list",
     item: (input) => ({ id: `temp:${input.title}`, title: input.title, pending: true }),

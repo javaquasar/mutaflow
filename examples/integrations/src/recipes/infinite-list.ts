@@ -16,11 +16,14 @@ export function mapItems(data: Infinite | undefined, change: (items: Todo[], pag
   return data && { ...data, pages: data.pages.map((page, index) => ({ ...page, items: change(page.items, index) })) };
 }
 
-export function createInfiniteTodoFlows(queryClient: QueryClientLike, api: {
-  rename(input: { id: string; title: string }): Promise<Todo>;
-  create(input: { id: string; title: string }): Promise<Todo>;
-  remove(input: { id: string }): Promise<void>;
-}) {
+export function createInfiniteTodoFlows(
+  queryClient: QueryClientLike,
+  api: {
+    rename(input: { id: string; title: string }): Promise<Todo>;
+    create(input: { id: string; title: string }): Promise<Todo>;
+    remove(input: { id: string }): Promise<void>;
+  },
+) {
   const store = createQueryCacheStore(queryClient);
   const target = queryTarget(todosKey);
 

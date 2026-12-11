@@ -39,7 +39,10 @@ function todoFlows(createAction, toggleAction) {
   const toggleTodo = createFlow({
     name: "toggleTodo",
     action: toggleAction,
-    optimistic: { target: "todos", apply: (todos = [], input) => todos.map((todo) => (todo.id === input.id ? { ...todo, done: input.done } : todo)) },
+    optimistic: {
+      target: "todos",
+      apply: (todos = [], input) => todos.map((todo) => (todo.id === input.id ? { ...todo, done: input.done } : todo)),
+    },
   });
   return { createTodo, toggleTodo };
 }
@@ -58,7 +61,10 @@ test("a toggle of a todo that is still being created waits, and is sent with the
   const ids = createIdRegistry();
   const server = createServer();
   const toggled = [];
-  const { createTodo, toggleTodo } = todoFlows(server.action, async (input) => { toggled.push(input); return input; });
+  const { createTodo, toggleTodo } = todoFlows(server.action, async (input) => {
+    toggled.push(input);
+    return input;
+  });
   const store = createResourceStore({ todos: [] });
   const events = createMutationEventStore();
   const id = ids.create();
@@ -109,7 +115,9 @@ test("when the create fails, the toggle fails with DependencyError and its chang
   const ids = createIdRegistry();
   const server = createServer();
   let toggleCalls = 0;
-  const { createTodo, toggleTodo } = todoFlows(server.action, async () => { toggleCalls += 1; });
+  const { createTodo, toggleTodo } = todoFlows(server.action, async () => {
+    toggleCalls += 1;
+  });
   const store = createResourceStore({ todos: [] });
   const id = ids.create();
 
@@ -136,7 +144,12 @@ test("when the create fails, the toggle fails with DependencyError and its chang
 test("an undone create fails the runs that use its id", async () => {
   const ids = createIdRegistry();
   const controller = new AbortController();
-  const createTodo = createFlow({ name: "createTodo", action: async (input) => input, tempId: { from: (input) => input.id, to: (result) => result.id }, undo: { delayMs: 10_000 } });
+  const createTodo = createFlow({
+    name: "createTodo",
+    action: async (input) => input,
+    tempId: { from: (input) => input.id, to: (result) => result.id },
+    undo: { delayMs: 10_000 },
+  });
   const renameTodo = createFlow({ name: "renameTodo", action: async (input) => input });
   const id = ids.create();
 
@@ -191,19 +204,30 @@ test("offline: both runs are queued, and the outbox sends the create first and t
   assert.equal(created.queued, true);
   assert.equal(toggled.queued, true);
   assert.equal(toggled.error.reason, "queued");
-  assert.deepEqual(outbox.getSnapshot().map((entry) => [entry.flowName, entry.tempId]), [["createTodo", id], ["toggleTodo", undefined]]);
+  assert.deepEqual(
+    outbox.getSnapshot().map((entry) => [entry.flowName, entry.tempId]),
+    [
+      ["createTodo", id],
+      ["toggleTodo", undefined],
+    ],
+  );
 
   online = true;
   const flushed = await outbox.flush();
 
   assert.equal(flushed.settled, 2);
-  assert.deepEqual(sent, [["create", { id, title: "Milk" }], ["toggle", { id: "42", done: true }]]);
+  assert.deepEqual(sent, [
+    ["create", { id, title: "Milk" }],
+    ["toggle", { id: "42", done: true }],
+  ]);
   assert.equal(storage.size(), 0);
 });
 
 test("after a reload, the outbox still sends the create before the runs that use its id", async () => {
   const storage = createMemoryOutboxStorage();
-  const offline = async () => { throw new TypeError("Failed to fetch"); };
+  const offline = async () => {
+    throw new TypeError("Failed to fetch");
+  };
   const before = todoFlows(offline, offline);
   const pageIds = createIdRegistry();
   const pageOutbox = createMutationOutbox({ storage, flows: [before.createTodo, before.toggleTodo], ids: pageIds });
@@ -214,7 +238,10 @@ test("after a reload, the outbox still sends the create before the runs that use
   // A new page: a new registry that knows nothing of the id.
   const sent = [];
   const server = createServer();
-  const after = todoFlows(server.action, async (input) => { sent.push(input); return input; });
+  const after = todoFlows(server.action, async (input) => {
+    sent.push(input);
+    return input;
+  });
   const ids = createIdRegistry();
   const outbox = createMutationOutbox({ storage, flows: [after.createTodo, after.toggleTodo], ids, retryDelayMs: () => 0 });
 
@@ -231,7 +258,9 @@ test("after a reload, the outbox still sends the create before the runs that use
 test("a real id is written into queued entries, so they keep it", async () => {
   const ids = createIdRegistry();
   const storage = createMemoryOutboxStorage();
-  const offline = async () => { throw new TypeError("Failed to fetch"); };
+  const offline = async () => {
+    throw new TypeError("Failed to fetch");
+  };
   const flow = createFlow({ name: "rename", action: offline });
   const outbox = createMutationOutbox({ storage, flows: [flow], ids });
   const id = ids.create();
@@ -248,14 +277,20 @@ test("a real id is written into queued entries, so they keep it", async () => {
 
 test("a tempId.to that throws fails the waiting runs and is reported in hookErrors", async () => {
   const ids = createIdRegistry();
-  const createTodo = createFlow({ name: "createTodo", action: async () => ({}), tempId: { from: (input) => input.id, to: () => { throw new Error("no id in result"); } } });
+  const createTodo = createFlow({
+    name: "createTodo",
+    action: async () => ({}),
+    tempId: {
+      from: (input) => input.id,
+      to: () => {
+        throw new Error("no id in result");
+      },
+    },
+  });
   const toggleTodo = createFlow({ name: "toggleTodo", action: async () => {} });
   const id = ids.create();
 
-  const [created, toggled] = await Promise.all([
-    runFlow(createTodo, { id }, { ids }),
-    runFlow(toggleTodo, { id }, { ids }),
-  ]);
+  const [created, toggled] = await Promise.all([runFlow(createTodo, { id }, { ids }), runFlow(toggleTodo, { id }, { ids })]);
 
   assert.equal(created.status, "success");
   assert.equal(created.hookErrors[0].message, "no id in result");

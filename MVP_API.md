@@ -1,5 +1,9 @@
 # Mutaflow MVP API v0.1
 
+<!-- check-doc-examples: skip (a historical design document) -->
+
+> **Historical.** This is the design of v0.1, kept for its reasoning. The API has changed since: see the [mutaflow README](packages/mutaflow/README.md) and [api/](api/) for the current one.
+
 ## Design Goal
 
 Mutaflow v0.1 should feel clearly different from next-safe-action.

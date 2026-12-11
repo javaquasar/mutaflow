@@ -24,11 +24,7 @@ function ensureNote(id: string): Note {
 }
 
 export function getNote(id: string) {
-  return unstable_cache(
-    async () => ({ ...ensureNote(id), writes: writes.get(id) ?? 0 }),
-    ["notes.byId", id],
-    { tags: noteTags(id) },
-  )();
+  return unstable_cache(async () => ({ ...ensureNote(id), writes: writes.get(id) ?? 0 }), ["notes.byId", id], { tags: noteTags(id) })();
 }
 
 export function currentNote(id: string): Note | undefined {

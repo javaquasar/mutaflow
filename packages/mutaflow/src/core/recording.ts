@@ -81,10 +81,10 @@ export function parseRecording(value: string | unknown): MutationRecording {
   const data: unknown = typeof value === "string" ? JSON.parse(value) : value;
 
   if (
-    !data
-    || typeof data !== "object"
-    || (data as { format?: unknown }).format !== RECORDING_FORMAT
-    || !Array.isArray((data as { events?: unknown }).events)
+    !data ||
+    typeof data !== "object" ||
+    (data as { format?: unknown }).format !== RECORDING_FORMAT ||
+    !Array.isArray((data as { events?: unknown }).events)
   ) {
     throw new Error("parseRecording: this is not a mutaflow recording.");
   }

@@ -69,6 +69,9 @@ jobs:
 
       - run: npm ci
 
+      - name: Formatting and lint
+        run: npm run format:check && npm run lint
+
       - name: Typecheck
         run: npm run typecheck
 
@@ -78,6 +81,7 @@ jobs:
       - name: Security tests
         run: npm run test:security
 
+      # Runs scripts/check-release.mjs first: public API, documented imports, tarballs.
       - name: Publish
         env:
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}

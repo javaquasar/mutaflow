@@ -26,7 +26,15 @@ const POSTGRES_URL = process.env.POSTGRES_URL;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const run = `${process.pid}_${Date.now()}`;
 
-const databases = [{ name: "PGlite", connect: async () => { const db = new PGlite(); return { client: db, close: () => db.close() }; } }];
+const databases = [
+  {
+    name: "PGlite",
+    connect: async () => {
+      const db = new PGlite();
+      return { client: db, close: () => db.close() };
+    },
+  },
+];
 if (POSTGRES_URL) {
   databases.push({
     name: "Postgres (pg)",
@@ -43,7 +51,12 @@ for (const database of databases) {
     let db;
     let close;
     // Tables of this run, so runs against a shared server do not meet.
-    const tables = { idempotency: `it_idem_${run}`, sagas: `it_sagas_${run}`, rateLimits: `it_limits_${run}`, invalidations: `it_inval_${run}` };
+    const tables = {
+      idempotency: `it_idem_${run}`,
+      sagas: `it_sagas_${run}`,
+      rateLimits: `it_limits_${run}`,
+      invalidations: `it_inval_${run}`,
+    };
 
     before(async () => {
       ({ client: db, close } = await database.connect());
@@ -67,8 +80,9 @@ for (const database of databases) {
       const instanceB = createPostgresIdempotencyStore(db, { tables });
       const key = `race:${run}`;
 
-      const results = await Promise.all(Array.from({ length: 12 }, (_, index) =>
-        (index % 2 ? instanceA : instanceB).claim(key, `fp-${index}`, 60_000)));
+      const results = await Promise.all(
+        Array.from({ length: 12 }, (_, index) => (index % 2 ? instanceA : instanceB).claim(key, `fp-${index}`, 60_000)),
+      );
 
       assert.equal(results.filter((result) => result === undefined).length, 1);
       assert.equal(new Set(results.filter(Boolean).map((record) => record.fingerprint)).size, 1);
@@ -79,8 +93,12 @@ for (const database of databases) {
       const renameTodo = defineMutation({ name: "renameTodo" });
       const handler = async (input) => ({ id: input.id, title: input.title, version: (saved += 1) });
       const bindings = { revalidateTag: () => {} };
-      const onA = createMutationAction(renameTodo, handler, bindings, { idempotency: { store: createPostgresIdempotencyStore(db, { tables }) } });
-      const onB = createMutationAction(renameTodo, handler, bindings, { idempotency: { store: createPostgresIdempotencyStore(db, { tables }) } });
+      const onA = createMutationAction(renameTodo, handler, bindings, {
+        idempotency: { store: createPostgresIdempotencyStore(db, { tables }) },
+      });
+      const onB = createMutationAction(renameTodo, handler, bindings, {
+        idempotency: { store: createPostgresIdempotencyStore(db, { tables }) },
+      });
       const mutationId = `rename-${run}`;
 
       const first = await onA({ id: "t1", title: "Oat milk" }, { mutationId });
@@ -95,14 +113,41 @@ for (const database of databases) {
       const saga = defineSaga({
         name: "checkout",
         steps: [
-          { name: "reserve", run: async () => { log.push("reserve"); return "r1"; }, compensate: async () => { log.push("release"); } },
-          { name: "charge", run: async () => { log.push("charge"); return "ch_1"; } },
-          { name: "confirm", run: async ({ results }) => { log.push("confirm"); return { charge: results.charge }; } },
+          {
+            name: "reserve",
+            run: async () => {
+              log.push("reserve");
+              return "r1";
+            },
+            compensate: async () => {
+              log.push("release");
+            },
+          },
+          {
+            name: "charge",
+            run: async () => {
+              log.push("charge");
+              return "ch_1";
+            },
+          },
+          {
+            name: "confirm",
+            run: async ({ results }) => {
+              log.push("confirm");
+              return { charge: results.charge };
+            },
+          },
         ],
       });
       const storeA = createPostgresSagaStore(db, { tables });
       let saves = 0;
-      const dying = { get: storeA.get, set: async (key, state, ttl) => { await storeA.set(key, state, ttl); if ((saves += 1) === 2) throw new Error("SIGKILL"); } };
+      const dying = {
+        get: storeA.get,
+        set: async (key, state, ttl) => {
+          await storeA.set(key, state, ttl);
+          if ((saves += 1) === 2) throw new Error("SIGKILL");
+        },
+      };
       const mutationId = `saga-${run}`;
 
       await assert.rejects(createSagaRunner(saga, { store: dying })({}, { mutationId }), /SIGKILL/);
@@ -113,7 +158,10 @@ for (const database of databases) {
     });
 
     test("a failed saga is answered with the same failure on a retry", async () => {
-      const saga = defineSaga({ name: "transfer", steps: [{ name: "credit", run: async () => actionFailure({ code: "account_closed" }) }] });
+      const saga = defineSaga({
+        name: "transfer",
+        steps: [{ name: "credit", run: async () => actionFailure({ code: "account_closed" }) }],
+      });
       const mutationId = `transfer-${run}`;
       const first = await createSagaRunner(saga, { store: createPostgresSagaStore(db, { tables }) })({}, { mutationId });
       const retry = await createSagaRunner(saga, { store: createPostgresSagaStore(db, { tables }) })({}, { mutationId });
@@ -183,7 +231,9 @@ if (POSTGRES_URL) {
     await Promise.all(listeners.map((client) => client.connect()));
     const channel = `it_channel_${run}`;
     try {
-      const [hubA, hubB] = listeners.map((listener) => createInvalidationHub({ transport: createPostgresInvalidationTransport(pool, listener, { channel }) }));
+      const [hubA, hubB] = listeners.map((listener) =>
+        createInvalidationHub({ transport: createPostgresInvalidationTransport(pool, listener, { channel }) }),
+      );
       const seen = [];
       hubB.subscribe((message) => seen.push(message.action));
       await sleep(100);
@@ -224,7 +274,10 @@ if (POSTGRES_URL) {
 
       await slow.query("COMMIT");
       const afterCommit = await log.read(during.cursor, 100);
-      assert.deepEqual(afterCommit.messages.map((item) => item.action), ["A", "B"]);
+      assert.deepEqual(
+        afterCommit.messages.map((item) => item.action),
+        ["A", "B"],
+      );
     } finally {
       slow.release();
       await pool.query(`DROP TABLE IF EXISTS "it_late_${run}"`);
@@ -254,7 +307,12 @@ if (POSTGRES_URL) {
       const hub = createInvalidationHub({ transport: createPostgresInvalidationTransport(pool, connect, { channel, reconnectMs: 50 }) });
       const seen = [];
       let resets = 0;
-      hub.subscribe((message) => seen.push(message.action), () => { resets += 1; });
+      hub.subscribe(
+        (message) => seen.push(message.action),
+        () => {
+          resets += 1;
+        },
+      );
       for (let i = 0; i < 100 && opened.length === 0; i += 1) await sleep(10);
       await sleep(100);
 

@@ -1,9 +1,4 @@
-export {
-  createNextSafeActionAdapter,
-  createServerActionAdapter,
-  isNextSafeActionError,
-  NextSafeActionError,
-} from "./adapters.js";
+export { createServerActionAdapter } from "./adapters.js";
 
 import type { ConsistencyPreset, InvalidateEntry } from "../types.js";
 
@@ -33,10 +28,7 @@ function createBuilder(kind: "tag" | "path", segments: string[] = []): BuilderPr
     value: kind === "tag" ? nextSegments.join(".") : `/${nextSegments.join("/")}`,
   });
 
-  const callable = (...args: unknown[]) => buildValue([
-    ...segments,
-    ...args.map((arg) => String(arg)),
-  ]);
+  const callable = (...args: unknown[]) => buildValue([...segments, ...args.map((arg) => String(arg))]);
 
   return new Proxy(callable as BuilderProxy, {
     get(_target, property: string | symbol) {
@@ -66,10 +58,7 @@ function createBuilder(kind: "tag" | "path", segments: string[] = []): BuilderPr
       return createBuilder(kind, [...segments, property]);
     },
     apply(_target, _thisArg, args: unknown[]) {
-      return buildValue([
-        ...segments,
-        ...args.map((arg) => String(arg)),
-      ]);
+      return buildValue([...segments, ...args.map((arg) => String(arg))]);
     },
   });
 }
@@ -90,11 +79,7 @@ function createConsistencyPreset(
   return {
     strategy,
     readYourOwnWrites: options.readYourOwnWrites ?? strategy === "immediate",
-    invalidations: normalizeInvalidations([
-      ...(options.invalidate ?? []),
-      ...(options.tags ?? []),
-      ...(options.paths ?? []),
-    ]),
+    invalidations: normalizeInvalidations([...(options.invalidate ?? []), ...(options.tags ?? []), ...(options.paths ?? [])]),
   };
 }
 
@@ -114,7 +99,9 @@ export const consistency = {
       readYourOwnWrites: false,
     });
   },
-  manual(options: { tags?: InvalidateEntry[]; paths?: InvalidateEntry[]; invalidate?: InvalidateEntry[]; readYourOwnWrites?: boolean } = {}) {
+  manual(
+    options: { tags?: InvalidateEntry[]; paths?: InvalidateEntry[]; invalidate?: InvalidateEntry[]; readYourOwnWrites?: boolean } = {},
+  ) {
     return createConsistencyPreset("manual", options);
   },
   tags(entries: InvalidateEntry[]) {
@@ -131,15 +118,11 @@ export const consistency = {
   },
 };
 
-export function defineTags<T extends InvalidationRegistryShape>(
-  factory: (builder: typeof tags) => T,
-): T {
+export function defineTags<T extends InvalidationRegistryShape>(factory: (builder: typeof tags) => T): T {
   return factory(tags);
 }
 
-export function definePaths<T extends InvalidationRegistryShape>(
-  factory: (builder: typeof paths) => T,
-): T {
+export function definePaths<T extends InvalidationRegistryShape>(factory: (builder: typeof paths) => T): T {
   return factory(paths);
 }
 
@@ -169,9 +152,7 @@ export function cacheTags(...entries: InvalidateEntry[]): string[] {
   });
 }
 
-export function createInvalidationRegistry<T extends InvalidationRegistryShape>(
-  registry: T,
-): T {
+export function createInvalidationRegistry<T extends InvalidationRegistryShape>(registry: T): T {
   return registry;
 }
 

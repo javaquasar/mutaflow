@@ -99,9 +99,7 @@ export function createSentrySink(options: SentrySinkOptions): MutationEventSink 
       return;
     }
 
-    const shouldCapture = typeof captureError === "function"
-      ? captureError(event)
-      : captureError ?? !isFlowActionError(event.error);
+    const shouldCapture = typeof captureError === "function" ? captureError(event) : (captureError ?? !isFlowActionError(event.error));
 
     if (!shouldCapture) {
       return;

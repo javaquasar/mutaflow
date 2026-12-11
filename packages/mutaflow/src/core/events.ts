@@ -1,18 +1,16 @@
-import type {
-  MutationEvent,
-  MutationEventListener,
-  MutationEventStore,
-  MutationEventStoreOptions,
-} from "../types.js";
+import type { MutationEvent, MutationEventListener, MutationEventStore, MutationEventStoreOptions } from "../types.js";
+import { notifyListeners } from "./listeners.js";
 
 const DEFAULT_LIMIT = 1000;
 
 export function createMutationEventStore(options: MutationEventStoreOptions = {}): MutationEventStore {
   const limit = Math.max(0, options.limit ?? DEFAULT_LIMIT);
   const sinks = options.sinks ?? [];
-  const onSinkError = options.onSinkError ?? ((error: unknown) => {
-    console.error("[mutaflow] event sink failed", error);
-  });
+  const onSinkError =
+    options.onSinkError ??
+    ((error: unknown) => {
+      console.error("[mutaflow] event sink failed", error);
+    });
 
   // Replaced, never mutated, so `getEvents()` returns a stable snapshot for
   // useSyncExternalStore between emits.
@@ -20,9 +18,7 @@ export function createMutationEventStore(options: MutationEventStoreOptions = {}
   const listeners = new Set<MutationEventListener>();
 
   function notify() {
-    for (const listener of listeners) {
-      listener();
-    }
+    notifyListeners(listeners, [], "event store");
   }
 
   function append(event: MutationEvent) {
@@ -30,9 +26,7 @@ export function createMutationEventStore(options: MutationEventStoreOptions = {}
       return;
     }
 
-    events = events.length >= limit
-      ? [...events.slice(events.length - limit + 1), event]
-      : [...events, event];
+    events = events.length >= limit ? [...events.slice(events.length - limit + 1), event] : [...events, event];
     notify();
   }
 

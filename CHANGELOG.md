@@ -4,9 +4,68 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+## 1.0.0-rc.0
+
+The first release candidate of 1.0, published under the `next` dist-tag: `npm install mutaflow@next`. It removes the APIs that 0.8 deprecated, fixes the bugs below and sets upper bounds on the peer dependencies. 1.0.0 follows when it has been used in real apps and nothing in the stable API needs to change ([roadmap](docs/ROADMAP.md)).
+
+All four packages are released at 1.0.0-rc.0; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0-rc.0`.
+
+### Fixed
+
+- A run queued behind another with the same `concurrency` key started as soon as the one before it had an answer, before that answer was part of the confirmed state. Its action could read the old state, such as an old version, and the server refused it as a conflict nobody made. The next run now starts once the result is confirmed.
+- `MutaflowDevtools` left open before a reload broke hydration in a server-rendered app: it read the saved open state during the first render, so the browser rendered an open panel over the closed one from the server, and React threw the page's HTML away and rendered it again. The saved state is now read once mounted.
+- Idempotency (`createMutationAction` and `withFlowContract` with `idempotency`): when the store failed after the handler had run (Redis restarting, say), the call threw although the change was made, so the client rolled it back and retried. And the id stayed claimed for `ttlMs`, 24 hours by default: a server that died mid-call, or a result that could not be stored, answered every retry with `"mutation_in_progress"` for a day. The caller now gets the handler's answer and the store error is logged; while the handler runs, the id is claimed for `pendingTtlMs` (new, default 5 minutes), after which a retry runs again. A store that fails to free the id after a failed call no longer replaces the handler's error with its own.
+- `createRedisInvalidationTransport` did not tell the hub when the subscriber's connection had dropped, so browsers silently missed the invalidations published meanwhile (Redis pub/sub keeps nothing). `RedisSubscribe` gets a third argument, `onGap`, to call once the connection is back; the hub then sends browsers a `reset`. The examples call it, and catch the promises of `subscribe` and `unsubscribe`: one rejected while Redis was down, unhandled, stopped the Node process.
+- The devtools timeline showed `duration: pending` for a finished run when its last two events had the same timestamp.
+- `createSwrStore`: before `useSwrStore` connected it to an `SWRConfig` (on the first render), an optimistic update was applied twice and the confirmed value took the optimistic one, so a toggle showed the old state.
+- `createTabSync`: a message on the channel with `type: "event"` and no event, from another script or another version, threw in the message handler. Messages without the fields of a run are now ignored.
+- `createTabSync`: a tab that ended without its `pagehide` message reaching the others (it crashed, the browser discarded it, or closed it too fast, as WebKit does) left its runs in flight in the other tabs for good: "Saving in another tab…" never went away. Each tab now holds a Web Lock while it is open, and the others end its runs when the browser lets it go. `locks: false` turns it off.
+- A subscriber that threw (a component, a devtools panel, the app's own `subscribe` callback) stopped the other subscribers of the event store, resource store, outbox, fault injector, id registry or SWR store from hearing the change, and an event-store subscriber that threw failed the run. The error is now logged as `[mutaflow] … listener failed` and the others are still called.
+
+### Upgrading from 0.8
+
+[docs/migration/from-0.8.md](docs/migration/from-0.8.md) lists what replaces each removed name, with examples. An app on 0.8 (or 0.7) that uses none of them needs no change: the published-packages example of 0.8.0 builds on 1.0.0-rc.0 as it is.
+
+`createFlow` throws a `TypeError` when its config has `afterSuccess` or `afterError`, and names `onSuccess` or `onError`. TypeScript reports them only in an object literal written in the call; a config from JavaScript, or built apart, would have had its hook silently never called.
+
+### Changed
+
+- Peer dependencies have upper bounds: `react` `^19.0.0` (was `>=19.0.0`), `swr` `^2.3.0` (was `>=2.0.0`; 2.3.0 is the first SWR that supports React 19) and, for `@mutaflow/eslint-plugin`, `eslint` `^9.0.0 || ^10.0.0` (was `>=9`). CI runs the tests on the oldest of each, on Node 24 and 26, and type-checks with TypeScript 7.
+- The packages ship their TypeScript sources next to `dist`. The source maps and declaration maps pointed to `src`, which was not published: bundlers warned about missing sources, and "go to definition" did not reach the code. A stack trace now leads to `node_modules/mutaflow/src/...`. `mutaflow` is 257 kB packed (was 190 kB); what an app bundles does not change.
+- `@mutaflow/devtools` and `@mutaflow/testkit` describe what they do in `package.json` and have keywords.
+- `createResourceStore` and `createQueryCacheStore` return `LayeredResourceStore`, a new type in which `getConfirmed`, `pendingLayers` and the layer methods are not optional. `store.getConfirmed("todos")` from the README did not compile in strict mode.
+- The code examples of the documentation are type-checked against the built packages (`npm run check:examples`, part of `npm test` and of publishing). Examples that did not compile were fixed: a missing type argument to `queryTarget`, `context?.mutationId` in the payment recipe, JSX in a `ts` block, imports the SWR and React Router examples needed, and an ESLint plugin example that used one name for the action and its contract. `MVP_API.md`, the design of v0.1, is marked as historical.
+- Property tests check the promises of the README over hundreds of random sequences of runs, answers, failures, cancels, refetches, lost connections and reloads: the view of the store, the screen during and after runs, `queue`, `drop` and `latest`, each outbox entry applied once, and temporary ids never reaching the server.
+- The README says what cancelling a run whose request is already out does.
+- The Quick Start works when copied into a new Next.js app: it imports what each file uses, gives `optimistic.insert` the types it cannot infer (without them `input` was `unknown` and the flow did not compile in strict mode), and shows the page that reads the posts under the tag the contract invalidates. Without that page, a new post disappeared on reload.
+- The documentation site passes axe on every page (contrast of code, buttons and labels, the search button's name, sidebar groups that were buttons around links), fits a phone's width, has a favicon, and keeps the demo's place while it loads. CI checks its links to headings and images, and runs axe and a phone-width check on every page.
+- What 1.0.0-rc.0 writes to storage and the wire (outbox entries in each storage, idempotency records and keys in Redis and Postgres, the Postgres tables, tab messages, HTTP requests and answers, realtime frames, poll pages and cursors, recordings) is kept in `tests/fixtures/wire/1.0.0-rc.0.json`, and every later version is tested to read it. Publishing needs the fixture of the version (`npm run wire:fixtures`). `docs/STABILITY.md` lists the formats it left out.
+- Browser tests (`npm run test:browser`) run the outbox, tab sync, `tabs: true` and shared polling in Chromium, Firefox and WebKit with their own IndexedDB, BroadcastChannel, Web Locks and offline mode.
+- Every hook of `mutaflow/react` and the devtools are tested rendering on the server with no DOM, hydrating that HTML with no mismatch, and in `<StrictMode>`: one action call and one set of events per run, no run aborted by the second mount, and no subscription left after unmounting.
+- Mutation testing of the core with Stryker (`npm run test:mutation`), weekly in CI.
+- Fault tests run server actions on Redis through a proxy that cuts or slows every connection: Redis down before or during a call, a server that dies mid-call, the same request delivered many times to two instances over a slow network, the rate limiter with Redis down, and a dropped pub/sub connection, with ioredis and node-redis. CI runs them against Redis 6.2, Redis 8 and Valkey; without `REDIS_URL`, against a small Redis in the test process.
+- Leak tests: 10 000 runs (succeeding, failing with retries, cancelled), 1 000 mounts and unmounts of every hook and the devtools, 2 000 mutations through the outbox, 500 tabs and 5 000 invalidation streams leave the heap where it was, give or take 1 MB, and no subscription, timer or channel behind.
+- Benchmarks (`npm run bench`, in CI): the cost of a run, of subscribers, of the event log, the outbox, an idempotent server action and a realtime message, measured against a fixed piece of JavaScript so the budgets hold on any machine, and checks that costs grow no faster than they should.
+- `npm run check:edge` (in CI) runs the server entry points (`mutaflow/next/server`, `http`, `realtime`, `redis`, `saga`) in Cloudflare's workerd and Vercel's Edge Runtime: a Server Action and an HTTP handler with idempotency and retries, a saga that compensates, the Redis store over a raw-command client, polling, and a stream that gets what another request publishes.
+- `scripts/check-packages.mjs`, run by each package's `prepublishOnly`, no longer inherits the options of `npm publish` (`--dry-run`, `--tag`): a manual dry run failed, and a manual publish with `--tag next` would have installed the peers at their `next` tag. The `mutaflow-contracts` bin of `@mutaflow/testkit` is written as npm normalizes it (`dist/cli.js`), so publishing no longer warns that it "was invalid and removed".
+- `npm run check:bundlers` (in CI) builds an app that uses every browser entry point with Vite 8 and webpack 5 in production mode, and runs it in Chromium. It checks that the bundle holds no server code and that both bundlers leave out what the bundle-size scenarios do not import.
+- Publishing runs `scripts/check-release.mjs` first, from the release script and from each package's `prepublishOnly`: the public API matches `api/`, every name the docs import from `mutaflow` is exported, and the tarballs hold only `dist`, `src` and the docs, have consistent metadata, source maps that resolve, and entry points that import in Node and type-check strictly in an empty project. CI runs the same checks, plus Prettier and ESLint, on every pull request.
+
+### Removed
+
+Each was deprecated in 0.8, and its `@deprecated` note named the replacement; [the upgrade guide](docs/migration/from-0.8.md) lists them all.
+
+- `afterSuccess` and `afterError`: use `onSuccess` and `onError`, which get the same context.
+- From `mutaflow/next`: `createNextSafeActionAdapter`, `NextSafeActionError` and `isNextSafeActionError`. From `mutaflow`: the `NextSafeAction*` types. From `mutaflow/next-safe-action`: the `nextSafeAction` alias. Everything for next-safe-action is in `mutaflow/next-safe-action`.
+- `createNextServerHelpers` from `mutaflow/next/server`.
+- `UseFormFlowOptions`: use `UseFlowFormOptions`.
+- From `mutaflow`: `resolveFlowAction`, `isFlowActionAdapter`, `getInstalledFaultInjector`, `unwrapActionResult`, `deepEqual` and `defaultIdRegistry`.
+- From the `IdRegistry` type: `begin`, `settle`, `fail`, `queue`, `references`, `rewrite` and `rewriteKnown`, which runs and the outbox call. A registry is made with `createIdRegistry()`; `create`, `resolve`, `status` and `subscribe` stay.
+- From `FlowRunOptions`: `applyOptimistic` and `undoDelayMs`, which only `useOptimisticFlow`, the outbox and `@mutaflow/testkit` pass.
+
 ## 0.8.0
 
-The last minor release before 1.0, and the public API as 1.0 will freeze it: `defineMutation` is stable, every change from the [API review](docs/API-REVIEW-1.0.md) is in, and what 1.0 removes is deprecated. [Migrating to 1.0](docs/migration/to-1.0.md) lists each deprecated API and what replaces it.
+The last minor release before 1.0, and the public API as 1.0 will freeze it: `defineMutation` is stable, every change from the [API review](docs/API-REVIEW-1.0.md) is in, and what 1.0 removes is deprecated.
 
 All four packages are released at 0.8.0. `@mutaflow/eslint-plugin` changes only in requiring Node.js 24.
 
@@ -28,7 +87,7 @@ All four packages are released at 0.8.0. `@mutaflow/eslint-plugin` changes only 
 
 ### Deprecated
 
-Each still works in 0.8 and is removed in 1.0; see [Migrating to 1.0](docs/migration/to-1.0.md).
+Each still works in 0.8 and is removed in 1.0; its `@deprecated` note names the replacement.
 
 - `afterSuccess` and `afterError`: use `onSuccess` and `onError`.
 - The next-safe-action re-exports from `mutaflow/next` (`createNextSafeActionAdapter`, `NextSafeActionError`, `isNextSafeActionError`) and the `NextSafeAction*` types from `mutaflow`: import them from `mutaflow/next-safe-action`. The `nextSafeAction` alias: use `createNextSafeActionAdapter`.

@@ -14,7 +14,8 @@ Object.defineProperty(globalThis, "navigator", { value: { product: "ReactNative"
 
 const { createFlow, createResourceStore, runFlow } = await import("../packages/mutaflow/dist/index.js");
 const { createMutationOutbox } = await import("../packages/mutaflow/dist/outbox.js");
-const { appStateTrigger, createAsyncStorageOutboxStorage, createMmkvOutboxStorage, netInfoTrigger } = await import("../packages/mutaflow/dist/react-native.js");
+const { appStateTrigger, createAsyncStorageOutboxStorage, createMmkvOutboxStorage, netInfoTrigger } =
+  await import("../packages/mutaflow/dist/react-native.js");
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -24,8 +25,12 @@ function createAsyncStorage({ multiGet = true, getMany = false } = {}) {
   const storage = {
     data,
     getItem: async (key) => data.get(key) ?? null,
-    setItem: async (key, value) => { data.set(key, value); },
-    removeItem: async (key) => { data.delete(key); },
+    setItem: async (key, value) => {
+      data.set(key, value);
+    },
+    removeItem: async (key) => {
+      data.delete(key);
+    },
     getAllKeys: async () => [...data.keys()],
   };
   if (multiGet) storage.multiGet = async (keys) => keys.map((key) => [key, data.get(key) ?? null]);
@@ -42,7 +47,16 @@ function createMmkv(version) {
   return mmkv;
 }
 
-const entry = (mutationId, input = { title: mutationId }) => ({ mutationId, flowName: "saveNote", flowId: `f-${mutationId}`, input, attempts: 1, createdAt: 1, notBefore: 0, nextAttemptAt: 0 });
+const entry = (mutationId, input = { title: mutationId }) => ({
+  mutationId,
+  flowName: "saveNote",
+  flowId: `f-${mutationId}`,
+  input,
+  attempts: 1,
+  createdAt: 1,
+  notBefore: 0,
+  nextAttemptAt: 0,
+});
 
 const storages = [
   ["AsyncStorage 3 (getMany)", () => createAsyncStorage({ multiGet: false, getMany: true })],
@@ -54,7 +68,8 @@ const storages = [
 
 for (const [name, create] of storages) {
   describe(`outbox storage in ${name}`, () => {
-    const open = (backend, prefix) => (name.startsWith("MMKV") ? createMmkvOutboxStorage(backend, { prefix }) : createAsyncStorageOutboxStorage(backend, { prefix }));
+    const open = (backend, prefix) =>
+      name.startsWith("MMKV") ? createMmkvOutboxStorage(backend, { prefix }) : createAsyncStorageOutboxStorage(backend, { prefix });
 
     test("puts, lists, replaces and deletes entries", async () => {
       const backend = create();
@@ -64,9 +79,18 @@ for (const [name, create] of storages) {
       await storage.put({ ...entry("m-1"), attempts: 2 });
 
       const listed = (await storage.list()).sort((a, b) => a.mutationId.localeCompare(b.mutationId));
-      assert.deepEqual(listed.map((item) => [item.mutationId, item.attempts]), [["m-1", 2], ["m-2", 1]]);
+      assert.deepEqual(
+        listed.map((item) => [item.mutationId, item.attempts]),
+        [
+          ["m-1", 2],
+          ["m-2", 1],
+        ],
+      );
       await storage.delete("m-1");
-      assert.deepEqual((await storage.list()).map((item) => item.mutationId), ["m-2"]);
+      assert.deepEqual(
+        (await storage.list()).map((item) => item.mutationId),
+        ["m-2"],
+      );
     });
 
     test("keeps to its prefix, and skips a damaged entry", async () => {
@@ -78,8 +102,14 @@ for (const [name, create] of storages) {
       backend.data.set("unrelated", "{}");
       backend.data.set("notes:broken", "{not json");
 
-      assert.deepEqual((await notes.list()).map((item) => item.mutationId), ["n-1"]);
-      assert.deepEqual((await tasks.list()).map((item) => item.mutationId), ["t-1"]);
+      assert.deepEqual(
+        (await notes.list()).map((item) => item.mutationId),
+        ["n-1"],
+      );
+      assert.deepEqual(
+        (await tasks.list()).map((item) => item.mutationId),
+        ["t-1"],
+      );
     });
   });
 }
@@ -88,8 +118,15 @@ for (const [name, create] of storages) {
 function createNetInfo(state) {
   const listeners = new Set();
   return {
-    set(next) { state = next; for (const listener of listeners) listener(state); },
-    addEventListener(listener) { listeners.add(listener); listener(state); return () => listeners.delete(listener); },
+    set(next) {
+      state = next;
+      for (const listener of listeners) listener(state);
+    },
+    addEventListener(listener) {
+      listeners.add(listener);
+      listener(state);
+      return () => listeners.delete(listener);
+    },
     listeners,
   };
 }
@@ -97,8 +134,13 @@ function createNetInfo(state) {
 function createAppState() {
   const listeners = new Set();
   return {
-    set(state) { for (const listener of listeners) listener(state); },
-    addEventListener(type, listener) { listeners.add(listener); return { remove: () => listeners.delete(listener) }; },
+    set(state) {
+      for (const listener of listeners) listener(state);
+    },
+    addEventListener(type, listener) {
+      listeners.add(listener);
+      return { remove: () => listeners.delete(listener) };
+    },
     listeners,
   };
 }
@@ -106,7 +148,9 @@ function createAppState() {
 test("netInfoTrigger flushes when the device comes back online, not on the first report", () => {
   const netInfo = createNetInfo({ isConnected: true, isInternetReachable: true });
   let flushes = 0;
-  const stop = netInfoTrigger(netInfo)(() => { flushes += 1; });
+  const stop = netInfoTrigger(netInfo)(() => {
+    flushes += 1;
+  });
 
   assert.equal(flushes, 0, "already online when it started: start() flushes anyway");
   netInfo.set({ isConnected: true, isInternetReachable: false }); // wifi without internet
@@ -125,7 +169,9 @@ test("netInfoTrigger flushes when the device comes back online, not on the first
 test("appStateTrigger flushes when the app returns to the foreground", () => {
   const appState = createAppState();
   let flushes = 0;
-  const stop = appStateTrigger(appState)(() => { flushes += 1; });
+  const stop = appStateTrigger(appState)(() => {
+    flushes += 1;
+  });
   appState.set("background");
   appState.set("active");
   assert.equal(flushes, 1);
@@ -187,7 +233,13 @@ test("without crypto (Hermes without a polyfill), mutation ids still work and a 
   console.warn = (message) => warnings.push(String(message));
   try {
     const ids = [];
-    const flow = createFlow({ name: "saveNote", action: async (_, context) => { ids.push(context.mutationId); return {}; } });
+    const flow = createFlow({
+      name: "saveNote",
+      action: async (_, context) => {
+        ids.push(context.mutationId);
+        return {};
+      },
+    });
     await runFlow(flow, {});
     await runFlow(flow, {});
 
@@ -205,7 +257,10 @@ describe("the AsyncStorage outbox keeps an index of its entries", () => {
     const backend = createAsyncStorage({ multiGet: false, getMany: true });
     let listings = 0;
     const getAllKeys = backend.getAllKeys;
-    backend.getAllKeys = async () => { listings += 1; return getAllKeys(); };
+    backend.getAllKeys = async () => {
+      listings += 1;
+      return getAllKeys();
+    };
     for (let i = 0; i < 50; i += 1) backend.data.set(`app:${i}`, "x");
 
     const storage = createAsyncStorageOutboxStorage(backend);
@@ -238,10 +293,16 @@ describe("the AsyncStorage outbox keeps an index of its entries", () => {
     await storage.put(entry("m-1"));
     // The app died after writing the index for m-2 but before its entry.
     backend.data.set("mutaflow:outbox:#index", JSON.stringify(["m-1", "m-2"]));
-    assert.deepEqual((await createAsyncStorageOutboxStorage(backend).list()).map((item) => item.mutationId), ["m-1"]);
+    assert.deepEqual(
+      (await createAsyncStorageOutboxStorage(backend).list()).map((item) => item.mutationId),
+      ["m-1"],
+    );
 
     backend.data.set("mutaflow:outbox:#index", "{oops");
-    assert.deepEqual((await createAsyncStorageOutboxStorage(backend).list()).map((item) => item.mutationId), ["m-1"]);
+    assert.deepEqual(
+      (await createAsyncStorageOutboxStorage(backend).list()).map((item) => item.mutationId),
+      ["m-1"],
+    );
     assert.deepEqual(JSON.parse(backend.data.get("mutaflow:outbox:#index")), ["m-1"]);
   });
 });

@@ -1,13 +1,6 @@
 // Type-level tests: compiled with `tsc -p tests/types` (part of `npm run typecheck`).
 // Every `@ts-expect-error` must hit a real error, otherwise tsc fails.
-import {
-  createFlow,
-  createResourceStore,
-  defineResource,
-  optimistic,
-  runFlow,
-  type FlowDefinition,
-} from "mutaflow";
+import { createFlow, createResourceStore, defineResource, optimistic, runFlow, type FlowDefinition } from "mutaflow";
 import { useOptimisticFlow, useResource } from "mutaflow/react";
 import { createTestStore, expectResource } from "@mutaflow/testkit";
 
@@ -121,7 +114,7 @@ optimistic.update({
 // Untyped flows keep working.
 const untypedFlow = createFlow({
   action: createTodo,
-  optimistic: { target: "todos:list", apply: (current, input) => current },
+  optimistic: { target: "todos:list", apply: (current, _input) => current },
 });
 const noOptimisticFlow = createFlow({ action: createTodo });
 

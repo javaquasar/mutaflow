@@ -142,9 +142,7 @@ type FlowConfig<TInput, TResult, TMeta extends FlowMeta = FlowMeta, TState = any
     redirect?: string | ((ctx: SuccessContext<TInput, TResult>) => string | void);
     beforeRun?: (ctx: FlowBaseContext<TInput, TResult, TMeta>) => void | Promise<void>;
     onSuccess?: (ctx: FlowSuccessHookContext<TInput, TResult, TMeta>) => void | Promise<void>;
-    afterSuccess?: (ctx: FlowSuccessHookContext<TInput, TResult, TMeta>) => void | Promise<void>;
     onError?: (ctx: FlowErrorHookContext<TInput, TResult, TMeta>) => void | Promise<void>;
-    afterError?: (ctx: FlowErrorHookContext<TInput, TResult, TMeta>) => void | Promise<void>;
     onSettled?: (ctx: FlowSettledHookContext<TInput, TResult, TMeta>) => void | Promise<void>;
 };
 type FlowContract<TInput, TResult> = {
@@ -208,9 +206,7 @@ type FlowRunOptions<TMeta extends FlowMeta = FlowMeta> = {
     retries?: number;
     signal?: AbortSignal;
     meta?: Partial<TMeta> & FlowMeta;
-    applyOptimistic?: (input: unknown) => void;
     outbox?: FlowRunJournal;
-    undoDelayMs?: number;
     ids?: IdRegistry;
     faults?: FaultInjector;
 };
@@ -264,13 +260,6 @@ type IdRegistry = {
     create(prefix?: string): string;
     resolve(id: string): string;
     status(id: string): TempIdStatus | undefined;
-    begin(tempId: string): void;
-    settle(tempId: string, realId: string): void;
-    fail(tempId: string, error: unknown): void;
-    queue(tempId: string): void;
-    references(value: unknown, except?: string): boolean;
-    rewrite<T>(value: T, signal?: AbortSignal, except?: string): Promise<T>;
-    rewriteKnown<T>(value: T): T;
     subscribe(listener: (tempId: string, realId: string) => void): () => void;
 };
 class InjectedFaultError extends Error {
@@ -285,6 +274,7 @@ type InvalidateEntry = {
     kind: "path";
     value: string;
 };
+type LayeredResourceStore = ResourceStore & Required<Pick<ResourceStore, "getConfirmed" | "pendingLayers" | "addLayer" | "removeLayer" | "commitLayer">>;
 type LockManagerLike = {
     request(name: string, options: {
         mode?: "exclusive" | "shared";
@@ -386,14 +376,6 @@ type MutationStateFilter<TInput> = {
     match?: (input: TInput) => boolean;
 };
 type MutationVersion = string | number;
-/** @deprecated since 0.8: use NextSafeActionAdapterOptions from mutaflow/next-safe-action. Removed from mutaflow in 1.0. */
-type NextSafeActionAdapterOptions = NextSafeActionTypes.NextSafeActionAdapterOptions;
-/** @deprecated since 0.8: use NextSafeActionErrorKind from mutaflow/next-safe-action. Removed from mutaflow in 1.0. */
-type NextSafeActionErrorKind = NextSafeActionTypes.NextSafeActionErrorKind;
-/** @deprecated since 0.8: use NextSafeActionLike from mutaflow/next-safe-action. Removed from mutaflow in 1.0. */
-type NextSafeActionLike<TInput, TResult> = NextSafeActionTypes.NextSafeActionLike<TInput, TResult>;
-/** @deprecated since 0.8: use NextSafeActionResult from mutaflow/next-safe-action. Removed from mutaflow in 1.0. */
-type NextSafeActionResult<TResult> = NextSafeActionTypes.NextSafeActionResult<TResult>;
 type OptimisticConfig<TInput, TResult, TState = any> = {
     target?: ResourceKey<TState>;
     apply?(current: TState, input: TInput): TState;
@@ -512,8 +494,6 @@ type UseFlowRunOptions<TMeta extends FlowMeta = FlowMeta> = {
     retries?: number;
     meta?: Partial<TMeta> & FlowMeta;
 };
-/** @deprecated since 0.8: use UseFlowFormOptions, where parse is optional too. Removed in 1.0. */
-type UseFormFlowOptions<TInput, TState, TMeta extends FlowMeta = FlowMeta> = UseFlowFormOptions<TInput, TState, TMeta>;
 type UseOptimisticFlowOptions<TMeta extends FlowMeta = FlowMeta> = Omit<UseFlowOptions<TMeta>, "store">;
 type UseOptimisticFlowResult<TInput, TResult, TState, TMeta extends FlowMeta = FlowMeta> = UseFlowResult<TInput, TResult, TMeta> & {
     state: TState;
@@ -525,12 +505,8 @@ function createFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta, TState =
 function createIdRegistry(): IdRegistry;
 function createMutationEventStore(options?: MutationEventStoreOptions): MutationEventStore;
 function createRecording(source: MutationEventStore | readonly MutationEvent[], options?: CreateRecordingOptions): MutationRecording;
-function createResourceStore(initialState?: Record<string, unknown>): ResourceStore;
+function createResourceStore(initialState?: Record<string, unknown>): LayeredResourceStore;
 function createTempId(prefix?: string): string;
-/** @deprecated since 0.8: use isDeepStrictEqual from node:util, or a helper of your own. Removed from the public API in 1.0. */
-function deepEqual(a: unknown, b: unknown): boolean;
-/** @deprecated since 0.8: use createTempId, resolveTempId and useResolvedId, which use it. Removed from the public API in 1.0. */
-const defaultIdRegistry: IdRegistry;
 function defineFlowContract<TInput, TResult>(contract: FlowContract<TInput, TResult>): FlowContract<TInput, TResult>;
 function defineResource<TValue>(key: string): ResourceKey<TValue>;
 function formDataToObject(formData: FormData): Record<string, FormDataEntryValue | FormDataEntryValue[]>;
@@ -539,14 +515,10 @@ function formParser<TOutput>(schema: StandardSchemaLike<TOutput>, options?: {
 }): (formData: FormData) => Promise<TOutput>;
 function getConflict<TCurrent = unknown>(error: unknown): MutationConflict<TCurrent> | undefined;
 function getFlowName<TInput, TResult, TMeta extends FlowMeta>(flow: FlowDefinition<TInput, TResult, TMeta>): string;
-/** @deprecated since 0.8: use the injector you passed to installFaultInjector. Removed from the public API in 1.0. */
-function getInstalledFaultInjector(): FaultInjector | undefined;
 function getMutationState<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(events: readonly MutationEvent[], flow: FlowDefinition<TInput, TResult, TMeta, any>, filter?: MutationStateFilter<TInput>, now?: number): MutationState<TInput, TResult>;
 function installFaultInjector(injector: FaultInjector): () => void;
 function isActionFailure(value: unknown): value is ActionFailure<any>;
 function isDependencyError(error: unknown): error is DependencyError;
-/** @deprecated since 0.8: use createFlow, which takes an action or an adapter as it is. Removed from the public API in 1.0. */
-function isFlowActionAdapter<TInput, TResult>(action: FlowConfig<TInput, TResult>["action"]): action is FlowActionAdapter<TInput, TResult | ActionFailure<any>>;
 function isFlowActionError(error: unknown): error is FlowActionError<any>;
 function isFlowFormValidationError(error: unknown): error is FlowFormValidationError;
 function isMutationSkippedError(error: unknown): error is MutationSkippedError;
@@ -574,16 +546,12 @@ const optimistic: {
     replace<TInput, TItem>(config: ReplaceConfig<TInput, TItem>): OptimisticPatch<TInput, TItem[]>;
 };
 function parseRecording(value: string | unknown): MutationRecording;
-/** @deprecated since 0.8: use createFlow, which takes an action or an adapter as it is. Removed from the public API in 1.0. */
-function resolveFlowAction<TInput, TResult>(action: FlowConfig<TInput, TResult>["action"]): FlowAction<TInput, TResult | ActionFailure<any>>;
 function resolveFlowContract<TInput, TResult>(contract: FlowContract<TInput, TResult>, input: TInput, result: TResult): ResolvedFlowContract;
 function resolveTempId(id: string): string;
 function reviveMutationError(error: unknown): unknown;
-function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(flow: FlowDefinition<TInput, TResult, TMeta>, input: TInput, options?: FlowRunOptions<TMeta>): Promise<FlowRunResult<TResult, TMeta>>;
+function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(flow: FlowDefinition<TInput, TResult, TMeta>, input: TInput, publicOptions?: FlowRunOptions<TMeta>): Promise<FlowRunResult<TResult, TMeta>>;
 function serializeMutationEvent(event: MutationEvent, options?: SerializeMutationEventOptions): SerializedMutationEvent;
 const unresolved: unique symbol;
-/** @deprecated since 0.8: use isActionFailure(value) and throw new FlowActionError(value). Removed from the public API in 1.0. */
-function unwrapActionResult<T>(value: T): ActionResult<T>;
 function withActionFailures<TArgs extends unknown[], TResult>(action: (...args: TArgs) => Promise<TResult>): (...args: TArgs) => Promise<TResult | ActionFailure<TArgs[0]>>;
 ```
 
@@ -663,9 +631,6 @@ type MutationVersionField<TInput> = {
     read(input: TInput): MutationVersion | undefined;
     write(input: TInput, version: MutationVersion): TInput;
 };
-/** @deprecated since 0.8: use NextSafeActionError from mutaflow/next-safe-action. Removed from mutaflow/next in 1.0. */
-const NextSafeActionError: typeof adapters.NextSafeActionError;
-type NextSafeActionError = adapters.NextSafeActionError;
 type ServerActionAdapterOptions = {
     name?: string;
     forwardContext?: boolean;
@@ -694,14 +659,10 @@ const consistency: {
 };
 function createActionBatcher(batchAction: BatchAction, options?: ActionBatcherOptions): ActionBatcher;
 function createInvalidationRegistry<T extends InvalidationRegistryShape>(registry: T): T;
-/** @deprecated since 0.8: use createNextSafeActionAdapter from mutaflow/next-safe-action. Removed from mutaflow/next in 1.0. */
-const createNextSafeActionAdapter: typeof adapters.createNextSafeActionAdapter;
 function createServerActionAdapter<TInput, TResult>(action: (input: TInput, context?: ServerActionContext) => Promise<TResult>, options?: ServerActionAdapterOptions): FlowActionAdapter<TInput, TResult>;
 function defineMutation<TInput, TResult>(definition: MutationDefinition<TInput, TResult>): Mutation<TInput, TResult>;
 function definePaths<T extends InvalidationRegistryShape>(factory: (builder: typeof paths) => T): T;
 function defineTags<T extends InvalidationRegistryShape>(factory: (builder: typeof tags) => T): T;
-/** @deprecated since 0.8: use isNextSafeActionError from mutaflow/next-safe-action. Removed from mutaflow/next in 1.0. */
-const isNextSafeActionError: typeof adapters.isNextSafeActionError;
 const paths: BuilderProxy;
 const tags: BuilderProxy;
 ```
@@ -760,6 +721,7 @@ type IdempotencyOptions<TInput = unknown> = {
     ttlMs?: number;
     scope?: (input: TInput) => string | Promise<string>;
     waitMs?: number;
+    pendingTtlMs?: number;
 };
 type IdempotencyRecord = {
     state: "pending";
@@ -835,13 +797,6 @@ function createMemoryRateLimiter(options?: {
     reset(): void;
 };
 function createMutationAction<TInput, TResult>(mutation: Mutation<TInput, TResult>, handler: (input: TInput, context: ServerActionContext | undefined) => Promise<TResult | ActionFailure<any>>, bindings: NextCacheBindings, options?: FlowContractActionOptions<TInput>): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>>;
-/** @deprecated since 0.8: use createMutationAction, withFlowContract, applyFlowContract and applyNextServerConsistency, passing the bindings, or a one-line wrapper of your own. Removed in 1.0. */
-function createNextServerHelpers(bindings: NextCacheBindings): {
-    withContract<TInput, TResult>(contract: FlowContract<TInput, TResult>, action: (input: TInput) => Promise<TResult | ActionFailure<any>>, options?: FlowContractActionOptions<TInput>): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>>;
-    applyContract<TInput, TResult>(contract: FlowContract<TInput, TResult>, input: TInput, result: TResult, options?: ApplyFlowContractOptions): Promise<NextServerExecutionSummary>;
-    applyConsistency(preset: ConsistencyPreset, options?: Omit<ApplyInvalidationsOptions, "strategy" | "readYourOwnWrites">): Promise<NextServerExecutionSummary>;
-    applyInvalidations(invalidations: InvalidateEntry[], options?: ApplyInvalidationsOptions): Promise<NextServerExecutionSummary>;
-};
 function withFlowContract<TInput, TResult>(contract: FlowContract<TInput, TResult>, action: (input: TInput, context: ServerActionContext | undefined) => Promise<TResult | ActionFailure<any>>, bindings: NextCacheBindings, options?: FlowContractActionOptions<TInput>): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>>;
 ```
 
@@ -872,8 +827,6 @@ function createNextSafeActionAdapter<TInput, TResult>(action: NextSafeActionLike
 function createNextSafeActionFlow<TInput, TResult, TState = any, TReconcileState = TState>(config: NextSafeActionFlowConfig<TInput, TResult, TState, TReconcileState>): FlowDefinition<TInput, TResult, FlowMeta, TState>;
 function getNextSafeActionErrorKind(error: unknown): NextSafeActionErrorKind | null;
 function isNextSafeActionError(error: unknown): error is NextSafeActionError;
-/** @deprecated since 0.8: use createNextSafeActionAdapter, which this calls. Removed in 1.0. */
-function nextSafeAction<TInput, TResult>(action: NextSafeActionLike<TInput, TResult>, options?: NextSafeActionHandlerOptions): import("../types.js").FlowActionAdapter<TInput, TResult>;
 function unwrapNextSafeActionResult<TResult>(result: NextSafeActionResult<TResult>): TResult;
 ```
 
@@ -1009,7 +962,7 @@ type RedisSerializer = {
     stringify(value: unknown): string;
     parse(text: string): unknown;
 };
-type RedisSubscribe = (channel: string, listener: (text: string) => void) => () => void;
+type RedisSubscribe = (channel: string, listener: (text: string) => void, onGap: () => void) => () => void;
 function createRedisIdempotencyStore(client: RedisClientLike, options?: RedisIdempotencyStoreOptions): IdempotencyStore;
 function createRedisInvalidationTransport(client: RedisClientLike, subscribe: RedisSubscribe, options?: {
     channel?: string;
@@ -1130,6 +1083,7 @@ type TabSyncOptions = {
     channel?: string;
     tabId?: string;
     createChannel?: (name: string) => BroadcastChannelLike;
+    locks?: LockManagerLike | false;
 };
 function createTabSync(options: TabSyncOptions): TabSync;
 ```
@@ -1500,7 +1454,7 @@ type QueryClientLike = {
     };
 };
 type QueryKeyLike = readonly unknown[];
-function createQueryCacheStore(queryClient: QueryClientLike): ResourceStore & {
+function createQueryCacheStore(queryClient: QueryClientLike): LayeredResourceStore & {
     dispose(): void;
 };
 function invalidateQueriesOnSuccess(events: MutationEventStore, queryClient: Pick<QueryClientLike, "invalidateQueries">, options?: InvalidateQueriesOptions): () => void;

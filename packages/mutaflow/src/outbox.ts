@@ -1,7 +1,8 @@
 import { acquireLock, defaultLockManager } from "./core/locks.js";
 import { getFlowName, runFlow } from "./core/runFlow.js";
-import { defaultIdRegistry, type IdRegistry } from "./core/tempIds.js";
+import { defaultIdRegistry, idRegistryInternals, type IdRegistry } from "./core/tempIds.js";
 import type {
+  FlowRunInternalOptions,
   FlowDefinition,
   FlowJournalEntry,
   FlowRunJournal,
@@ -9,6 +10,7 @@ import type {
   MutationEventStore,
   ResourceStore,
 } from "./types.js";
+import { notifyListeners } from "./core/listeners.js";
 
 export type { FlowJournalEntry, FlowRunJournal, LockManagerLike } from "./types.js";
 
@@ -186,7 +188,7 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
   // Runs of this page between `begin` and `finish` / `defer`: never sent twice from here.
   const inFlight = new Set<string>();
 
-  const ids = options.ids ?? defaultIdRegistry;
+  const ids = options.ids ? idRegistryInternals(options.ids) : defaultIdRegistry;
   const keepOptimistic = Boolean(store?.addLayer && store.removeLayer) && options.keepOptimistic !== false;
   // Optimistic updates of queued entries this outbox keeps in `store`, by mutation id.
   const kept = new Map<string, { flowId: string; target: string }>();
@@ -218,9 +220,7 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
   });
 
   function notify() {
-    for (const listener of listeners) {
-      listener();
-    }
+    notifyListeners(listeners, [], "outbox");
   }
 
   /** Where a flow shows its optimistic update as a store layer, if it does. */
@@ -331,7 +331,8 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
         }
 
         // Concurrency still applies: runs of one key keep their order.
-        runs.push(runFlow(flow, entry.input, {
+        // Sent without the undo window: the user already had it.
+        const runOptions: FlowRunInternalOptions = {
           mutationId: entry.mutationId,
           flowId: entry.flowId,
           events,
@@ -340,13 +341,16 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
           ids,
           undoDelayMs: 0,
           meta: { outbox: true },
-        }).then((run) => {
-          if (run.queued) {
-            result.deferred += 1;
-          } else {
-            result.settled += 1;
-          }
-        }));
+        };
+        runs.push(
+          runFlow(flow, entry.input, runOptions).then((run) => {
+            if (run.queued) {
+              result.deferred += 1;
+            } else {
+              result.settled += 1;
+            }
+          }),
+        );
       }
 
       await Promise.all(runs);
@@ -511,14 +515,16 @@ function requestResult<T>(request: IDBRequest<T>): Promise<T> {
  * the site. Inputs are stored by structured clone, so `Date`, `Map` and the
  * like keep their types.
  */
-export function createIndexedDbOutboxStorage(options: {
-  /** Default: `"mutaflow"`. */
-  database?: string;
-  /** Default: `"outbox"`. */
-  objectStore?: string;
-  /** Default: `globalThis.indexedDB`. */
-  indexedDB?: IndexedDbFactoryLike;
-} = {}): OutboxStorage {
+export function createIndexedDbOutboxStorage(
+  options: {
+    /** Default: `"mutaflow"`. */
+    database?: string;
+    /** Default: `"outbox"`. */
+    objectStore?: string;
+    /** Default: `globalThis.indexedDB`. */
+    indexedDB?: IndexedDbFactoryLike;
+  } = {},
+): OutboxStorage {
   const databaseName = options.database ?? "mutaflow";
   const storeName = options.objectStore ?? "outbox";
   let database: Promise<IDBDatabase> | undefined;
@@ -577,12 +583,14 @@ type StorageLike = Pick<Storage, "getItem" | "setItem">;
  * Entries in `localStorage` under one key, as JSON: inputs must be plain
  * JSON data. Use it where IndexedDB is not available.
  */
-export function createLocalStorageOutboxStorage(options: {
-  /** Default: `"mutaflow:outbox"`. */
-  key?: string;
-  /** Default: `globalThis.localStorage`. */
-  storage?: StorageLike;
-} = {}): OutboxStorage {
+export function createLocalStorageOutboxStorage(
+  options: {
+    /** Default: `"mutaflow:outbox"`. */
+    key?: string;
+    /** Default: `globalThis.localStorage`. */
+    storage?: StorageLike;
+  } = {},
+): OutboxStorage {
   const key = options.key ?? "mutaflow:outbox";
 
   function target(): StorageLike {

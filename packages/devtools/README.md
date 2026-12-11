@@ -1,6 +1,6 @@
 # @mutaflow/devtools
 
-Devtools package for inspecting Mutaflow mutation timelines.
+Devtools for Mutaflow: every mutation run on a timeline, fault injection, time travel through recordings and the offline outbox, in a floating panel you add in development.
 
 ## Current Components
 
@@ -102,8 +102,8 @@ faults.set("*", { offline: true, probability: 0.3 });       // 30% of all attemp
 ```tsx
 import { MutationTimeTravelPanel, timeTravelFrames } from "@mutaflow/devtools";
 
-<MutationTimeTravelPanel store={events} />
-<MutationTimeTravelPanel recording={parseRecording(json)} />
+const live = <MutationTimeTravelPanel store={events} />;
+const replay = <MutationTimeTravelPanel recording={parseRecording(json)} />;
 
 // The same frames without React, e.g. in a test:
 const frames = timeTravelFrames(recording);

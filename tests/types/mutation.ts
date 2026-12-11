@@ -32,9 +32,8 @@ defineMutation<CreateTodoInput, Todo>({
 // Server: the handler gets the input and may return a failure keyed by input fields.
 const createTodoAction = createMutationAction(
   createTodo,
-  async (input) => input.title === "taken"
-    ? actionFailure<CreateTodoInput>({ fieldErrors: { title: ["Taken"] } })
-    : { id: "1", title: input.title },
+  async (input) =>
+    input.title === "taken" ? actionFailure<CreateTodoInput>({ fieldErrors: { title: ["Taken"] } }) : { id: "1", title: input.title },
   { revalidateTag: () => undefined },
 );
 const serverResult: Promise<Todo | ActionFailure<CreateTodoInput>> = createTodoAction({ title: "a" });

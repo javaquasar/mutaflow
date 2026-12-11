@@ -35,6 +35,11 @@ function isPublished(name, version) {
   }
 }
 
+// The public API, the docs and the tarballs are checked before anything is
+// published; the packages' prepublishOnly then knows it was done.
+execFileSync(process.execPath, [path.join(root, "scripts/check-release.mjs")], { cwd: root, stdio: "inherit" });
+process.env.MUTAFLOW_RELEASE_CHECKED = "true";
+
 let published = 0;
 
 for (const dir of packages) {

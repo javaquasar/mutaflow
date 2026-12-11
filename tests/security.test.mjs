@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, posix, relative } from "node:path";
 
 import { createFlow } from "../packages/mutaflow/dist/core/createFlow.js";
 import { createMutationEventStore } from "../packages/mutaflow/dist/core/events.js";
@@ -14,11 +14,7 @@ import { runFlow } from "../packages/mutaflow/dist/core/runFlow.js";
 import { serializeMutationEvent } from "../packages/mutaflow/dist/core/serialize.js";
 import { isActionFailure } from "../packages/mutaflow/dist/core/actionFailure.js";
 import { defineMutation } from "../packages/mutaflow/dist/next.js";
-import {
-  createMemoryIdempotencyStore,
-  createMutationAction,
-  withFlowContract,
-} from "../packages/mutaflow/dist/next/server.js";
+import { createMemoryIdempotencyStore, createMutationAction, withFlowContract } from "../packages/mutaflow/dist/next/server.js";
 import { createOpenTelemetrySink, parseTraceparent } from "../packages/mutaflow/dist/otel.js";
 import { createSentrySink } from "../packages/mutaflow/dist/sentry.js";
 
@@ -66,10 +62,14 @@ test("form parsing with a schema rejects what the schema rejects", async () => {
 test("a mutation action validates its input on the server before the handler runs", async () => {
   let ran = 0;
   const mutation = defineMutation({ name: "createTodo", input: titleSchema });
-  const action = createMutationAction(mutation, async (input) => {
-    ran += 1;
-    return input;
-  }, {});
+  const action = createMutationAction(
+    mutation,
+    async (input) => {
+      ran += 1;
+      return input;
+    },
+    {},
+  );
 
   // A server action is a public endpoint: a client can send anything.
   for (const input of [{}, { title: "" }, { title: 42 }, null, "title"]) {
@@ -84,9 +84,13 @@ test("a mutation action validates its input on the server before the handler run
 });
 
 test("unexpected server errors are rethrown, not returned to the client with their message", async () => {
-  const action = withFlowContract({}, async () => {
-    throw new Error("connection string postgres://user:secret@db");
-  }, {});
+  const action = withFlowContract(
+    {},
+    async () => {
+      throw new Error("connection string postgres://user:secret@db");
+    },
+    {},
+  );
 
   await assert.rejects(action({}), /postgres/);
 });
@@ -176,10 +180,13 @@ test("events sent to logs, OpenTelemetry and Sentry leave out input and result b
   assert.equal(JSON.stringify(recorded).includes(secret), false);
 });
 
-const ALLOWED_PACKAGE_FILES = /^(package\.json|README\.md|LICENSE|dist\/.+\.(js|d\.ts|js\.map|d\.ts\.map))$/;
+// The sources ship too, so the source maps and declaration maps lead to them;
+// tests and fixtures do not.
+const ALLOWED_PACKAGE_FILES = /^(package\.json|README\.md|LICENSE|dist\/.+\.(js|d\.ts|js\.map|d\.ts\.map)|src\/.+\.tsx?)$/;
+const TEST_FILES = /(\.test\.|\.spec\.|__tests__|fixtures?\/)/;
 
 for (const pkg of ["mutaflow", "devtools", "testkit", "eslint-plugin"]) {
-  test(`the published ${pkg} package contains only built code, docs and the license`, () => {
+  test(`the published ${pkg} package contains only built code, its sources, docs and the license`, () => {
     const cwd = join(root, "packages", pkg);
     const output = execFileSync(process.platform === "win32" ? "npm.cmd" : "npm", ["pack", "--dry-run", "--json"], {
       cwd,
@@ -195,6 +202,20 @@ for (const pkg of ["mutaflow", "devtools", "testkit", "eslint-plugin"]) {
     assert.ok(files.length > 0);
     for (const file of files) {
       assert.match(file, ALLOWED_PACKAGE_FILES, `unexpected file in the package: ${file}`);
+      assert.doesNotMatch(file, TEST_FILES, `a test file in the package: ${file}`);
+    }
+
+    // Every source of every map is in the package: debuggers and "go to
+    // definition" open it instead of warning about a missing file.
+    const shipped = new Set(files);
+    const maps = files.filter((file) => file.endsWith(".map"));
+    assert.ok(maps.length > 0);
+    for (const map of maps) {
+      const { sources } = JSON.parse(readFileSync(join(cwd, map), "utf8"));
+      for (const source of sources) {
+        const resolved = posix.normalize(posix.join(posix.dirname(map), source));
+        assert.ok(shipped.has(resolved), `${map} points to ${source}, which is not in the package`);
+      }
     }
   });
 }

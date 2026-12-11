@@ -63,9 +63,7 @@ function toJsonSafe(value: unknown, includeStack: boolean, seen: WeakSet<object>
     }
 
     if (value instanceof Map) {
-      return Object.fromEntries(
-        [...value.entries()].map(([key, item]) => [String(key), toJsonSafe(item, includeStack, seen, depth + 1)]),
-      );
+      return Object.fromEntries([...value.entries()].map(([key, item]) => [String(key), toJsonSafe(item, includeStack, seen, depth + 1)]));
     }
 
     if (value instanceof Set) {
@@ -121,10 +119,7 @@ function serializeError(error: Error, includeStack: boolean, seen: WeakSet<objec
  * Errors keep their name, message, stack and cause (`JSON.stringify` drops them),
  * and circular references are replaced. `input` and `result` are left out unless asked for.
  */
-export function serializeMutationEvent(
-  event: MutationEvent,
-  options: SerializeMutationEventOptions = {},
-): SerializedMutationEvent {
+export function serializeMutationEvent(event: MutationEvent, options: SerializeMutationEventOptions = {}): SerializedMutationEvent {
   const { includeInput = false, includeResult = false, includeStack = true } = options;
   const { input, result, error, ...rest } = event;
   const seen = new WeakSet<object>();

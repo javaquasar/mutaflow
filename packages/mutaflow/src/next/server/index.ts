@@ -22,11 +22,7 @@ import type { ServerActionContext } from "../adapters.js";
 import type { BatchAction, BatchItemResult } from "../batch.js";
 import type { AuditEntry, RateLimiter } from "./guards.js";
 import type { Mutation } from "../mutation.js";
-import {
-  fingerprintInput,
-  readMutationId,
-  type IdempotencyOptions,
-} from "./idempotency.js";
+import { fingerprintInput, readMutationId, type IdempotencyOptions } from "./idempotency.js";
 
 export { createMemoryRateLimiter, type AuditEntry, type RateLimiter, type RateLimitResult } from "./guards.js";
 export {
@@ -163,10 +159,9 @@ export type MutationPrecondition<TInput> = {
    * The record as it is now: its version and, to show the user what changed,
    * its value. `undefined` when it no longer exists.
    */
-  current: (input: TInput) =>
-    | { version: MutationVersion; value?: unknown }
-    | undefined
-    | Promise<{ version: MutationVersion; value?: unknown } | undefined>;
+  current: (
+    input: TInput,
+  ) => { version: MutationVersion; value?: unknown } | undefined | Promise<{ version: MutationVersion; value?: unknown } | undefined>;
   /**
    * Refuse an input without a version with code `"precondition_required"`,
    * instead of letting it overwrite whatever is there. Default: true.
@@ -190,9 +185,9 @@ export async function checkPrecondition<TInput>(
     return precondition.required === false
       ? undefined
       : actionFailure<TInput>({
-        code: "precondition_required",
-        message: "This change does not say which version of the record it was made on.",
-      });
+          code: "precondition_required",
+          message: "This change does not say which version of the record it was made on.",
+        });
   }
 
   const current = await precondition.current(input);
@@ -257,10 +252,10 @@ export type FlowContractActionOptions<TInput = any> = ApplyFlowContractOptions &
    * before the precondition and the handler. Return `false` for a failure
    * with code `"forbidden"`, or an `ActionFailure` of your own.
    */
-  authorize?: (input: TInput, context: ServerActionContext | undefined) =>
-    | boolean
-    | ActionFailure<any>
-    | Promise<boolean | ActionFailure<any>>;
+  authorize?: (
+    input: TInput,
+    context: ServerActionContext | undefined,
+  ) => boolean | ActionFailure<any> | Promise<boolean | ActionFailure<any>>;
   /**
    * Allows `limit` calls per `windowMs` for each key, e.g. per user. A call
    * over the limit is answered with code `"rate_limited"` and `retryAfterMs`,
@@ -312,6 +307,7 @@ async function checkAuthorization<TInput>(
 
 const DEFAULT_IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_IDEMPOTENCY_WAIT_MS = 10_000;
+const DEFAULT_IDEMPOTENCY_PENDING_TTL_MS = 5 * 60 * 1000;
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -362,18 +358,18 @@ async function traceServerAction<T>(
 
   const spanOptions = clientSpan ? { attributes, links: [{ context: clientSpan }] } : { attributes };
 
-  return tracer.startActiveSpan
-    ? tracer.startActiveSpan(spanName, spanOptions, inSpan)
-    : inSpan(tracer.startSpan(spanName, spanOptions));
+  return tracer.startActiveSpan ? tracer.startActiveSpan(spanName, spanOptions, inSpan) : inSpan(tracer.startSpan(spanName, spanOptions));
 }
 
 function recordFailure(span: OtelSpanLike | undefined, failure: ActionFailure<any>) {
   // An expected outcome (validation, conflict), not a span error.
-  span?.setAttributes(compactAttributes({
-    "mutaflow.status": "failure",
-    "mutaflow.failure.code": failure.code,
-    "mutaflow.failure.fields": Object.keys(failure.fieldErrors ?? {}),
-  }));
+  span?.setAttributes(
+    compactAttributes({
+      "mutaflow.status": "failure",
+      "mutaflow.failure.code": failure.code,
+      "mutaflow.failure.fields": Object.keys(failure.fieldErrors ?? {}),
+    }),
+  );
 }
 
 /**
@@ -446,21 +442,23 @@ export function withFlowContract<TInput, TResult>(
     context === undefined ? (action as (input: TInput) => ReturnType<typeof action>)(input) : action(input, context);
   // authorize, then precondition, then the action.
   const guarded = async (input: TInput, context: ServerActionContext | undefined) =>
-    (authorize ? await checkAuthorization(authorize, input, context) : undefined)
-    ?? (precondition ? await checkPrecondition(precondition, input) : undefined)
-    ?? call(input, context);
+    (authorize ? await checkAuthorization(authorize, input, context) : undefined) ??
+    (precondition ? await checkPrecondition(precondition, input) : undefined) ??
+    call(input, context);
 
   async function succeed(span: OtelSpanLike | undefined, input: TInput, result: TResult, fresh?: { mutationId: string | undefined }) {
     const summary = await applyFlowContract(contract, input, result, bindings, options);
 
-    span?.setAttributes(compactAttributes({
-      "mutaflow.status": "success",
-      "mutaflow.consistency": summary.strategy,
-      "mutaflow.invalidations": summary.invalidations.map((entry) => `${entry.kind}:${entry.value}`),
-      "mutaflow.updated_tags": summary.updatedTags,
-      "mutaflow.revalidated_tags": summary.revalidatedTags,
-      "mutaflow.revalidated_paths": summary.revalidatedPaths,
-    }));
+    span?.setAttributes(
+      compactAttributes({
+        "mutaflow.status": "success",
+        "mutaflow.consistency": summary.strategy,
+        "mutaflow.invalidations": summary.invalidations.map((entry) => `${entry.kind}:${entry.value}`),
+        "mutaflow.updated_tags": summary.updatedTags,
+        "mutaflow.revalidated_tags": summary.revalidatedTags,
+        "mutaflow.revalidated_paths": summary.revalidatedPaths,
+      }),
+    );
 
     if (summary.invalidations.length > 0) {
       await options.onApplied?.(summary);
@@ -523,8 +521,12 @@ export function withFlowContract<TInput, TResult>(
     const key = `mutaflow:${name}:${scope}${mutationId}`;
     const fingerprint = fingerprintInput(input);
     const deadline = Date.now() + (idempotency.waitMs ?? DEFAULT_IDEMPOTENCY_WAIT_MS);
+    // The claim holds while the handler runs. If the server dies mid-call, or
+    // the store fails before the result is in, it expires after this, not
+    // after ttlMs, and a retry runs the handler again.
+    const pendingTtlMs = Math.min(idempotency.pendingTtlMs ?? DEFAULT_IDEMPOTENCY_PENDING_TTL_MS, ttlMs);
 
-    let record = await store.claim(key, fingerprint, ttlMs);
+    let record = await store.claim(key, fingerprint, pendingTtlMs);
     let pollMs = 50;
 
     // A retry while the first call still runs: wait for its result. If the
@@ -532,7 +534,7 @@ export function withFlowContract<TInput, TResult>(
     while (record?.state === "pending" && record.fingerprint === fingerprint && Date.now() < deadline) {
       await sleep(Math.min(pollMs, Math.max(0, deadline - Date.now())));
       pollMs = Math.min(pollMs * 2, 500);
-      record = (await store.get(key)) ?? (await store.claim(key, fingerprint, ttlMs));
+      record = (await store.get(key)) ?? (await store.claim(key, fingerprint, pendingTtlMs));
     }
 
     if (record) {
@@ -540,17 +542,23 @@ export function withFlowContract<TInput, TResult>(
       callState.replayed = record.fingerprint === fingerprint && record.state === "done";
 
       if (record.fingerprint !== fingerprint) {
-        return fail(span, actionFailure({
-          code: "idempotency_key_reused",
-          message: "This mutation id was already used with another input.",
-        }));
+        return fail(
+          span,
+          actionFailure({
+            code: "idempotency_key_reused",
+            message: "This mutation id was already used with another input.",
+          }),
+        );
       }
 
       if (record.state === "pending") {
-        return fail(span, actionFailure({
-          code: "mutation_in_progress",
-          message: "This change is still being saved. Try again in a moment.",
-        }));
+        return fail(
+          span,
+          actionFailure({
+            code: "mutation_in_progress",
+            message: "This change is still being saved. Try again in a moment.",
+          }),
+        );
       }
 
       // Applied again: the response that carried the first invalidation was
@@ -562,17 +570,32 @@ export function withFlowContract<TInput, TResult>(
 
     let outcome: Awaited<ReturnType<typeof execute>>;
 
+    // The store failing after the handler ran (Redis restarting, say) must not
+    // turn the outcome into another one: the change was made, or it failed.
+    // The claim then expires after pendingTtlMs.
+    const release = async () => {
+      try {
+        await store.release(key);
+      } catch (error) {
+        console.error(`[mutaflow] idempotency: could not free ${key} after a failed call`, error);
+      }
+    };
+
     try {
       outcome = await execute(span, input, context);
     } catch (error) {
-      await store.release(key);
+      await release();
       throw error;
     }
 
     if (outcome.ok) {
-      await store.complete(key, { state: "done", fingerprint, result: outcome.value }, ttlMs);
+      try {
+        await store.complete(key, { state: "done", fingerprint, result: outcome.value }, ttlMs);
+      } catch (error) {
+        console.error(`[mutaflow] idempotency: could not store the result of ${key}; the change was made`, error);
+      }
     } else {
-      await store.release(key);
+      await release();
     }
 
     return outcome.value;
@@ -597,11 +620,14 @@ export function withFlowContract<TInput, TResult>(
       const verdict = await rateLimit.limiter.hit(key, rateLimit.limit, rateLimit.windowMs);
 
       if (!verdict.allowed) {
-        return fail(span, actionFailure({
-          code: "rate_limited",
-          message: "Too many requests. Try again in a moment.",
-          retryAfterMs: verdict.retryAfterMs,
-        }));
+        return fail(
+          span,
+          actionFailure({
+            code: "rate_limited",
+            message: "Too many requests. Try again in a moment.",
+            retryAfterMs: verdict.retryAfterMs,
+          }),
+        );
       }
     }
 
@@ -615,36 +641,41 @@ export function withFlowContract<TInput, TResult>(
   }
 
   return function flowContractAction(input: TInput, context?: ServerActionContext): Promise<TResult | ActionFailure<TInput>> {
-    return traceServerAction(options.tracer, name, async (span) => {
-      if (!audit) {
-        return guardedCall(span, input, context, { replayed: false });
-      }
+    return traceServerAction(
+      options.tracer,
+      name,
+      async (span) => {
+        if (!audit) {
+          return guardedCall(span, input, context, { replayed: false });
+        }
 
-      const startedAt = Date.now();
-      const callState = { replayed: false };
-      const base = {
-        action: name,
-        ...(readMutationId(context) ? { mutationId: readMutationId(context) } : {}),
-        at: new Date(startedAt).toISOString(),
-        ...(typeof context?.traceparent === "string" ? { traceparent: context.traceparent } : {}),
-        ...(audit.input ? { input: audit.input(input) } : {}),
-      };
+        const startedAt = Date.now();
+        const callState = { replayed: false };
+        const base = {
+          action: name,
+          ...(readMutationId(context) ? { mutationId: readMutationId(context) } : {}),
+          at: new Date(startedAt).toISOString(),
+          ...(typeof context?.traceparent === "string" ? { traceparent: context.traceparent } : {}),
+          ...(audit.input ? { input: audit.input(input) } : {}),
+        };
 
-      try {
-        const result = await guardedCall(span, input, context, callState);
-        const failed = isActionFailure(result);
-        await writeAudit({
-          ...base,
-          outcome: failed ? "failure" : callState.replayed ? "replayed" : "success",
-          ...(failed && result.code ? { code: result.code } : {}),
-          durationMs: Date.now() - startedAt,
-        });
-        return result;
-      } catch (error) {
-        await writeAudit({ ...base, outcome: "error", durationMs: Date.now() - startedAt });
-        throw error;
-      }
-    }, { traceparent: context?.traceparent, continueTrace: options.continueTrace });
+        try {
+          const result = await guardedCall(span, input, context, callState);
+          const failed = isActionFailure(result);
+          await writeAudit({
+            ...base,
+            outcome: failed ? "failure" : callState.replayed ? "replayed" : "success",
+            ...(failed && result.code ? { code: result.code } : {}),
+            durationMs: Date.now() - startedAt,
+          });
+          return result;
+        } catch (error) {
+          await writeAudit({ ...base, outcome: "error", durationMs: Date.now() - startedAt });
+          throw error;
+        }
+      },
+      { traceparent: context?.traceparent, continueTrace: options.continueTrace },
+    );
   };
 }
 
@@ -681,9 +712,9 @@ export function createMutationAction<TInput, TResult>(
     context === undefined ? (handler as (input: TInput) => ReturnType<typeof handler>)(input) : handler(input, context);
   // On the validated input: authorize, then precondition, then the handler.
   const guardedHandler = async (input: TInput, context: ServerActionContext | undefined) =>
-    (authorize ? await checkAuthorization(authorize, input, context) : undefined)
-    ?? (precondition ? await checkPrecondition({ ...precondition, ...(expected ? { expected } : {}) }, input) : undefined)
-    ?? callHandler(input, context);
+    (authorize ? await checkAuthorization(authorize, input, context) : undefined) ??
+    (precondition ? await checkPrecondition({ ...precondition, ...(expected ? { expected } : {}) }, input) : undefined) ??
+    callHandler(input, context);
 
   async function validated(input: TInput, context: ServerActionContext | undefined): Promise<TResult | ActionFailure<any>> {
     if (!schema) {
@@ -760,40 +791,5 @@ export function createBatchAction(
     }
 
     return results;
-  };
-}
-
-/**
- * @deprecated since 0.8: use createMutationAction, withFlowContract, applyFlowContract and applyNextServerConsistency, passing the bindings, or a one-line wrapper of your own. Removed in 1.0.
- */
-export function createNextServerHelpers(bindings: NextCacheBindings) {
-  return {
-    withContract<TInput, TResult>(
-      contract: FlowContract<TInput, TResult>,
-      action: (input: TInput) => Promise<TResult | ActionFailure<any>>,
-      options: FlowContractActionOptions<TInput> = {},
-    ) {
-      return withFlowContract(contract, action, bindings, options);
-    },
-    applyContract<TInput, TResult>(
-      contract: FlowContract<TInput, TResult>,
-      input: TInput,
-      result: TResult,
-      options: ApplyFlowContractOptions = {},
-    ) {
-      return applyFlowContract(contract, input, result, bindings, options);
-    },
-    applyConsistency(
-      preset: ConsistencyPreset,
-      options: Omit<ApplyInvalidationsOptions, "strategy" | "readYourOwnWrites"> = {},
-    ) {
-      return applyNextServerConsistency(preset, bindings, options);
-    },
-    applyInvalidations(
-      invalidations: InvalidateEntry[],
-      options: ApplyInvalidationsOptions = {},
-    ) {
-      return applyNextInvalidations(invalidations, bindings, options);
-    },
   };
 }

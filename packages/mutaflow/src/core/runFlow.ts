@@ -1,14 +1,9 @@
 import { getInstalledFaultInjector } from "./faults.js";
 import { resolveFlowAction } from "./action.js";
 import { isFlowActionError, unwrapActionResult } from "./actionFailure.js";
-import {
-  MutationSkippedError,
-  resolveConcurrency,
-  schedulerFor,
-  type ConcurrencySlot,
-} from "./concurrency.js";
+import { MutationSkippedError, resolveConcurrency, schedulerFor, type ConcurrencySlot } from "./concurrency.js";
 import { resolveFlowContract } from "./contract.js";
-import { defaultIdRegistry, isDependencyError } from "./tempIds.js";
+import { defaultIdRegistry, idRegistryInternals, isDependencyError } from "./tempIds.js";
 import { joinCoalesced, settleCoalesced, waitForQuiet, type CoalescedOutcome, type CoalesceJoin } from "./coalesce.js";
 import { acquireLock, type LockHandle } from "./locks.js";
 import type {
@@ -17,6 +12,7 @@ import type {
   FlowDefinition,
   FlowMeta,
   FlowMiddleware,
+  FlowRunInternalOptions,
   FlowRunOptions,
   FlowRunResult,
   FlowSettledHookContext,
@@ -61,9 +57,7 @@ function resolveRedirect<TInput, TResult, TMeta extends FlowMeta>(
     return undefined;
   }
 
-  return typeof redirect === "function"
-    ? redirect({ input, result }) ?? undefined
-    : redirect;
+  return typeof redirect === "function" ? (redirect({ input, result }) ?? undefined) : redirect;
 }
 
 function createFlowId() {
@@ -132,10 +126,7 @@ function createAbortError(): Error {
   return error;
 }
 
-function mergeMeta<TMeta extends FlowMeta>(
-  flowMeta: TMeta | undefined,
-  runMeta: Record<string, unknown> | undefined,
-): TMeta {
+function mergeMeta<TMeta extends FlowMeta>(flowMeta: TMeta | undefined, runMeta: Record<string, unknown> | undefined): TMeta {
   return {
     ...(flowMeta ?? {}),
     ...(runMeta ?? {}),
@@ -172,12 +163,14 @@ type EmittedEvent = Omit<MutationEvent, "flowName" | "timestamp" | "flowId" | "m
 export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(
   flow: FlowDefinition<TInput, TResult, TMeta>,
   input: TInput,
-  options: FlowRunOptions<TMeta> = {},
+  publicOptions: FlowRunOptions<TMeta> = {},
 ): Promise<FlowRunResult<TResult, TMeta>> {
+  // useOptimisticFlow, the outbox and testkit pass options apps do not see.
+  const options: FlowRunInternalOptions<TMeta> = publicOptions;
   const startedAt = Date.now();
   const action = resolveFlowAction(flow.config.action);
   const { store, events, signal, retries = 0, outbox } = options;
-  const ids = options.ids ?? defaultIdRegistry;
+  const ids = options.ids ? idRegistryInternals(options.ids) : defaultIdRegistry;
   // Claimed before anything is awaited, so a run started right after this one sees it.
   const createdTempId = flow.config.tempId?.from(input);
   let tempIdSettled = false;
@@ -225,14 +218,16 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
 
     const terminal = event.type === "flow:success" || event.type === "flow:error" || event.type === "flow:cancelled";
 
-    events.emit(createEvent(flow, {
-      flowId,
-      mutationId,
-      meta,
-      input,
-      ...event,
-      ...(terminal ? { durationMs: Date.now() - startedAt } : {}),
-    }));
+    events.emit(
+      createEvent(flow, {
+        flowId,
+        mutationId,
+        meta,
+        input,
+        ...event,
+        ...(terminal ? { durationMs: Date.now() - startedAt } : {}),
+      }),
+    );
   }
 
   function traceContext(): { traceparent?: string } {
@@ -382,7 +377,6 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
 
     const errorContext = { ...contextFor(attempt), error, cancelled };
     await callHook(() => flow.config.onError?.(errorContext));
-    await callHook(() => flow.config.afterError?.(errorContext));
 
     if (!cancelled) {
       emit({
@@ -395,12 +389,14 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
       });
     }
 
-    await callHook(() => flow.config.onSettled?.({
-      ...contextFor(attempt),
-      error,
-      cancelled,
-      ...resultFields,
-    }));
+    await callHook(() =>
+      flow.config.onSettled?.({
+        ...contextFor(attempt),
+        error,
+        cancelled,
+        ...resultFields,
+      }),
+    );
 
     return buildResult({
       status: cancelled ? "cancelled" : "error",
@@ -415,6 +411,9 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
   // Held from the start of a cross-tab "drop" run, or from its turn in
   // "queue" / "latest", until its action settles.
   let tabLock: LockHandle | null = null;
+  // The turn of this run among runs with its key (concurrency): released once
+  // its result is part of the confirmed state, so the next run reads it.
+  let releaseSlot = () => {};
 
   try {
     let concurrency: ReturnType<typeof resolveConcurrency> = { mode: "parallel", key: "*" };
@@ -625,11 +624,13 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
     // Phase 2: the action. Only this phase is retried and rolled back.
     let attempts = 0;
     let data!: TResult;
+    let succeeded = false;
     let slot: ConcurrencySlot | undefined;
 
     if (!guest && concurrency.mode !== "parallel") {
       // The optimistic state is already shown; the action waits for its turn.
       slot = schedulerFor(flow.config).acquire(concurrency.mode, concurrency.key, controller.signal);
+      releaseSlot = slot.release;
 
       try {
         await slot.ready;
@@ -665,97 +666,104 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
         const settled = await settleWithError(outcome.error, { attempt: 1, attempts: 0, cancelled: outcome.cancelled, rolledBack });
         return outcome.queued ? { ...settled, queued: true } : settled;
       }
-    } else try {
-      for (;;) {
-        attempts += 1;
-        const attempt = attempts;
+    } else
+      try {
+        for (;;) {
+          attempts += 1;
+          const attempt = attempts;
 
-        try {
-          if (controller.signal.aborted) {
-            throw createAbortError();
-          }
+          try {
+            if (controller.signal.aborted) {
+              throw createAbortError();
+            }
 
-          data = await runWithMiddleware(
-            flow.config.middleware ?? [],
-            contextFor(attempt),
-            // A returned `actionFailure(...)` becomes a thrown FlowActionError here,
-            // so middleware and the rest of the run see it as a failure.
-            async () => {
-              const callAction = () => action(input, {
-                flowId,
-                mutationId,
-                ...traceContext(),
+            data = await runWithMiddleware(
+              flow.config.middleware ?? [],
+              contextFor(attempt),
+              // A returned `actionFailure(...)` becomes a thrown FlowActionError here,
+              // so middleware and the rest of the run see it as a failure.
+              async () => {
+                const callAction = () =>
+                  action(input, {
+                    flowId,
+                    mutationId,
+                    ...traceContext(),
+                    attempt,
+                    signal: controller.signal,
+                  });
+                const faults = options.faults ?? getInstalledFaultInjector();
+                return unwrapActionResult(await (faults ? faults.call(getFlowName(flow), callAction, controller.signal) : callAction()));
+              },
+            );
+            succeeded = true;
+            break;
+          } catch (error) {
+            const cancelled = controller.signal.aborted || isAbortError(error);
+
+            // Expected failures (validation, conflicts) would fail the same way again.
+            if (!cancelled && attempt <= retries && !isFlowActionError(error)) {
+              emit({
+                type: "flow:retrying",
                 attempt,
-                signal: controller.signal,
+                stage: "running",
+                error,
+                target: optimisticTarget,
               });
-              const faults = options.faults ?? getInstalledFaultInjector();
-              return unwrapActionResult(await (faults ? faults.call(getFlowName(flow), callAction, controller.signal) : callAction()));
-            },
-          );
-          break;
-        } catch (error) {
-          const cancelled = controller.signal.aborted || isAbortError(error);
+              continue;
+            }
 
-          // Expected failures (validation, conflicts) would fail the same way again.
-          if (!cancelled && attempt <= retries && !isFlowActionError(error)) {
-            emit({
-              type: "flow:retrying",
+            // No answer from the server (offline, a timeout): the outbox keeps
+            // the run and sends it again later with the same mutation id.
+            // An answer (a failure) or a cancellation ends it for good.
+            const queued = Boolean(outbox) && !cancelled && !isFlowActionError(error);
+            await journal(() => (queued ? outbox?.defer(mutationId, error) : outbox?.finish(mutationId)));
+
+            if (createdTempId && queued) {
+              // Runs that use the id wait in the outbox for this one.
+              ids.queue(createdTempId);
+              tempIdSettled = true;
+            }
+
+            wasQueued = queued;
+
+            if (queued) {
+              emit({
+                type: "flow:queued",
+                attempt,
+                stage: "error",
+                error,
+                target: optimisticTarget,
+              });
+            }
+
+            const keep = queued && keepsQueuedLayer();
+            if (keep && hostBatch) {
+              // Coalesced: the outbox sends the merged input, and the runs merged
+              // into this one roll back, so this run's layer shows all of it.
+              const mergedInput = input;
+              store!.addLayer!(optimisticTarget!, flowId, (current) => optimistic!.apply!(current, mergedInput));
+            }
+            const rolledBack = keep ? false : rollbackOptimistic(error, cancelled, attempt);
+            const settled = await settleWithError(error, {
               attempt,
-              stage: "running",
-              error,
-              target: optimisticTarget,
+              attempts,
+              cancelled,
+              rolledBack,
             });
-            continue;
+
+            return queued ? { ...settled, queued: true } : settled;
           }
-
-          // No answer from the server (offline, a timeout): the outbox keeps
-          // the run and sends it again later with the same mutation id.
-          // An answer (a failure) or a cancellation ends it for good.
-          const queued = Boolean(outbox) && !cancelled && !isFlowActionError(error);
-          await journal(() => (queued ? outbox?.defer(mutationId, error) : outbox?.finish(mutationId)));
-
-          if (createdTempId && queued) {
-            // Runs that use the id wait in the outbox for this one.
-            ids.queue(createdTempId);
-            tempIdSettled = true;
-          }
-
-          wasQueued = queued;
-
-          if (queued) {
-            emit({
-              type: "flow:queued",
-              attempt,
-              stage: "error",
-              error,
-              target: optimisticTarget,
-            });
-          }
-
-          const keep = queued && keepsQueuedLayer();
-          if (keep && hostBatch) {
-            // Coalesced: the outbox sends the merged input, and the runs merged
-            // into this one roll back, so this run's layer shows all of it.
-            const mergedInput = input;
-            store!.addLayer!(optimisticTarget!, flowId, (current) => optimistic!.apply!(current, mergedInput));
-          }
-          const rolledBack = keep ? false : rollbackOptimistic(error, cancelled, attempt);
-          const settled = await settleWithError(error, {
-            attempt,
-            attempts,
-            cancelled,
-            rolledBack,
-          });
-
-          return queued ? { ...settled, queued: true } : settled;
         }
+      } finally {
+        // Failed: the next run with this key may start. A success keeps the
+        // turn until its result is confirmed (below), or the next run would
+        // send what it read before this one's answer, such as an old version.
+        if (!succeeded) {
+          slot?.release();
+        }
+        tabLock?.release();
+        tabLock = null;
       }
-    } finally {
-      // The server call has settled: the next run with this key may start.
-      slot?.release();
-      tabLock?.release();
-      tabLock = null;
-    }
 
     // The server has the mutation: nothing to send again.
     await journal(() => outbox?.finish(mutationId));
@@ -788,9 +796,7 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
       redirectTo = resolveRedirect(flow, input, data);
 
       // The server has the change: its layer becomes part of the confirmed value.
-      const committed = layered && optimisticApplied && optimisticTarget
-        ? { target: optimisticTarget, done: false }
-        : undefined;
+      const committed = layered && optimisticApplied && optimisticTarget ? { target: optimisticTarget, done: false } : undefined;
 
       if (committed && store) {
         if (reconcileTarget === committed.target && reconcile?.onSuccess) {
@@ -844,6 +850,9 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
         });
       }
 
+      // The result is confirmed: the next run with this key may start.
+      releaseSlot();
+
       const successContext: FlowSuccessHookContext<TInput, TResult, TMeta> = {
         ...contextFor(attempts),
         result: data,
@@ -853,7 +862,6 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
       };
 
       await flow.config.onSuccess?.(successContext);
-      await flow.config.afterSuccess?.(successContext);
     } catch (error) {
       return await settleWithError(error, {
         attempt: attempts,
@@ -899,6 +907,7 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
   } finally {
     // A run that ended before its action (skipped, failed preparation) still holds it.
     tabLock?.release();
+    releaseSlot();
 
     // The runs merged into this one end as it ended.
     if (hostBatch) {

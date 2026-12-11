@@ -41,10 +41,14 @@ export function formatCoverageMatrix(report: ContractCoverageReport): string {
   const mutations = report.mutations.map((mutation) => mutation.name);
   const readWidth = Math.max(4, ...report.reads.map((read) => read.name.length));
   const header = ["Read".padEnd(readWidth), ...mutations].join("  ");
-  const rows = report.reads.map((read) => [
-    read.name.padEnd(readWidth),
-    ...report.mutations.map((mutation) => (mutation.refreshes.includes(read.name) ? "✓" : "·").padEnd(mutation.name.length)),
-  ].join("  ").trimEnd());
+  const rows = report.reads.map((read) =>
+    [
+      read.name.padEnd(readWidth),
+      ...report.mutations.map((mutation) => (mutation.refreshes.includes(read.name) ? "✓" : "·").padEnd(mutation.name.length)),
+    ]
+      .join("  ")
+      .trimEnd(),
+  );
 
   return [header, "-".repeat(header.length), ...rows].join("\n");
 }
@@ -82,8 +86,7 @@ export async function runContractCli(args: string[], io: ContractCliIo): Promise
   }
 
   const format = args.includes("--json") ? "json" : args.includes("--markdown") ? "markdown" : "text";
-  const file = args.find((arg) => !arg.startsWith("--"))
-    ?? DEFAULT_CONFIGS.find((name) => existsSync(resolve(io.cwd, name)));
+  const file = args.find((arg) => !arg.startsWith("--")) ?? DEFAULT_CONFIGS.find((name) => existsSync(resolve(io.cwd, name)));
 
   if (!file) {
     io.stderr(`mutaflow-contracts: no config. Create mutaflow.contracts.mjs or pass a path.\n\n${USAGE}`);
@@ -109,19 +112,27 @@ export async function runContractCli(args: string[], io: ContractCliIo): Promise
   const problems = coverageProblems(report, config.allow);
 
   if (format === "json") {
-    io.stdout(`${JSON.stringify({
-      reads: report.reads,
-      mutations: report.mutations,
-      staleReads: report.staleReads,
-      unusedInvalidations: report.unusedInvalidations,
-      silentMutations: report.silentMutations,
-      problems,
-    }, null, 2)}\n`);
+    io.stdout(
+      `${JSON.stringify(
+        {
+          reads: report.reads,
+          mutations: report.mutations,
+          staleReads: report.staleReads,
+          unusedInvalidations: report.unusedInvalidations,
+          silentMutations: report.silentMutations,
+          problems,
+        },
+        null,
+        2,
+      )}\n`,
+    );
   } else {
     io.stdout(`${format === "markdown" ? report.toMarkdown() : formatCoverageMatrix(report)}\n`);
 
     if (problems.length > 0) {
-      io.stdout(`\n${problems.length} gap${problems.length === 1 ? "" : "s"} in the cache contract:\n${problems.map((problem) => `  - ${problem}`).join("\n")}\n`);
+      io.stdout(
+        `\n${problems.length} gap${problems.length === 1 ? "" : "s"} in the cache contract:\n${problems.map((problem) => `  - ${problem}`).join("\n")}\n`,
+      );
     } else {
       io.stdout(`\nEvery read is refreshed by a mutation (${report.reads.length} reads, ${report.mutations.length} mutations).\n`);
     }

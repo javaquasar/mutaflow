@@ -46,8 +46,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 /**
  * Structural equality for JSON-like data; dates by time.
- *
- * @deprecated since 0.8: use isDeepStrictEqual from node:util, or a helper of your own. Removed from the public API in 1.0.
+ * Internal: not exported from an entry point.
  */
 export function deepEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) {
@@ -224,8 +223,9 @@ export function mergeText(base: string, mine: string, theirs: string): string | 
   const baseLines = base.split("\n");
   const mineHunks = hunksOf(baseLines, mine.split("\n"));
   const theirHunks = hunksOf(baseLines, theirs.split("\n"));
-  const all = [...mineHunks.map((hunk) => ({ hunk, side: "mine" })), ...theirHunks.map((hunk) => ({ hunk, side: "theirs" }))]
-    .sort((a, b) => a.hunk.start - b.hunk.start || a.hunk.end - b.hunk.end);
+  const all = [...mineHunks.map((hunk) => ({ hunk, side: "mine" })), ...theirHunks.map((hunk) => ({ hunk, side: "theirs" }))].sort(
+    (a, b) => a.hunk.start - b.hunk.start || a.hunk.end - b.hunk.end,
+  );
   const applied: Hunk[] = [];
 
   for (const { hunk } of all) {
@@ -257,27 +257,40 @@ export function mergeText(base: string, mine: string, theirs: string): string | 
 /** Strategies for fields both sides changed. */
 export const mergeStrategies = {
   /** Keep the user's value. */
-  mine: (): MergeStrategy => ({ mine }) => mine,
+  mine:
+    (): MergeStrategy =>
+    ({ mine }) =>
+      mine,
   /** Keep the saved value. */
-  theirs: (): MergeStrategy => ({ theirs }) => theirs,
+  theirs:
+    (): MergeStrategy =>
+    ({ theirs }) =>
+      theirs,
   /** The larger number, e.g. for a counter both sides raised. */
-  max: (): MergeStrategy => ({ mine, theirs }) => Math.max(Number(mine), Number(theirs)),
+  max:
+    (): MergeStrategy =>
+    ({ mine, theirs }) =>
+      Math.max(Number(mine), Number(theirs)),
   /**
    * Arrays of primitives as sets: items either side added are kept, items
    * either side removed are removed. Order: theirs, then mine's additions.
    */
-  union: (): MergeStrategy => ({ base, mine, theirs }) => {
-    const baseItems = Array.isArray(base) ? base : [];
-    const mineItems = Array.isArray(mine) ? mine : [];
-    const theirItems = Array.isArray(theirs) ? theirs : [];
-    const removedByMe = baseItems.filter((item) => !mineItems.some((other) => deepEqual(other, item)));
-    const addedByMe = mineItems.filter((item) => !baseItems.some((other) => deepEqual(other, item)));
-    const kept = theirItems.filter((item) => !removedByMe.some((other) => deepEqual(other, item)));
-    return [...kept, ...addedByMe.filter((item) => !kept.some((other) => deepEqual(other, item)))];
-  },
+  union:
+    (): MergeStrategy =>
+    ({ base, mine, theirs }) => {
+      const baseItems = Array.isArray(base) ? base : [];
+      const mineItems = Array.isArray(mine) ? mine : [];
+      const theirItems = Array.isArray(theirs) ? theirs : [];
+      const removedByMe = baseItems.filter((item) => !mineItems.some((other) => deepEqual(other, item)));
+      const addedByMe = mineItems.filter((item) => !baseItems.some((other) => deepEqual(other, item)));
+      const kept = theirItems.filter((item) => !removedByMe.some((other) => deepEqual(other, item)));
+      return [...kept, ...addedByMe.filter((item) => !kept.some((other) => deepEqual(other, item)))];
+    },
   /** Text merged line by line; a conflict when both changed the same lines. */
-  text: (): MergeStrategy => ({ base, mine, theirs }) =>
-    typeof base === "string" && typeof mine === "string" && typeof theirs === "string"
-      ? (mergeText(base, mine, theirs) ?? unresolved)
-      : unresolved,
+  text:
+    (): MergeStrategy =>
+    ({ base, mine, theirs }) =>
+      typeof base === "string" && typeof mine === "string" && typeof theirs === "string"
+        ? (mergeText(base, mine, theirs) ?? unresolved)
+        : unresolved,
 };

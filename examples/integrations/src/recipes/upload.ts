@@ -27,7 +27,8 @@ export function sendFile(
     // The server keeps uploads per mutation id: a retry does not store the file twice.
     request.setRequestHeader("x-mutaflow-mutation-id", options.mutationId);
     request.upload.onprogress = (event) => event.lengthComputable && options.onProgress(event.loaded / event.total);
-    request.onload = () => (request.status < 300 ? resolve(JSON.parse(request.responseText)) : reject(new Error(`Upload failed: ${request.status}`)));
+    request.onload = () =>
+      request.status < 300 ? resolve(JSON.parse(request.responseText)) : reject(new Error(`Upload failed: ${request.status}`));
     request.onerror = () => reject(new TypeError("Failed to fetch"));
     request.onabort = () => reject(new DOMException("Upload cancelled", "AbortError"));
     options.signal.addEventListener("abort", () => request.abort(), { once: true });
@@ -36,7 +37,10 @@ export function sendFile(
 }
 
 export type UploadInput = { id: string; file: Pick<File, "name"> & Blob };
-type Send = (file: Blob, options: { signal: AbortSignal; mutationId: string; onProgress: (fraction: number) => void }) => Promise<{ url: string }>;
+type Send = (
+  file: Blob,
+  options: { signal: AbortSignal; mutationId: string; onProgress: (fraction: number) => void },
+) => Promise<{ url: string }>;
 
 /** The flow, given how to send a file (tests pass their own). */
 export function createUploadFlow(send: Send) {
@@ -51,7 +55,8 @@ export function createUploadFlow(send: Send) {
     optimistic: {
       target: uploadsKey,
       apply: (uploads: Upload[], input: UploadInput): Upload[] => [...uploads, { id: input.id, name: input.file.name, pending: true }],
-      onSuccess: (uploads: Upload[], result: { id: string; url: string }) => uploads.map((upload) => (upload.id === result.id ? { ...upload, url: result.url, pending: false } : upload)),
+      onSuccess: (uploads: Upload[], result: { id: string; url: string }) =>
+        uploads.map((upload) => (upload.id === result.id ? { ...upload, url: result.url, pending: false } : upload)),
     },
   });
 }

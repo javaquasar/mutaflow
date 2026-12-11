@@ -220,7 +220,7 @@ export function createSagaRunner<TInput, TResult>(
     }
 
     const lastStep = saga.steps.at(-1);
-    const result = saga.result ? saga.result(state.results, input) : (lastStep ? state.results[lastStep.name] : undefined) as TResult;
+    const result = saga.result ? saga.result(state.results, input) : ((lastStep ? state.results[lastStep.name] : undefined) as TResult);
     state.status = "done";
     state.result = result;
     await save(mutationId, state);

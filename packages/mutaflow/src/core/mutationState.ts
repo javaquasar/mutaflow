@@ -68,9 +68,7 @@ function filterFor<TInput, TResult, TMeta extends FlowMeta>(
   const keyOf = typeof concurrency === "object" ? concurrency.key : undefined;
 
   if (!keyOf) {
-    throw new Error(
-      "useMutationState: `key` needs a flow with `concurrency: { mode, key }`. Pass `match` to filter by input instead.",
-    );
+    throw new Error("useMutationState: `key` needs a flow with `concurrency: { mode, key }`. Pass `match` to filter by input instead.");
   }
 
   const wanted = String(key);

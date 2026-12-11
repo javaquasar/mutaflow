@@ -1,0 +1,15 @@
+{
+  "runFlow: a run with no options": 2.02,
+  "runFlow: optimistic update, events and a resource store": 12.79,
+  "runFlow: a failure that rolls back": 22.35,
+  "events: a run seen by 10 subscribers": 3.67,
+  "events: a run seen by 1 000 subscribers": 12.76,
+  "events: a run with a full log of 30 events": 3.48,
+  "events: a run with a full log of 1 000 events": 9.28,
+  "store: set a resource with 10 subscribers on other resources": 0.05,
+  "store: set a resource with 1 000 subscribers on other resources": 0.05,
+  "store: set a resource with 1 000 subscribers on it": 4.2,
+  "outbox: a run kept in memory storage until it succeeds": 4.77,
+  "server: an action with idempotency, in memory": 3.34,
+  "realtime: a message to 1 000 subscribers": 4.46
+}

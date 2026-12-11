@@ -8,9 +8,12 @@
     "dev": "npm run sync && vitepress dev",
     "build": "npm run sync && vitepress build",
     "preview": "vitepress preview",
-    "test:demo": "playwright test"
+    "test:demo": "playwright test",
+    "check:links": "node scripts/check-links.mjs",
+    "check:links:external": "node scripts/check-links.mjs --external"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.65.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

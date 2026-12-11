@@ -1,7 +1,17 @@
 {
   "name": "@mutaflow/devtools",
-  "version": "0.8.0",
-  "description": "Devtools prototype for Mutaflow mutation timelines",
+  "version": "1.0.0-rc.0",
+  "description": "Devtools for Mutaflow: every mutation run on a timeline, fault injection, time travel through recordings and the offline outbox, in a floating panel for development",
+  "keywords": [
+    "mutaflow",
+    "react",
+    "devtools",
+    "mutations",
+    "optimistic-ui",
+    "fault-injection",
+    "time-travel",
+    "debugging"
+  ],
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -28,6 +38,7 @@
   },
   "files": [
     "dist",
+    "src",
     "README.md",
     "LICENSE"
   ],
@@ -36,11 +47,11 @@
     "prebuild": "npm run clean",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm run build && node ../../scripts/check-release.mjs"
   },
   "peerDependencies": {
-    "mutaflow": "^0.8.0",
-    "react": ">=19.0.0"
+    "mutaflow": "^1.0.0-rc.0",
+    "react": "^19.0.0"
   },
   "devDependencies": {
     "mutaflow": "file:../mutaflow"

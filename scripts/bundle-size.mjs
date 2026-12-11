@@ -169,7 +169,9 @@ async function main() {
       problems.push(`${scenario.name}: ${kb(gzip)} gzip is over its budget of ${kb(budgets[scenario.name])}`);
     }
 
-    rows.push(`${scenario.name.padEnd(56)} ${kb(minified).padStart(10)} min ${kb(gzip).padStart(10)} gzip   budget ${kb(budgets[scenario.name] ?? 0)}`);
+    rows.push(
+      `${scenario.name.padEnd(56)} ${kb(minified).padStart(10)} min ${kb(gzip).padStart(10)} gzip   budget ${kb(budgets[scenario.name] ?? 0)}`,
+    );
   }
 
   console.log(rows.join("\n"));

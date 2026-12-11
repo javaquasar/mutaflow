@@ -2,11 +2,7 @@ import { actionFailure, isActionFailure, type ActionFailure } from "./core/actio
 import { formDataToObject } from "./core/form.js";
 import type { ServerActionContext } from "./next/adapters.js";
 import type { Mutation } from "./next/mutation.js";
-import {
-  createMutationAction,
-  type FlowContractActionOptions,
-  type NextCacheBindings,
-} from "./next/server/index.js";
+import { createMutationAction, type FlowContractActionOptions, type NextCacheBindings } from "./next/server/index.js";
 import type { FlowActionContext } from "./types.js";
 
 /**
@@ -25,9 +21,7 @@ import type { FlowActionContext } from "./types.js";
 export const MUTATION_ID_HEADER = "x-mutaflow-mutation-id";
 
 /** The body of every answer of `createMutationHandler`. */
-export type MutationResponseBody<TResult> =
-  | { ok: true; result: TResult }
-  | { ok: false; failure: ActionFailure<any> };
+export type MutationResponseBody<TResult> = { ok: true; result: TResult } | { ok: false; failure: ActionFailure<any> };
 
 /**
  * What `createMutationHandler` passes its handler besides the input: the
@@ -74,9 +68,8 @@ function json(body: unknown, status: number, headers: Record<string, string> = {
 /** 4xx for a failure: an answer, so the client does not retry or queue it. */
 function failureResponse(failure: ActionFailure<any>) {
   const body: MutationResponseBody<never> = { ok: false, failure };
-  const headers: Record<string, string> = failure.retryAfterMs !== undefined
-    ? { "retry-after": String(Math.max(1, Math.ceil(failure.retryAfterMs / 1000))) }
-    : {};
+  const headers: Record<string, string> =
+    failure.retryAfterMs !== undefined ? { "retry-after": String(Math.max(1, Math.ceil(failure.retryAfterMs / 1000))) } : {};
   return json(body, FAILURE_STATUS[failure.code ?? ""] ?? 400, headers);
 }
 
@@ -88,7 +81,7 @@ async function readInput(request: Request): Promise<{ input: unknown } | { failu
       const body = (await request.json()) as unknown;
 
       if (!body || typeof body !== "object" || !("input" in body)) {
-        return { failure: actionFailure({ code: "invalid_request", message: "The body must be { \"input\": ... }." }) };
+        return { failure: actionFailure({ code: "invalid_request", message: 'The body must be { "input": ... }.' }) };
       }
 
       return { input: (body as { input: unknown }).input };

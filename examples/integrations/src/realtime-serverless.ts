@@ -17,7 +17,11 @@ export const GET = (request: Request) => hub.pollResponse(request);
 
 // In the browser:
 export function listenByPolling(refresh: () => void) {
-  return subscribeToInvalidations({ source: pollingSource("/api/invalidations", { intervalMs: 5000 }), onInvalidate: refresh, onReset: refresh });
+  return subscribeToInvalidations({
+    source: pollingSource("/api/invalidations", { intervalMs: 5000 }),
+    onInvalidate: refresh,
+    onReset: refresh,
+  });
 }
 
 // 2. Serverless with a hosted service: the server triggers, the browser subscribes.

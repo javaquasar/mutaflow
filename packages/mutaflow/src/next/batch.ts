@@ -8,9 +8,7 @@ export type BatchItem = {
 };
 
 /** The answer to one call: the action's return value (a result or an `ActionFailure`), or an error without details. */
-export type BatchItemResult =
-  | { ok: true; value: unknown }
-  | { ok: false; error: string };
+export type BatchItemResult = { ok: true; value: unknown } | { ok: false; error: string };
 
 export type BatchAction = (items: BatchItem[]) => Promise<BatchItemResult[]>;
 

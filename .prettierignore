@@ -1,0 +1,14 @@
+# Built, installed or generated: not written by hand.
+**/dist/
+**/node_modules/
+**/.next/
+**/next-env.d.ts
+website/.vitepress/dist/
+website/.vitepress/cache/
+website/features/
+website/packages/
+website/api/
+playwright-report/
+test-results/
+.stryker-tmp/
+reports/

@@ -10,6 +10,7 @@ import { useSWRConfig } from "swr";
 
 import { createResourceStore } from "./core/store.js";
 import type { InvalidateEntry, MutationEvent, MutationEventStore, ResourceKey, ResourceListener, ResourceStore } from "./types.js";
+import { notifyListeners } from "./core/listeners.js";
 
 /** What SWR keeps per key. */
 type SwrState = { data?: unknown; [field: string]: unknown };
@@ -69,9 +70,7 @@ export function createSwrStore(): SwrStore {
   const listeners = new Map<string, Set<ResourceListener>>();
 
   function notify(key: string) {
-    for (const listener of [...(listeners.get(key) ?? [])]) {
-      listener();
-    }
+    notifyListeners(listeners.get(key) ?? [], [], "SWR store");
   }
 
   function read(key: string) {
@@ -87,8 +86,15 @@ export function createSwrStore(): SwrStore {
       });
     } else {
       // Not connected yet: write the cache; components read it when they mount.
+      // Marked as expected, so the provider does not take it for fresh data
+      // and put the layers on top of it a second time.
+      expected.set(key, value);
       cache.set(key, { ...cache.get(key), data: value });
-      notify(key);
+      if (expected.get(key) === value) {
+        // The provider did not see it (a plain cache, or the same data).
+        expected.delete(key);
+        notify(key);
+      }
     }
   }
 

@@ -11,3 +11,7 @@ coverage/
 **/.next/
 **/test-results/
 **/playwright-report/
+
+# Mutation testing (npm run test:mutation)
+reports/
+.stryker-tmp/

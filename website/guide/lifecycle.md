@@ -44,7 +44,7 @@ The change is on the server now, so nothing here is retried or rolled back. If a
 1. **Contract.** `invalidate` and `consistency` resolve to the invalidations the server applied (the client reports them; the server action applied them).
 2. **Commit.** The optimistic layer is folded into the confirmed value, and `reconcile.onSuccess` (or `optimistic.onSuccess`) writes the server's result over it. `flow:reconciled`.
 3. **Temporary id.** A create with `tempId` records its real id, and runs waiting for it go on.
-4. **Hooks.** `onSuccess`, with the result and the run (`flowId`, `attempt`, `meta`, `invalidations`). An error it throws fails the run. (`afterSuccess`, deprecated since 0.8, runs right after it.)
+4. **Hooks.** `onSuccess`, with the result and the run (`flowId`, `attempt`, `meta`, `invalidations`). An error it throws fails the run.
 5. **`flow:success`**, then `onSettled`.
 
 On the server, the action wrapper (`createMutationAction`, `withFlowContract`, `createMutationHandler`) does its own steps in this order: rate limit, idempotency claim (or replay of a stored answer), schema validation, `authorize`, `precondition`, the handler, the contract (`revalidateTag` / `updateTag` / `revalidatePath`), `broadcast` to other users, the audit entry.

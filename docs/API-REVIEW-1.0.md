@@ -1,6 +1,6 @@
 # API review before 1.0
 
-1.0 freezes the stable API ([STABILITY.md](STABILITY.md)), so this is the last chance to fix what we would not design this way again. This page lists proposals from a read of [`api/*.api.md`](../api). **All eight proposals were accepted** and are done for 0.8 (proposal 5 as proposed, not the alternative). What apps change is in [Migrating to 1.0](migration/to-1.0.md).
+1.0 freezes the stable API ([STABILITY.md](STABILITY.md)), so this is the last chance to fix what we would not design this way again. This page lists proposals from a read of [`api/*.api.md`](../api). **All eight proposals were accepted** and are done for 0.8 (proposal 5 as proposed, not the alternative).
 
 How an accepted proposal ships:
 

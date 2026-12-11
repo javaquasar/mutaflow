@@ -1,0 +1,297 @@
+// React's two modes that change how components run: rendering on the server and
+// hydrating that HTML in the browser, and <StrictMode>, which mounts, unmounts
+// and mounts every component again and calls the render functions twice.
+//
+// The server part runs first, before any DOM exists, so an import or a render
+// that touches `window`, `document` or `localStorage` fails here.
+import test from "node:test";
+import assert from "node:assert/strict";
+
+assert.equal(typeof window, "undefined", "the server part needs a process with no DOM");
+
+const React = (await import("react")).default;
+const { StrictMode, act } = await import("react");
+const { renderToString } = await import("react-dom/server");
+const mutaflow = await import("../packages/mutaflow/dist/index.js");
+const hooks = await import("../packages/mutaflow/dist/react.js");
+const { createMemoryOutboxStorage, createMutationOutbox } = await import("../packages/mutaflow/dist/outbox.js");
+const { MutaflowDevtools } = await import("../packages/devtools/dist/index.js");
+
+const h = React.createElement;
+const { createFlow, createMutationEventStore, createResourceStore, defineResource } = mutaflow;
+const {
+  useFlow,
+  useFlowForm,
+  useFlowState,
+  useMutationEvents,
+  useMutationState,
+  useOptimisticFlow,
+  useOutbox,
+  useResolvedId,
+  useResource,
+} = hooks;
+
+const todosKey = defineResource("todos");
+const serverTodos = [{ id: "1", title: "Milk", done: false }];
+
+function setup({ action = async (input) => ({ ...serverTodos[0], ...input }) } = {}) {
+  const events = createMutationEventStore();
+  const store = createResourceStore();
+  store.set(todosKey, serverTodos);
+  const toggle = createFlow({
+    name: "toggle",
+    action,
+    optimistic: {
+      target: todosKey,
+      apply: (todos, input) => todos.map((todo) => (todo.id === input.id ? { ...todo, done: input.done } : todo)),
+    },
+  });
+  const rename = createFlow({
+    name: "rename",
+    action: async (input) => input,
+  });
+  const outbox = createMutationOutbox({ storage: createMemoryOutboxStorage(), flows: [toggle], events });
+  return { events, store, toggle, rename, outbox };
+}
+
+// Every hook of mutaflow/react and the devtools, as an app would render them.
+function App({ deps, todos }) {
+  const { events, store, toggle, rename, outbox } = deps;
+  const save = useFlow(toggle, { events, store });
+  const optimisticToggle = useOptimisticFlow(toggle, todos, { events });
+  const fromStore = useResource(todosKey, store);
+  const state = useMutationState(toggle, { events });
+  const stage = useFlowState(events, "toggle");
+  const log = useMutationEvents(events);
+  const { pending } = useOutbox(outbox);
+  const id = useResolvedId("tmp_1");
+  const form = useFlowForm(rename, { events, parse: (formData) => ({ title: String(formData.get("title") ?? "") }) });
+  return h(
+    "main",
+    null,
+    h("p", { id: "status" }, `${save.stage}|${save.pending}|${stage}|${state.pending}|${log.length}|${pending}|${id}`),
+    h(
+      "ul",
+      null,
+      optimisticToggle.state.map((todo) => h("li", { key: todo.id }, `${todo.title}:${todo.done}`)),
+      (fromStore ?? []).map((todo) => h("li", { key: `store-${todo.id}` }, `store ${todo.title}`)),
+    ),
+    h("form", { action: form.action }, h("input", { name: "title", defaultValue: form.values.title ?? "" })),
+    h("button", { id: "toggle", onClick: () => save.run({ id: "1", done: true }) }, "Toggle"),
+    h(MutaflowDevtools, { store: events, outbox }),
+  );
+}
+
+let serverHtml;
+let devtoolsHtml;
+
+test("every hook and the devtools render on the server, with no DOM", () => {
+  serverHtml = renderToString(h(App, { deps: setup(), todos: serverTodos }));
+
+  assert.match(serverHtml, /idle\|false\|idle\|false\|0\|0\|tmp_1/);
+  assert.match(serverHtml, /Milk:false/);
+  assert.match(serverHtml, /store Milk/);
+  assert.match(serverHtml, /<form/);
+  assert.match(serverHtml, /aria-expanded="false"/, "the devtools render closed");
+  devtoolsHtml = renderToString(h(MutaflowDevtools, { store: setup().events }));
+});
+
+// From here on, a browser.
+const { JSDOM } = await import("jsdom");
+const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+for (const name of ["window", "document", "HTMLElement", "Node", "navigator", "localStorage", "MutationObserver"]) {
+  Object.defineProperty(globalThis, name, { value: dom.window[name], configurable: true, writable: true });
+}
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+const { createRoot, hydrateRoot } = await import("react-dom/client");
+
+async function hydrate(html, element) {
+  const container = document.createElement("div");
+  container.innerHTML = html;
+  document.body.append(container);
+  const recoverable = [];
+  const consoleErrors = [];
+  const original = console.error;
+  console.error = (...args) => consoleErrors.push(args.map(String).join(" "));
+  let root;
+  try {
+    await act(async () => {
+      root = hydrateRoot(container, element, { onRecoverableError: (error) => recoverable.push(error) });
+    });
+  } finally {
+    console.error = original;
+  }
+  return { container, root, recoverable, consoleErrors, cleanup: () => (act(() => root.unmount()), container.remove()) };
+}
+
+test("the server HTML hydrates with no mismatch", async () => {
+  const deps = setup();
+  const page = await hydrate(serverHtml, h(App, { deps, todos: serverTodos }));
+
+  try {
+    assert.deepEqual(page.recoverable.map(String), []);
+    assert.deepEqual(page.consoleErrors, []);
+    // Hydrated, so it works: a click runs the flow.
+    await act(async () => page.container.querySelector("#toggle").click());
+    await act(async () => {});
+    assert.match(page.container.querySelector("#status").textContent, /^success\|false\|success\|false\|3\|0\|tmp_1$/);
+  } finally {
+    page.cleanup();
+    localStorage.clear();
+  }
+});
+
+test("devtools left open before a reload hydrate the closed server HTML with no mismatch, then open", async () => {
+  localStorage.setItem("mutaflow-devtools", JSON.stringify({ open: true, tab: "timeline", seenAt: 0 }));
+  const deps = setup();
+  const page = await hydrate(devtoolsHtml, h(MutaflowDevtools, { store: deps.events }));
+
+  try {
+    assert.deepEqual(page.recoverable.map(String), []);
+    assert.deepEqual(page.consoleErrors, []);
+    assert.equal(page.container.querySelector("[aria-expanded]").getAttribute("aria-expanded"), "true");
+  } finally {
+    page.cleanup();
+    localStorage.clear();
+  }
+});
+
+async function renderStrict(element) {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => root.render(h(StrictMode, null, element)));
+  return {
+    container,
+    unmount: async () => {
+      await act(async () => root.unmount());
+      container.remove();
+    },
+  };
+}
+
+// Counts the subscriptions an event store has, through its subscribe().
+function countSubscriptions(store) {
+  const subscribe = store.subscribe;
+  const counter = { live: 0 };
+  store.subscribe = (listener) => {
+    counter.live += 1;
+    const unsubscribe = subscribe(listener);
+    return () => {
+      counter.live -= 1;
+      unsubscribe();
+    };
+  };
+  return counter;
+}
+
+test("StrictMode: a run calls the action once, reports each event once, and unmounting leaves no subscription", async () => {
+  const calls = [];
+  const deps = setup({
+    action: async (input) => {
+      calls.push(input);
+      return { ...serverTodos[0], ...input };
+    },
+  });
+  const subscriptions = countSubscriptions(deps.events);
+  const page = await renderStrict(h(App, { deps, todos: serverTodos }));
+
+  try {
+    await act(async () => page.container.querySelector("#toggle").click());
+    await act(async () => {});
+
+    assert.deepEqual(calls, [{ id: "1", done: true }]);
+    assert.deepEqual(
+      deps.events.getEvents().map((event) => event.type),
+      ["flow:start", "flow:optimistic-applied", "flow:success"],
+    );
+    assert.match(page.container.querySelector("#status").textContent, /^success\|false\|success\|false\|3\|0\|tmp_1$/);
+    assert.deepEqual(deps.store.get(todosKey), [{ id: "1", title: "Milk", done: true }]);
+    assert.ok(subscriptions.live > 0);
+  } finally {
+    await page.unmount();
+  }
+  assert.equal(subscriptions.live, 0, "every subscription is released on unmount");
+  deps.outbox.stop?.();
+});
+
+test("StrictMode: the second mount does not abort a run, and unmounting still does", async () => {
+  let release;
+  // An action that stops on its signal, as a fetch does: a run waits for its action.
+  const deps = setup({
+    action: (_input, { signal }) =>
+      new Promise((resolve, reject) => {
+        release = resolve;
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      }),
+  });
+  let api;
+  function Saver() {
+    api = useFlow(deps.toggle, { events: deps.events, store: deps.store });
+    return h("p", null, api.stage);
+  }
+  const page = await renderStrict(h(Saver));
+
+  let run;
+  await act(async () => {
+    run = api.run({ id: "1", done: true });
+  });
+  assert.equal(page.container.textContent, "optimistic");
+  assert.deepEqual(deps.store.get(todosKey), [{ id: "1", title: "Milk", done: true }]);
+
+  await act(async () => release({ id: "1", title: "Milk", done: true }));
+  assert.equal((await run).status, "success");
+  assert.equal(page.container.textContent, "success");
+
+  // A run in flight when the component goes away is cancelled and rolled back.
+  await act(async () => {
+    run = api.run({ id: "1", done: false });
+  });
+  await page.unmount();
+  assert.equal((await run).status, "cancelled");
+  assert.deepEqual(deps.store.get(todosKey), [{ id: "1", title: "Milk", done: true }]);
+});
+
+test("StrictMode: useOptimisticFlow shows the optimistic item once, and drops it when the run fails", async () => {
+  let fail;
+  const deps = setup({ action: () => new Promise((_, reject) => (fail = reject)) });
+  let api;
+  function List() {
+    api = useOptimisticFlow(deps.toggle, serverTodos, { events: deps.events });
+    return h("p", null, api.state.map((todo) => `${todo.title}:${todo.done}`).join(","));
+  }
+  const page = await renderStrict(h(List));
+
+  try {
+    let run;
+    await act(async () => {
+      run = api.run({ id: "1", done: true });
+    });
+    assert.equal(page.container.textContent, "Milk:true");
+
+    await act(async () => fail(new Error("offline")));
+    assert.equal((await run).status, "error");
+    assert.equal(page.container.textContent, "Milk:false");
+    assert.deepEqual(
+      deps.events.getEvents().map((event) => event.type),
+      ["flow:start", "flow:optimistic-applied", "flow:rolled-back", "flow:error"],
+    );
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("StrictMode: the devtools subscribe once and let go on unmount", async () => {
+  const deps = setup();
+  const subscriptions = countSubscriptions(deps.events);
+  const page = await renderStrict(h(MutaflowDevtools, { store: deps.events, storageKey: null }));
+
+  try {
+    await mutaflow.runFlow(deps.toggle, { id: "1", done: true }, { events: deps.events });
+    await act(async () => {});
+    assert.equal(subscriptions.live, 1, "one subscription after the second mount");
+  } finally {
+    await page.unmount();
+  }
+  assert.equal(subscriptions.live, 0);
+});

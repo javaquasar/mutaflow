@@ -71,8 +71,7 @@ export type StandardSchemaIssue = {
 };
 
 export type StandardSchemaResult<TOutput> =
-  | { readonly value: TOutput; readonly issues?: undefined }
-  | { readonly issues: ReadonlyArray<StandardSchemaIssue> };
+  { readonly value: TOutput; readonly issues?: undefined } | { readonly issues: ReadonlyArray<StandardSchemaIssue> };
 
 export interface StandardSchemaLike<TOutput = unknown> {
   readonly "~standard": {

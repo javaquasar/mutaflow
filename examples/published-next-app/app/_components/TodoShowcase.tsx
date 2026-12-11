@@ -51,9 +51,7 @@ export function TodoShowcase({ todos: serverTodos }: { todos: ClientTodo[] }) {
   // Anything that is not an expected failure: a network error, or an unexpected
   // server error whose message Next.js hides in production.
   const unexpectedError =
-    form.formState.status === "error" && form.formErrors.length === 0 && !titleError
-      ? ["Could not run the mutation. Try again."]
-      : [];
+    form.formState.status === "error" && form.formErrors.length === 0 && !titleError ? ["Could not run the mutation. Try again."] : [];
   const errorMessages = [...form.formErrors, ...unexpectedError];
 
   return (
@@ -69,9 +67,7 @@ export function TodoShowcase({ todos: serverTodos }: { todos: ClientTodo[] }) {
       }}
     >
       <div style={{ display: "grid", gap: 6 }}>
-        <span style={{ fontSize: 12, letterSpacing: 1.4, textTransform: "uppercase", color: "var(--accent)" }}>
-          Interactive flow
-        </span>
+        <span style={{ fontSize: 12, letterSpacing: 1.4, textTransform: "uppercase", color: "var(--accent)" }}>Interactive flow</span>
         <h2 style={{ margin: 0, fontSize: 32 }}>Trigger an optimistic mutation and watch what changes</h2>
         <p style={{ margin: 0, color: "var(--muted)", lineHeight: 1.6 }}>{scenarioCopy[mode]}</p>
       </div>
@@ -126,7 +122,6 @@ export function TodoShowcase({ todos: serverTodos }: { todos: ClientTodo[] }) {
             </span>
           ) : null}
         </div>
-
 
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
           <button

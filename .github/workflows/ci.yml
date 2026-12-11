@@ -20,9 +20,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Node 24, the LTS line the packages require (engines.node). A newer
-        # line goes here when it becomes LTS.
-        node: [24.x]
+        # The LTS lines: 24, the oldest the packages support (engines.node),
+        # and 26. A newer line goes here when it becomes LTS.
+        node: [24.x, 26.x]
     steps:
       - uses: actions/checkout@v7
 
@@ -35,6 +35,57 @@ jobs:
 
       - name: Typecheck
         run: npm run typecheck
+
+      # The tests of npm test, with coverage of packages/*/src: under the
+      # thresholds in scripts/coverage.mjs, the job fails.
+      - name: Build and test, with coverage
+        run: npm run test:coverage
+
+  typescript-next:
+    name: Typecheck with TypeScript ${{ matrix.typescript }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The version in package-lock.json is checked by the test job; this is
+        # the next major line, which users may already have.
+        typescript: ["7"]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: npm
+
+      - run: npm ci
+      # typescript-eslint caps its TypeScript peer below the next major; lint is
+      # not run here, so the cap does not apply.
+      - run: npm install --no-save --legacy-peer-deps typescript@${{ matrix.typescript }}
+
+      # The packages, their declaration files, the type tests and the examples.
+      - name: Typecheck
+        run: npm run typecheck
+
+  minimum-versions:
+    name: Tests on the oldest supported React, SWR and ESLint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: npm
+
+      - run: npm ci
+
+      # The lowest versions the peerDependencies allow. Keep them in step with
+      # packages/*/package.json when a range changes.
+      # The lowest version each peer range allows, read from the package.json files,
+      # so this job follows the ranges when they change.
+      - name: Install the oldest supported versions
+        run: npm install --no-save $(node scripts/min-versions.mjs)
 
       - name: Build and test
         run: npm test
@@ -68,6 +119,49 @@ jobs:
       # does not import. Run `npm run size -- --update` after a deliberate change.
       - name: Bundle size
         run: npm run size
+
+      # The cost of a run, of subscribers and of the event log, in units of a
+      # fixed piece of JavaScript timed in the same run, against the budgets in
+      # scripts/bench-budget.json. Run `npm run bench -- --update` after a
+      # deliberate change.
+      - name: Benchmarks
+        run: npm run bench
+
+      # The server entry points (next/server, http, realtime, redis, saga) in
+      # Cloudflare's workerd and Vercel's Edge Runtime: web APIs only, no Node.
+      - name: Edge runtimes
+        run: npm run check:edge
+
+      # The tarballs as npm would publish them: only dist, src and the docs,
+      # metadata that holds together, source maps that resolve, and every entry
+      # point importing in Node and type-checking strictly in an empty project.
+      - name: Packages as published
+        run: npm run check:packages
+
+  style:
+    name: Formatting, lint and documentation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: npm
+
+      - run: npm ci
+
+      # Run `npm run format` to fix.
+      - name: Formatting (Prettier)
+        run: npm run format:check
+
+      - name: Lint (ESLint)
+        run: npm run lint
+
+      # Every name imported from mutaflow in the README files, the docs site,
+      # the demo guide and the JSDoc examples is exported by that entry point.
+      - name: Documentation imports exist
+        run: npm run check:docs
 
   redis:
     name: Redis idempotency store against Redis ${{ matrix.redis }}
@@ -103,6 +197,9 @@ jobs:
       # node-redis) sharing one Redis: idempotent retries over HTTP, the
       # shared rate limit, sagas resumed on the other instance, and realtime
       # invalidations over pub/sub. Skipped only when REDIS_URL is unset.
+      # Then the faults, through a proxy that cuts or slows every connection:
+      # Redis restarting before or during a call, a slow network, redelivery,
+      # and a pub/sub connection that drops.
       - name: Redis tests
         run: npm run test:redis
 
@@ -234,6 +331,41 @@ jobs:
         with:
           name: playwright-report
           path: examples/next-app/playwright-report/
+          retention-days: 7
+
+  browser:
+    name: Browser tests (Chromium, Firefox, WebKit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: npm
+
+      - run: npm ci
+
+      - name: Install the Playwright browsers
+        run: npx playwright install --with-deps chromium firefox webkit
+
+      # The outbox, tab sync, tabs: true and shared polling with each engine's
+      # own IndexedDB, BroadcastChannel, Web Locks and offline mode.
+      - name: Browser tests
+        run: npm run test:browser
+
+      # A small app built with Vite and with webpack, in production mode: it
+      # works in Chromium, holds no server code, and each bundler leaves out
+      # what the bundle-size scenarios do not import.
+      - name: Vite and webpack
+        run: npm run check:bundlers
+
+      - name: Upload the Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-test-results
+          path: test-results/
           retention-days: 7
 
   published-example:
