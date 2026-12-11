@@ -9,7 +9,7 @@
 //
 //   npm run bench               check the budgets
 //   npm run bench -- --update   write the current costs, plus headroom, as budgets
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -203,7 +203,17 @@ for (const [name, setup] of Object.entries(BENCHMARKS)) {
 // The subscriber benchmarks call their listeners, or they measure nothing.
 if (calls === 0) throw new Error("No listener was called: the subscriber benchmarks are broken.");
 
-const budgets = existsSync(budgetFile) ? JSON.parse(readFileSync(budgetFile, "utf8")) : {};
+/** The budgets; none before the first `--update`. */
+function readBudgets() {
+  try {
+    return JSON.parse(readFileSync(budgetFile, "utf8"));
+  } catch (error) {
+    if (error.code === "ENOENT") return {};
+    throw error;
+  }
+}
+
+const budgets = readBudgets();
 const failures = [];
 const rows = [];
 
