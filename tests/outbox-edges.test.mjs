@@ -66,6 +66,47 @@ test("an entry in its undo window waits even for a forced flush; after it, it is
   assert.deepEqual(sent, [1]);
 });
 
+test("a run in one tab is not sent by another tab sharing the storage, even on a forced flush, until it fails or its page is gone", async () => {
+  let time = 1_000;
+  const now = () => time;
+  const calls = [];
+  let answer;
+  const flow = createFlow({
+    name: "save",
+    action: (input) => (calls.push(input.n), new Promise((resolve, reject) => (answer = { resolve, reject }))),
+  });
+  const storage = createMemoryOutboxStorage();
+  const first = createMutationOutbox({ storage, flows: [flow], now });
+  const second = createMutationOutbox({ storage, flows: [flow], now });
+
+  const run = runFlow(flow, { n: 1 }, { outbox: first });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(calls, [1], "the first tab calls the action");
+
+  time += 5_000;
+  assert.equal((await second.flush({ force: true })).waiting, 1, "the other tab leaves it to the first one");
+  assert.deepEqual(calls, [1]);
+
+  answer.reject(new TypeError("Failed to fetch"));
+  assert.equal((await run).queued, true);
+  assert.equal((await storage.list())[0].runningUntil, undefined, "queued: any tab may send it");
+  const resend = second.flush({ force: true });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(calls, [1, 1]);
+  answer.resolve({ ok: true });
+  assert.equal((await resend).settled, 1);
+
+  // A page closed while it waited for the server: past runningUntil, another tab sends it.
+  await storage.put(entry({ mutationId: "gone", input: { n: 2 }, createdAt: time, runningUntil: time + 30_000 }));
+  assert.equal((await second.flush({ force: true })).waiting, 1);
+  time += 30_001;
+  const late = second.flush();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(calls, [1, 1, 2]);
+  answer.resolve({ ok: true });
+  assert.equal((await late).settled, 1);
+});
+
 test("after a reload, an id created by a queued entry is known as queued, so a run that uses it waits with it", async () => {
   const ids = createIdRegistry();
   const flow = createFlow({

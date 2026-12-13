@@ -87,8 +87,13 @@ export function getMutationState<TInput, TResult, TMeta extends FlowMeta = FlowM
   events: readonly MutationEvent[],
   flow: FlowDefinition<TInput, TResult, TMeta, any>,
   filter: MutationStateFilter<TInput> = {},
-  /** The time `undoable` is computed for. */
-  now: number = Date.now(),
+  /**
+   * The time `undoable` is computed for; the current time when left out. The
+   * clock is read only when a run has an undo window, so rendering runs
+   * without one never calls `Date.now()` (which Next.js refuses while
+   * prerendering with `cacheComponents`).
+   */
+  now?: number,
 ): MutationState<TInput, TResult> {
   const flowName = getFlowName(flow);
   const matches = filterFor(flow, filter);
@@ -137,6 +142,7 @@ export function getMutationState<TInput, TResult, TMeta extends FlowMeta = FlowM
 
     if (event.type === "flow:undo-window" && event.undoUntil !== undefined) {
       run.undoUntil = event.undoUntil;
+      now ??= Date.now();
       run.undoable = event.undoUntil > now;
     }
 

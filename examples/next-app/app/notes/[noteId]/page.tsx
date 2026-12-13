@@ -1,15 +1,29 @@
 import Link from "next/link";
+import { Suspense } from "react";
 
 import { getNote } from "../../../lib/notes";
 import { NoteEditor } from "./NoteEditor";
 
-export default async function NotePage({ params }: { params: Promise<{ noteId: string }> }) {
+type NotePageProps = { params: Promise<{ noteId: string }> };
+
+export default function NotePage({ params }: NotePageProps) {
+  return (
+    <main style={{ maxWidth: 560, margin: "0 auto", padding: 32, display: "grid", gap: 16 }}>
+      <Link href="/">← Todos</Link>
+      {/* The note is read on every request: the rest of the page is prerendered. */}
+      <Suspense fallback={<p>Loading the note…</p>}>
+        <Note params={params} />
+      </Suspense>
+    </main>
+  );
+}
+
+async function Note({ params }: NotePageProps) {
   const { noteId } = await params;
   const note = await getNote(noteId);
 
   return (
-    <main style={{ maxWidth: 560, margin: "0 auto", padding: 32, display: "grid", gap: 16 }}>
-      <Link href="/">← Todos</Link>
+    <>
       <h1 style={{ margin: 0 }} data-testid="note-title">
         {note.title}
       </h1>
@@ -28,6 +42,6 @@ export default async function NotePage({ params }: { params: Promise<{ noteId: s
         </dd>
       </dl>
       <NoteEditor key={note.version} note={{ id: note.id, title: note.title, version: note.version }} />
-    </main>
+    </>
   );
 }

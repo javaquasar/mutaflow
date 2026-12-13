@@ -42,6 +42,7 @@ import {
 } from "@mutaflow/testkit";
 
 const flow = createFlow({
+  name: "createTodo", // the outbox and the devtools find a flow by name
   action: async (input: { title: string }) => ({ id: `todo:${input.title}`, title: input.title }),
   optimistic: optimistic.insert({
     target: "todos:list",
@@ -98,6 +99,28 @@ expectNextCache(cache, {
 - `cache.calls` lists every call in order, with the `revalidateTag` profile and the `revalidatePath` type.
 - Lists left out of `expectNextCache` are not checked; pass `[]` to expect none.
 - `createNextCacheRecorder({ updateTag: false })` acts like Next.js 15, which has no `updateTag`.
+
+### Idempotency of an action
+
+The client sends `mutationId` as the second argument of the action. In a test, pass that context yourself: the same id twice runs the handler once, and the same id with another input is refused:
+
+```ts
+import { isActionFailure } from "mutaflow";
+import { createMemoryIdempotencyStore, createMutationAction } from "mutaflow/next/server";
+
+let charges = 0;
+const pay = createMutationAction(payOrder, async (input) => (charges++, { id: input.id, paid: true }), cache.bindings, {
+  idempotency: { store: createMemoryIdempotencyStore() },
+});
+
+const context = { flowId: "flow-1", mutationId: "m-1", attempt: 1 };
+await pay({ id: "1" }, context);
+await pay({ id: "1" }, { ...context, attempt: 2 }); // a retry: answered from the store
+assert.equal(charges, 1);
+
+const reused = await pay({ id: "2" }, context);
+assert.ok(isActionFailure(reused) && reused.code === "idempotency_key_reused");
+```
 
 ## Checking an Idempotency Store
 
