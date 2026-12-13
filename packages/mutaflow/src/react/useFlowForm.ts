@@ -1,10 +1,10 @@
-import { useActionState, useOptimistic } from "react";
+import { useActionState } from "react";
 
 import { isFlowActionError } from "../core/actionFailure.js";
 import { isFlowFormValidationError } from "../core/form.js";
 import type { FlowDefinition, FlowFormState, FlowMeta, FormFlowDefinition, UseFlowFormOptions, UseFlowFormResult } from "../types.js";
 import { useFlowController } from "./useFlow.js";
-import { createTransitionExecutor } from "./useOptimisticFlow.js";
+import { useOptimisticWithOutbox } from "./useOptimisticFlow.js";
 
 // See useOptimisticFlow: `options.state` is the only inference source for TState.
 // Without `state` (TState stays `undefined`), any flow state is accepted.
@@ -131,13 +131,11 @@ export function useFlowForm<TInput, TResult, TState = undefined, TMeta extends F
 
   const apply = flow.config.optimistic?.apply;
   const optimistic = Boolean(apply) && options.state !== undefined;
-  const [optimisticState, addOptimistic] = useOptimistic(options.state as TState, (current: TState, input: TInput): TState =>
-    apply ? apply(current, input) : current,
-  );
+  const [optimisticState, execute] = useOptimisticWithOutbox(flow, options.state as TState, options.outbox, optimistic);
 
   const mutation = useFlowController(flow, options, {
     optimistic,
-    execute: createTransitionExecutor(flow, optimistic ? addOptimistic : undefined),
+    execute,
   });
 
   type State = FlowFormState<TInput, TResult>;

@@ -22,6 +22,12 @@ export type OutboxEntry = FlowJournalEntry & {
   nextAttemptAt: number;
   /** The message of the last error without an answer, e.g. "Failed to fetch". */
   lastError?: string;
+  /**
+   * Set while a page runs the entry and waits for the server (epoch
+   * milliseconds): until then no other tab sends it, even on a forced flush.
+   * Past it, the page is taken to be gone (closed during the request).
+   */
+  runningUntil?: number;
 };
 
 /** Where the outbox keeps its entries. Each method may be sync or async. */
@@ -134,6 +140,8 @@ export type MutationOutbox = FlowRunJournal & {
   discard(mutationId: string): Promise<void>;
 };
 
+/** How long a page running an entry keeps the other tabs from sending it. */
+const RUNNING_MS = 30_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function defaultRetryDelay(attempts: number) {
@@ -325,7 +333,13 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
           continue;
         }
 
-        if (inFlight.has(entry.mutationId) || entry.notBefore > now() || (!force && entry.nextAttemptAt > now())) {
+        if (
+          inFlight.has(entry.mutationId) ||
+          // Running in another tab right now: sending it too would call the action twice.
+          (entry.runningUntil !== undefined && entry.runningUntil > now()) ||
+          entry.notBefore > now() ||
+          (!force && entry.nextAttemptAt > now())
+        ) {
           result.waiting += 1;
           continue;
         }
@@ -375,6 +389,7 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
         notBefore,
         attempts: existing?.attempts ?? 0,
         nextAttemptAt: notBefore,
+        runningUntil: notBefore + RUNNING_MS,
         ...(existing?.lastError ? { lastError: existing.lastError } : {}),
       });
       await refresh();
@@ -394,7 +409,8 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
 
       if (entry) {
         const attempts = entry.attempts + 1;
-        await storage.put({ ...entry, attempts, nextAttemptAt: now() + retryDelayMs(attempts), lastError: errorMessage(error) });
+        const { runningUntil: _running, ...waiting } = entry;
+        await storage.put({ ...waiting, attempts, nextAttemptAt: now() + retryDelayMs(attempts), lastError: errorMessage(error) });
         const target = keepOptimistic ? layerTarget(entry.flowName) : undefined;
 
         if (target) {

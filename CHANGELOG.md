@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+Found by building an app on 1.0.0-rc.0 the way the documentation shows, with `create-next-app` and Next.js 16.
+
+### Fixed
+
+- `next build` failed on a page with `useMutationState` in a Next.js app with `cacheComponents` (new `create-next-app` projects turn it on): `getMutationState` read `Date.now()` while rendering, which Next.js refuses during a prerender. The clock is now read only when a run has an undo window. The devtools outbox panel did the same and now reads it only when entries are waiting. A test renders every hook and fails on a read of `Date.now()` or `Math.random()`, and `examples/next-app` builds with `cacheComponents`. Its note and payment pages read their data inside `<Suspense>`, as Next.js asks with it.
+- `useOptimisticFlow` and `useFlowForm` with an `outbox`: a change queued offline disappeared from the screen while it waited in the outbox. It came back only once it was sent and the data revalidated. The hooks now show the outbox entries of their flow over `state`, after a reload too, as the outbox already does with `createResourceStore`.
+- Outbox with two tabs open: a tab sent again an entry that another tab had just sent and was still waiting on, because a new entry counted as due at once. With `idempotency` the server ran it once, but the action was called twice. Without it, the mutation happened twice. A running entry now has `runningUntil` (new, optional, in `OutboxEntry`). Until then, other tabs leave the entry alone, even on a forced flush. After it, they take the page to be gone (30 s).
+
+### Documentation
+
+- How to show the optimistic updates of several flows on one list: chain the hooks through `.state`.
+- The testkit README shows how to test the idempotency of a server action: pass `{ flowId, mutationId, attempt }` as its second argument. Its first example gives the flow a `name`, as the outbox and the `flow-name` ESLint rule require.
+
+### Examples
+
 - `examples/published-next-app` installs `mutaflow` and `@mutaflow/devtools` 1.0.0-rc.0 from npm. It stayed on 0.8.0: its lockfile kept that version. Checked against the registry: it type-checks and builds, and in the browser a submission succeeds and a server failure rolls back.
 
 ## 1.0.0-rc.0

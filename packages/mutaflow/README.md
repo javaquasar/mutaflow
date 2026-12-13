@@ -223,6 +223,22 @@ const toggle = useOptimisticFlow(toggleTodoFlow, todos);
 <input type="checkbox" checked={todo.done} onChange={() => toggle.run({ id: todo.id, done: !todo.done })} />
 ```
 
+### Recipe: several flows on one list
+
+Each `useOptimisticFlow` shows its pending updates over the state it is given. To show the updates of several flows on one list, give each hook the `state` of the one before: the last one has them all.
+
+```tsx
+function Todos({ todos }: { todos: Todo[] }) {
+  const create = useOptimisticFlow(createTodoFlow, todos, { events });
+  const toggle = useOptimisticFlow(toggleTodoFlow, create.state, { events });
+  const remove = useOptimisticFlow(deleteTodoFlow, toggle.state, { events });
+
+  return remove.state.map((todo) => <TodoRow key={todo.id} todo={todo} onToggle={toggle.run} onDelete={remove.run} />);
+}
+```
+
+`useFlowForm(flow, { state })` returns its `state` the same way. [`examples/next-app`](https://github.com/javaquasar/mutaflow/tree/main/examples/next-app) chains a form, a toggle and a delete.
+
 ### Recipe: a payment button (`drop`)
 
 A second click while the first payment is in flight is skipped before anything is shown, and the server is called once:
@@ -426,8 +442,9 @@ const { pending, flush } = useOutbox(outbox); // "3 changes not saved yet. Retry
 ```
 
 - With `store`, a queued run keeps its optimistic update on screen until the outbox sends it: the list shows the change made offline, under a "not saved yet" badge if you like (`store.pendingLayers(target)`). After a reload the outbox shows the updates of its entries again. The update goes away only when the server answers with a failure, or the entry is discarded or dropped. Runs must use the outbox's `store`; `keepOptimistic: false` rolls queued runs back instead.
+- With `useOptimisticFlow(flow, state, { outbox })`, or `useFlowForm` with `state` and `outbox`, a queued run keeps its update too: the hook shows the outbox entries of the flow over `state`, also after a reload. When an entry is sent, the revalidated `state` has the change.
 - Only errors without an answer are queued. An answer, such as `actionFailure(...)`, invalid input or a conflict, ends the run as before: sending it again would fail the same way.
-- One tab sends the entries at a time (a Web Lock), so two open tabs do not send the same change twice.
+- One tab sends the entries at a time (a Web Lock), so two open tabs do not send the same change twice. A run that a tab is still waiting on is not sent by another tab either, until it fails without an answer, or for 30 s when that page is gone.
 - With an undo window, the entry is recorded when the window opens and sent after it: a change the user did not take back is saved even if the page was closed within the window.
 - An entry older than `maxAgeMs` (24 hours, the default `ttlMs` of `idempotency`) is dropped and reported to `onDrop`: the server may have forgotten its mutation id.
 - Storages: `createIndexedDbOutboxStorage()` in the browser, `createLocalStorageOutboxStorage()`, and `createMemoryOutboxStorage()` for tests. Or implement `OutboxStorage` (`list`, `put`, `delete`). Inputs must survive structured clone (IndexedDB) or JSON (localStorage).
@@ -955,7 +972,7 @@ The packages are ESM with `sideEffects: false`, and each feature is its own modu
 |---|---|
 | `createFlow`, `runFlow` | 5.9 kB |
 | `useFlow`, `createResourceStore`, `useResource` | 7.1 kB |
-| `useOptimisticFlow` | 6.6 kB |
+| `useOptimisticFlow` | 6.9 kB |
 | `defineMutation`, `createServerActionAdapter` (`mutaflow/next`) | 1.7 kB |
 | `createMutationOutbox`, IndexedDB storage | 7.5 kB |
 | `createQueryCacheStore` (`mutaflow/query`) | 1.5 kB |

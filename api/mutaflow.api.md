@@ -1027,6 +1027,7 @@ type OutboxEntry = FlowJournalEntry & {
     attempts: number;
     nextAttemptAt: number;
     lastError?: string;
+    runningUntil?: number;
 };
 type OutboxFlushResult = {
     settled: number;
@@ -1343,6 +1344,7 @@ type OutboxEntry = FlowJournalEntry & {
     attempts: number;
     nextAttemptAt: number;
     lastError?: string;
+    runningUntil?: number;
 };
 type OutboxStorage = {
     list(): OutboxEntry[] | Promise<OutboxEntry[]>;

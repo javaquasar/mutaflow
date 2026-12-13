@@ -774,7 +774,9 @@ function nextAttemptIn(entry: OutboxEntry, now: number): string {
 export function OutboxPanel({ outbox }: OutboxPanelProps) {
   const entries = useSyncExternalStore(outbox.subscribe, outbox.getSnapshot, () => noEntries);
   const [busy, setBusy] = useState(false);
-  const now = Date.now();
+  // Read the clock only when there is something to time: an empty panel can
+  // then be prerendered (Next.js refuses `Date.now()` there with `cacheComponents`).
+  const now = entries.length > 0 ? Date.now() : 0;
 
   useEffect(() => {
     void outbox.refresh();

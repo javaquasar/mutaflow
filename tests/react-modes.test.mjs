@@ -15,7 +15,7 @@ const { renderToString } = await import("react-dom/server");
 const mutaflow = await import("../packages/mutaflow/dist/index.js");
 const hooks = await import("../packages/mutaflow/dist/react.js");
 const { createMemoryOutboxStorage, createMutationOutbox } = await import("../packages/mutaflow/dist/outbox.js");
-const { MutaflowDevtools } = await import("../packages/devtools/dist/index.js");
+const { MutaflowDevtools, OutboxPanel } = await import("../packages/devtools/dist/index.js");
 
 const h = React.createElement;
 const { createFlow, createMutationEventStore, createResourceStore, defineResource } = mutaflow;
@@ -94,6 +94,26 @@ test("every hook and the devtools render on the server, with no DOM", () => {
   assert.match(serverHtml, /<form/);
   assert.match(serverHtml, /aria-expanded="false"/, "the devtools render closed");
   devtoolsHtml = renderToString(h(MutaflowDevtools, { store: setup().events }));
+});
+
+// Next.js prerenders Client Components too, and with `cacheComponents` it
+// fails the build when a render reads the clock or a random number: the HTML
+// would differ on every request. With no runs yet, rendering must not do either.
+test("rendering with no runs reads neither the clock nor Math.random, so Next.js can prerender it", () => {
+  const now = Date.now;
+  const random = Math.random;
+  const reads = [];
+  Date.now = () => (reads.push("Date.now()"), now());
+  Math.random = () => (reads.push("Math.random()"), random());
+  try {
+    const deps = setup();
+    renderToString(h(App, { deps, todos: serverTodos }));
+    renderToString(h(OutboxPanel, { outbox: deps.outbox }));
+  } finally {
+    Date.now = now;
+    Math.random = random;
+  }
+  assert.deepEqual(reads, []);
 });
 
 // From here on, a browser.
@@ -278,6 +298,66 @@ test("StrictMode: useOptimisticFlow shows the optimistic item once, and drops it
     );
   } finally {
     await page.unmount();
+  }
+});
+
+test("StrictMode: useOptimisticFlow with an outbox keeps a change queued offline on screen, after a reload too, and shows it once", async () => {
+  let online = false;
+  const add = createFlow({
+    name: "addTodo",
+    action: async (input) => {
+      if (!online) throw new TypeError("Failed to fetch");
+      return { ...input, done: false };
+    },
+    optimistic: { target: todosKey, apply: (todos, input) => [...todos, { ...input, done: false }] },
+  });
+  const storage = createMemoryOutboxStorage();
+  const outbox = createMutationOutbox({ storage, flows: [add], retryDelayMs: () => 0 });
+  const seen = [];
+  let api;
+  function List({ todos, outbox }) {
+    api = useOptimisticFlow(add, todos, { outbox });
+    const text = api.state.map((todo) => todo.title).join(",");
+    seen.push(text);
+    return h("p", null, text);
+  }
+
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const render = (todos, box = outbox) => act(async () => root.render(h(StrictMode, null, h(List, { todos, outbox: box }))));
+  await render(serverTodos);
+
+  try {
+    seen.length = 0;
+    let run;
+    await act(async () => {
+      run = api.run({ id: "2", title: "Bread" });
+    });
+    assert.equal((await run).queued, true);
+    await act(async () => {});
+    assert.equal(container.textContent, "Milk,Bread", "still shown while queued");
+    assert.ok(!seen.includes("Milk"), "never dropped while it went from the run to the outbox");
+    assert.ok(!seen.includes("Milk,Bread,Bread"), "never shown twice");
+
+    // A reload: a new outbox over the same storage shows the entry again.
+    const reloaded = createMutationOutbox({ storage, flows: [add], retryDelayMs: () => 0 });
+    await reloaded.refresh();
+    await render(serverTodos, reloaded);
+    assert.equal(container.textContent, "Milk,Bread");
+
+    // Back online: sent, and the revalidated server data has it.
+    online = true;
+    await act(async () => {
+      await reloaded.flush({ force: true });
+    });
+    const withBread = [...serverTodos, { id: "2", title: "Bread", done: false }];
+    await render(withBread, reloaded);
+    assert.equal(container.textContent, "Milk,Bread");
+    assert.equal(reloaded.getSnapshot().length, 0);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
   }
 });
 
