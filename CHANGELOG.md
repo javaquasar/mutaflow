@@ -2,7 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 1.0.0-rc.1
+
+The second release candidate of 1.0, under the `next` dist-tag: `npm install mutaflow@next`. It fixes what building an app on 1.0.0-rc.0 turned up; the stable API is unchanged, apart from one new optional field, `OutboxEntry.runningUntil`. All four packages are released at 1.0.0-rc.1; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0-rc.1`.
 
 Found by building an app on 1.0.0-rc.0 the way the documentation shows, with `create-next-app` and Next.js 16.
 
