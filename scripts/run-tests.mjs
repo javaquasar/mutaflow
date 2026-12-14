@@ -2992,9 +2992,10 @@ const tests = [
         assert.equal(input().value, "   ");
         assert.equal(events.getEvents().length, 0);
 
-        // Success: the optimistic item shows while the action is pending.
+        // Success: the optimistic item shows while the action is pending, and the
+        // last submission's error does not (formState still has it).
         await submit("Write docs");
-        assert.equal(output(), "invalid|optimistic|true|temp:Write docs,todo-0|Title is required|");
+        assert.equal(output(), "invalid|optimistic|true|temp:Write docs,todo-0||");
         await act(async () => {
           deferred.resolve({ id: "todo-1", title: "Write docs" });
           await flush();

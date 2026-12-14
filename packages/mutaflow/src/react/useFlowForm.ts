@@ -12,6 +12,10 @@ type FlowStateFor<T> = [T] extends [undefined] ? any : [T][T extends any ? 0 : n
 
 type MappedErrors = { fieldErrors?: { [field: string]: string[] | undefined }; formErrors?: string[] };
 
+// Shown while a submission runs, so the last one's errors are not: they may no longer apply.
+const noFieldErrors = Object.freeze({});
+const noFormErrors: string[] = Object.freeze([]) as unknown as string[];
+
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
@@ -98,6 +102,8 @@ function textValues(formData: FormData): Record<string, string> {
  *   `fieldErrors` / `formErrors` are set.
  * - Validation errors from the action (next-safe-action, or anything `mapError`
  *   recognizes) end up in `fieldErrors` too.
+ * - While a submission runs, `fieldErrors` and `formErrors` are empty: the last
+ *   submission's errors may no longer apply. `formState` still has them.
  * - `values` keeps the submitted text, because React resets the form after each submission.
  * - With `state`, optimistic updates work like `useOptimisticFlow`.
  *
@@ -191,8 +197,8 @@ export function useFlowForm<TInput, TResult, TState = undefined, TMeta extends F
     stage,
     action,
     formState,
-    fieldErrors: formState.fieldErrors,
-    formErrors: formState.formErrors,
+    fieldErrors: actionPending ? (noFieldErrors as Fields) : formState.fieldErrors,
+    formErrors: actionPending ? noFormErrors : formState.formErrors,
     values: formState.values,
     state: optimisticState,
   };
