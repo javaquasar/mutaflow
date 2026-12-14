@@ -21,6 +21,9 @@ import type {
   MutationEvent,
 } from "../types.js";
 
+// Omit from each member of a union, so `status` still decides the type of `data`.
+type OmitEach<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
 export function getFlowName<TInput, TResult, TMeta extends FlowMeta>(flow: FlowDefinition<TInput, TResult, TMeta>): string {
   if (flow.config.name) {
     return flow.config.name;
@@ -269,7 +272,7 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
   }
 
   function buildResult(
-    fields: Omit<FlowRunResult<TResult, TMeta>, "flowId" | "meta" | "optimisticTarget" | "hookErrors">,
+    fields: OmitEach<FlowRunResult<TResult, TMeta>, "flowId" | "meta" | "optimisticTarget" | "hookErrors">,
   ): FlowRunResult<TResult, TMeta> {
     return {
       flowId,

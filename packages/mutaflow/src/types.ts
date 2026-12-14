@@ -486,24 +486,42 @@ export type FlowRunInternalOptions<TMeta extends FlowMeta = FlowMeta> = FlowRunO
 
 export type FlowRunStatus = "success" | "error" | "cancelled";
 
-export type FlowRunResult<TResult, TMeta extends FlowMeta = FlowMeta> = {
+/**
+ * The outcome of a run. Checking `status` narrows it: after
+ * `result.status === "success"`, `result.data` is the action's result.
+ */
+export type FlowRunResult<TResult, TMeta extends FlowMeta = FlowMeta> =
+  | (FlowRunResultFields<TMeta> & {
+      /**
+       * Final outcome of the run. Prefer this over checking `error`, because an
+       * action may reject with a falsy value (`throw undefined`).
+       */
+      status: "success";
+      /** What the action returned. */
+      data: TResult;
+    })
+  | (FlowRunResultFields<TMeta> & {
+      /**
+       * Final outcome of the run. Prefer this over checking `error`, because an
+       * action may reject with a falsy value (`throw undefined`).
+       */
+      status: "error" | "cancelled";
+      /**
+       * Present when the action succeeded but a post-success step
+       * (`invalidate`, `reconcile`, `onSuccess`, `afterSuccess`, ...) failed:
+       * the server-side mutation already happened.
+       */
+      data?: TResult;
+    });
+
+/** The fields of `FlowRunResult` that do not depend on `status`. */
+export type FlowRunResultFields<TMeta extends FlowMeta = FlowMeta> = {
   flowId: string;
-  /**
-   * Final outcome of the run. Prefer this over checking `error`, because an
-   * action may reject with a falsy value (`throw undefined`).
-   */
-  status: FlowRunStatus;
   /** Number of times the action itself was invoked (0 if `beforeRun` or `optimistic.apply` failed). */
   attempts: number;
   cancelled: boolean;
   /** True when optimistic state was rolled back because the action failed. */
   rolledBack: boolean;
-  /**
-   * Present when the action succeeded. It is kept even if a post-success step
-   * (`invalidate`, `reconcile`, `onSuccess`, `afterSuccess`, ...) failed and
-   * `status` is `"error"`, because the server-side mutation already happened.
-   */
-  data?: TResult;
   error?: unknown;
   /**
    * Errors thrown by `onError`, `afterError`, `onSettled`, or `optimistic.rollback`.

@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- `FlowRunResult` (what `run` returns): checking `result.status === "success"` did not narrow `result.data`, so TypeScript still saw `TResult | undefined` and apps wrote `result.data!`. It is now a union on `status`: a success has `data: TResult`. Code that reads a result without checking `status` compiles as before; code that builds a `FlowRunResult` with `status: "success"` must give it `data`. The fields that do not depend on `status` are exported as `FlowRunResultFields`.
 - `useFlowForm` kept showing the last submission's `fieldErrors` and `formErrors` while the next submission ran, although they might no longer apply. While a submission runs, both are now empty. `formState` still has them.
 
 ## 1.0.0-rc.1
