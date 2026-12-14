@@ -361,6 +361,55 @@ test("StrictMode: useOptimisticFlow with an outbox keeps a change queued offline
   }
 });
 
+test("StrictMode: useFlowForm stops showing the last submission's errors while the next one runs", async () => {
+  const { actionFailure } = mutaflow;
+  const answers = [];
+  const save = createFlow({
+    name: "saveTitle",
+    action: () => new Promise((resolve) => answers.push(resolve)),
+  });
+  const rendered = [];
+  function Form() {
+    const form = useFlowForm(save, { parse: (formData) => ({ title: String(formData.get("title") ?? "") }) });
+    const text = `${form.pending}|${form.fieldErrors.title?.join(",") ?? ""}|${form.formErrors.join(",")}|${form.formState.status}`;
+    rendered.push(text);
+    return h(
+      "form",
+      { action: form.action },
+      h("input", { name: "title", defaultValue: form.values.title ?? "" }),
+      h("output", null, text),
+    );
+  }
+
+  // React builds the FormData from the form element, so it needs the DOM's FormData.
+  const nodeFormData = globalThis.FormData;
+  globalThis.FormData = dom.window.FormData;
+  const page = await renderStrict(h(Form));
+  const submit = (title) =>
+    act(async () => {
+      page.container.querySelector("input").value = title;
+      page.container.querySelector("form").requestSubmit();
+    });
+  const answer = (value) => act(async () => answers.shift()(value));
+  const output = () => page.container.querySelector("output").textContent;
+
+  try {
+    await submit("Milk");
+    await answer(actionFailure({ code: "taken", fieldErrors: { title: ["Taken"] }, formErrors: ["Try another"] }));
+    assert.equal(output(), "false|Taken|Try another|invalid");
+
+    rendered.length = 0;
+    await submit("Bread");
+    assert.equal(output(), "true|||invalid", "the old errors are gone while the new submission runs");
+    await answer({ title: "Bread" });
+    assert.equal(output(), "false|||success");
+    assert.ok(!rendered.some((text) => text.startsWith("true|Taken")), "never shown with a pending submission");
+  } finally {
+    await page.unmount();
+    globalThis.FormData = nodeFormData;
+  }
+});
+
 test("StrictMode: the devtools subscribe once and let go on unmount", async () => {
   const deps = setup();
   const subscriptions = countSubscriptions(deps.events);
