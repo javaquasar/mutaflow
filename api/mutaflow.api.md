@@ -210,13 +210,18 @@ type FlowRunOptions<TMeta extends FlowMeta = FlowMeta> = {
     ids?: IdRegistry;
     faults?: FaultInjector;
 };
-type FlowRunResult<TResult, TMeta extends FlowMeta = FlowMeta> = {
+type FlowRunResult<TResult, TMeta extends FlowMeta = FlowMeta> = (FlowRunResultFields<TMeta> & {
+    status: "success";
+    data: TResult;
+}) | (FlowRunResultFields<TMeta> & {
+    status: "error" | "cancelled";
+    data?: TResult;
+});
+type FlowRunResultFields<TMeta extends FlowMeta = FlowMeta> = {
     flowId: string;
-    status: FlowRunStatus;
     attempts: number;
     cancelled: boolean;
     rolledBack: boolean;
-    data?: TResult;
     error?: unknown;
     hookErrors?: unknown[];
     invalidations?: InvalidateEntry[];

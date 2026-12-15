@@ -73,6 +73,7 @@ export type {
   FlowMiddlewareNext,
   FlowRunOptions,
   FlowRunResult,
+  FlowRunResultFields,
   FlowRunStatus,
   FlowSettledHookContext,
   FlowStage,
