@@ -2,7 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 1.0.0-rc.3
+
+The fourth release candidate of 1.0, under the `next` dist-tag: `npm install mutaflow@next`. It fixes two server-side cases where a change that was made came back as an error, found by using `queue` with a `mutaflow/http` route handler in a Next.js app on 1.0.0-rc.2. The API is unchanged. All four packages are released at 1.0.0-rc.3; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0-rc.3`.
 
 ### Fixed
 
