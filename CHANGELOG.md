@@ -2,7 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 1.0.0-rc.2
+
+The third release candidate of 1.0, under the `next` dist-tag: `npm install mutaflow@next`. It fixes what trying undo, conflicts, concurrency keys and `useMutationState` in an app on 1.0.0-rc.1 turned up. One type of the stable API changes: `FlowRunResult` is now a union on `status`, so a successful result has its `data`. All four packages are released at 1.0.0-rc.2; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0-rc.2`.
 
 ### Fixed
 

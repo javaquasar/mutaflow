@@ -1,6 +1,6 @@
 {
   "name": "@mutaflow/testkit",
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0-rc.2",
   "description": "Testing helpers for Mutaflow: assertions on events, optimistic state, rollbacks and cache invalidation, race fuzzing, recording replay and contract coverage",
   "keywords": [
     "mutaflow",
@@ -57,7 +57,7 @@
     "prepublishOnly": "npm run build && node ../../scripts/check-release.mjs"
   },
   "peerDependencies": {
-    "mutaflow": "^1.0.0-rc.1"
+    "mutaflow": "^1.0.0-rc.2"
   },
   "devDependencies": {
     "mutaflow": "file:../mutaflow"
