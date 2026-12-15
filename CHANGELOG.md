@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- A cache that failed after the handler ran (`revalidateTag` throwing, or `consistency` itself) turned a change that was made into an error: the client rolled it back, and with `idempotency` the mutation id was freed, so a retry made the change a second time. `createMutationAction`, `withFlowContract` and `mutaflow/http` now log the error and return the handler's result, as they already do when the idempotency store fails after the handler.
 - `mutaflow/http` in a Next.js route handler with `cache: { revalidateTag, updateTag, revalidatePath }`: a mutation with `consistency.immediate` was saved, but the answer was a 500, because `updateTag` throws outside a Server Action. The client took it for a failure without an answer and rolled the change back. `createMutationHandler` now leaves `updateTag` out and revalidates the tags with `{ expire: 0 }`.
 
 ### Documentation
