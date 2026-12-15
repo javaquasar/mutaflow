@@ -318,6 +318,27 @@ test("cache bindings receive the invalidations, and headers are sent with each a
   assert.equal(log[0].headers.get("traceparent"), "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01");
 });
 
+test("in a Next.js route handler, the next/cache functions work: updateTag is left out, as Next.js allows it only in Server Actions", async () => {
+  const db = createDatabase();
+  const calls = [];
+  // As in a Next.js route handler: updateTag throws there.
+  const nextCache = {
+    revalidateTag: (tag, profile) => calls.push(["revalidateTag", tag, profile]),
+    updateTag: () => {
+      throw new Error("updateTag can only be called from within a Server Action.");
+    },
+    revalidatePath: (path) => calls.push(["revalidatePath", path]),
+  };
+  const handler = createHandler(db, { cache: nextCache });
+  const action = createHttpAction("/x", { fetch: fetchTo(handler) });
+
+  const result = await action({ id: "t1", title: "A", version: 1 }, { mutationId: "m-next" });
+
+  assert.equal(result.title, "A");
+  // Read-your-own-writes: the tag expires now instead.
+  assert.deepEqual(calls, [["revalidateTag", "todos.byId.t1", { expire: 0 }]]);
+});
+
 test("a handler may return conflictFailure itself, from its conditional write", async () => {
   const handler = createMutationHandler(renameTodo, async (input) =>
     conflictFailure({ expectedVersion: input.version, currentVersion: 9 }),

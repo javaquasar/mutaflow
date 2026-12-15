@@ -35,6 +35,10 @@ export type MutationHandlerOptions<TInput> = FlowContractActionOptions<TInput> &
    * Called with the invalidations of a mutation that succeeded, e.g. to purge
    * a CDN or a server cache. Default: nothing (React Router and TanStack
    * Router reload their loaders after an action on their own).
+   *
+   * In a Next.js route handler, pass the functions from `next/cache`.
+   * `updateTag` is not called: Next.js allows it only in Server Actions. For
+   * read-your-own-writes the tag is revalidated with `{ expire: 0 }` instead.
    */
   cache?: NextCacheBindings;
   /**
@@ -129,7 +133,9 @@ export function createMutationHandler<TInput, TResult>(
   options: MutationHandlerOptions<TInput> = {},
 ): (argument: MutationHandlerArgument) => Promise<Response> {
   const { cache = {}, onError, ...actionOptions } = options;
-  const action = createMutationAction(mutation, (input, context) => handler(input, context ?? {}), cache, actionOptions);
+  // A request to this handler is never a Server Action, the only place Next.js allows updateTag.
+  const { updateTag: _serverActionsOnly, ...bindings } = cache;
+  const action = createMutationAction(mutation, (input, context) => handler(input, context ?? {}), bindings, actionOptions);
 
   return async function mutationHandler(argument) {
     const request = argument instanceof Request ? argument : argument.request;

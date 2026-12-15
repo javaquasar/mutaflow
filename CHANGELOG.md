@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Fixed
+
+- `mutaflow/http` in a Next.js route handler with `cache: { revalidateTag, updateTag, revalidatePath }`: a mutation with `consistency.immediate` was saved, but the answer was a 500, because `updateTag` throws outside a Server Action. The client took it for a failure without an answer and rolled the change back. `createMutationHandler` now leaves `updateTag` out and revalidates the tags with `{ expire: 0 }`.
+
+### Documentation
+
+- In a Next.js app, prefer a Server Action to a route handler. With a route handler, refresh the page after a run (`router.refresh()`).
+
 ## 1.0.0-rc.2
 
 The third release candidate of 1.0, under the `next` dist-tag: `npm install mutaflow@next`. It fixes what trying undo, conflicts, concurrency keys and `useMutationState` in an app on 1.0.0-rc.1 turned up. One type of the stable API changes: `FlowRunResult` is now a union on `status`, so a successful result has its `data`. All four packages are released at 1.0.0-rc.2; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0-rc.2`.

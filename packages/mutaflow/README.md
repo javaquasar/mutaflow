@@ -917,6 +917,7 @@ export const renameTodoFlow = renameTodo.client(createHttpAction("/api/todos/ren
 - A network error or a 5xx throws `MutationHttpError`: the flow retries it, and an outbox queues it.
 - The handler also reads form posts, so a `<Form method="post">` works before JavaScript loads.
 - Pass `cache` to purge a CDN or a server cache with the invalidations. React Router and TanStack Router reload their loaders after an action on their own.
+- **In a Next.js app, prefer a Server Action** (`createMutationAction`): Next.js refreshes the page after it and sends the fresh data with the answer (`updateTag`). A route handler does neither. If you use one, pass the `next/cache` functions as `cache`: `updateTag` is left out, because Next.js allows it only in Server Actions, and the tags are revalidated with `{ expire: 0 }` instead. Then call `router.refresh()` after a run succeeds. After several quick runs, a refresh may still get the data of an earlier one.
 
 ## TanStack Query and SWR
 
