@@ -171,7 +171,7 @@ const form = useFlowForm(createTodoFlow, { state: todos });
 ```
 
 - The form is validated with the schema before the flow runs. The server action validates the input again, because it is a public endpoint: issues come back as field errors and the handler does not run.
-- The contract is applied on the server after the handler succeeds, and the flow reports the same invalidations in its events and devtools.
+- The contract is applied on the server after the handler succeeds, and the flow reports the same invalidations in its events and devtools. If applying it fails (the cache is down, or `consistency` throws), the error is logged and the caller gets the handler's result: the change was made, and an error would make the client roll it back and retry.
 - The flow brings the schema's `parse`, so `useFlowForm` needs only the server data.
 - The server validates the parsed value, so schema transforms must give the same result twice (`trim()` does).
 

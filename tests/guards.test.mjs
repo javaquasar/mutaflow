@@ -248,3 +248,62 @@ test("the Redis rate limiter counts with one atomic script", async () => {
   assert.equal(sent[0][3], "app:u1");
   await assert.rejects(createRedisRateLimiter(async () => "OK").hit("u1", 1, 1_000), /unexpected reply/);
 });
+
+// The cache step runs after the handler: the change is made by then. A cache
+// that fails must not turn it into a failure the client rolls back, or free
+// the mutation id so that a retry makes the change again.
+test("a cache that fails after the handler ran is logged, and the caller gets the handler's answer", async () => {
+  const saved = [];
+  const renameItem = defineMutation({
+    name: "renameItem",
+    consistency: ({ result }) => ({
+      strategy: "immediate",
+      readYourOwnWrites: true,
+      invalidations: [{ kind: "tag", value: `items.byId.${result.id}` }],
+    }),
+  });
+  const failingCache = {
+    revalidateTag: () => {
+      throw new Error("cache unavailable");
+    },
+    updateTag: () => {
+      throw new Error("cache unavailable");
+    },
+  };
+  const action = createMutationAction(
+    renameItem,
+    async (input) => {
+      saved.push(input);
+      return { id: input.id, title: input.title };
+    },
+    failingCache,
+    { idempotency: { store: createMemoryIdempotencyStore() } },
+  );
+  const logged = [];
+  const original = console.error;
+  console.error = (...args) => logged.push(args.map(String).join(" "));
+
+  try {
+    const context = { flowId: "f-1", mutationId: "m-1", attempt: 1 };
+    assert.deepEqual(await action({ id: "i1", title: "A" }, context), { id: "i1", title: "A" });
+    // A retry of the same run gets the stored result: the handler ran once.
+    assert.deepEqual(await action({ id: "i1", title: "A" }, { ...context, attempt: 2 }), { id: "i1", title: "A" });
+    assert.equal(saved.length, 1);
+    assert.equal(logged.length, 2);
+    assert.match(logged[0], /renameItem.*cache.*the change was made.*cache unavailable/);
+
+    // Over HTTP too: a 200 with the result, not a 500.
+    const handler = createMutationHandler(renameItem, async (input) => ({ id: input.id, title: input.title }), { cache: failingCache });
+    const response = await handler(
+      new Request("http://app.test/rename", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ input: { id: "i2", title: "B" } }),
+      }),
+    );
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true, result: { id: "i2", title: "B" } });
+  } finally {
+    console.error = original;
+  }
+});

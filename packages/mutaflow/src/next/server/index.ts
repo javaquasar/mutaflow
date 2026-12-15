@@ -426,6 +426,8 @@ export async function applyFlowContract<TInput, TResult>(
  * The client flow spreads the same contract into `createFlow`, so the tags and
  * paths are declared once and both sides report identical invalidations.
  * Nothing is invalidated when the action throws or returns `actionFailure(...)`.
+ * When applying the contract fails after the action succeeded, the error is
+ * logged and the action's result is returned: the change was made.
  * A thrown `FlowActionError` is returned as an `ActionFailure`, because Next.js
  * hides the message of thrown errors in production.
  */
@@ -447,7 +449,17 @@ export function withFlowContract<TInput, TResult>(
     call(input, context);
 
   async function succeed(span: OtelSpanLike | undefined, input: TInput, result: TResult, fresh?: { mutationId: string | undefined }) {
-    const summary = await applyFlowContract(contract, input, result, bindings, options);
+    let summary: NextServerExecutionSummary;
+
+    try {
+      summary = await applyFlowContract(contract, input, result, bindings, options);
+    } catch (error) {
+      // The change was made. An error here would make the client roll it back,
+      // and free the mutation id, so that a retry would make it again.
+      console.error(`[mutaflow] ${name}: could not apply the cache contract; the change was made`, error);
+      span?.setAttributes({ "mutaflow.status": "success", "mutaflow.cache_error": true });
+      return result;
+    }
 
     span?.setAttributes(
       compactAttributes({
