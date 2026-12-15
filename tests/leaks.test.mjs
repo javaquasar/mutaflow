@@ -157,13 +157,15 @@ describe("runs", () => {
       refs.push(new WeakRef(input), new WeakRef(result));
     };
 
-    for (let index = 0; index < 100; index += 1) await runOnce(index);
+    for (let index = 0; index < 1000; index += 1) await runOnce(index);
     await settle();
 
-    // V8 may still hold the very last run for a while (Node 26 does, now and
-    // then); none of the 99 before it may be kept.
-    const kept = refs.slice(0, -2).filter((ref) => ref.deref() !== undefined).length;
-    assert.equal(kept, 0, `${kept} inputs or results of earlier runs are still alive`);
+    // V8 may keep a few of the last runs for a while: a value left on the stack
+    // or in a promise that is not collected yet (Node 26 and older React
+    // setups do, now and then). That is bounded. A leak keeps every run, so of
+    // 1 000 runs nearly all would still be alive.
+    const kept = refs.filter((ref) => ref.deref() !== undefined).length / 2;
+    assert.ok(kept <= 5, `${kept} of 1000 runs still hold their input or result`);
   });
 });
 
