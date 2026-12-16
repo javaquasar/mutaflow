@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { runFlow } from "../core/runFlow.js";
 import type {
   FlowDefinition,
+  FlowRunCallbacks,
   FlowMeta,
   FlowRunOptions,
   FlowRunResult,
@@ -30,7 +31,7 @@ export type FlowControllerConfig<TInput, TResult, TMeta extends FlowMeta = FlowM
 
 export function useFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(
   flow: FlowDefinition<TInput, TResult, TMeta>,
-  options: UseFlowOptions<TMeta> = {},
+  options: UseFlowOptions<TMeta> & FlowRunCallbacks<TInput, TResult, TMeta> = {},
 ): UseFlowResult<TInput, TResult, TMeta> {
   return useFlowController(flow, options);
 }
@@ -41,10 +42,13 @@ export function useFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(
  */
 export function useFlowController<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(
   flow: FlowDefinition<TInput, TResult, TMeta>,
-  options: UseFlowOptions<TMeta>,
+  options: UseFlowOptions<TMeta> & FlowRunCallbacks<TInput, TResult, TMeta>,
   config: FlowControllerConfig<TInput, TResult, TMeta> = {},
 ): UseFlowResult<TInput, TResult, TMeta> {
   const controllersRef = useRef(new Map<string, AbortController>());
+  const mountedRef = useRef(false);
+  // The callbacks of the latest render, so a run that ends later calls the current ones.
+  const callbacksRef = useRef<FlowRunCallbacks<TInput, TResult, TMeta>>(options);
   // Bumped by reset() so that runs started before the reset cannot write state afterwards.
   const generationRef = useRef(0);
   const currentFlowIdRef = useRef<string | null>(null);
@@ -55,9 +59,15 @@ export function useFlowController<TInput, TResult, TMeta extends FlowMeta = Flow
   const [currentFlowId, setCurrentFlowId] = useState<string | null>(null);
 
   useEffect(() => {
+    callbacksRef.current = options;
+  });
+
+  useEffect(() => {
     const controllers = controllersRef.current;
+    mountedRef.current = true;
 
     return () => {
+      mountedRef.current = false;
       // Abort in-flight runs on unmount: their optimistic state is rolled back
       // and they no longer try to update this component.
       for (const controller of controllers.values()) {
@@ -67,7 +77,10 @@ export function useFlowController<TInput, TResult, TMeta extends FlowMeta = Flow
     };
   }, []);
 
-  async function run(input: TInput, runOptions: UseFlowRunOptions<TMeta> = {}): Promise<FlowRunResult<TResult, TMeta>> {
+  async function run(
+    input: TInput,
+    runOptions: UseFlowRunOptions<TMeta> & FlowRunCallbacks<TInput, TResult, TMeta> = {},
+  ): Promise<FlowRunResult<TResult, TMeta>> {
     const generation = generationRef.current;
     const flowId = runOptions.flowId ?? options.generateFlowId?.() ?? defaultFlowId();
     const controller = new AbortController();
@@ -131,7 +144,38 @@ export function useFlowController<TInput, TResult, TMeta extends FlowMeta = Flow
         setStage("success");
     }
 
+    if (mountedRef.current) {
+      await settleCallbacks(callbacksRef.current, input, result);
+      await settleCallbacks(runOptions, input, result);
+    }
+
     return result;
+  }
+
+  async function settleCallbacks(
+    callbacks: FlowRunCallbacks<TInput, TResult, TMeta>,
+    input: TInput,
+    result: FlowRunResult<TResult, TMeta>,
+  ) {
+    const { onSuccess, onError, onSettled } = callbacks;
+    const calls: [string, (() => unknown) | undefined][] = [
+      ["onSuccess", result.status === "success" && onSuccess ? () => onSuccess(result.data, input, result) : undefined],
+      [
+        "onError",
+        result.status === "error" && onError
+          ? () => onError(result.error, input, result as typeof result & { status: "error" })
+          : undefined,
+      ],
+      ["onSettled", onSettled && (() => onSettled(result, input))],
+    ];
+
+    for (const [name, call] of calls) {
+      try {
+        await call?.();
+      } catch (callbackError) {
+        console.error(`[mutaflow] ${flow.config.name ?? "flow"}: ${name} threw`, callbackError);
+      }
+    }
   }
 
   function cancel(flowId?: string) {

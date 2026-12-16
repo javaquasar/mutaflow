@@ -546,6 +546,29 @@ export type UseFlowRunOptions<TMeta extends FlowMeta = FlowMeta> = {
   meta?: Partial<TMeta> & FlowMeta;
 };
 
+/**
+ * Called when a run of a hook ends, e.g. to show a toast, navigate or call
+ * `router.refresh()`. Pass them to the hook (`useFlow(flow, { onSuccess })`)
+ * for every run, or to `run(input, { onSuccess })` for one run; the hook's
+ * are called first. Each is awaited before `run` resolves.
+ *
+ * - `onSuccess` when the run succeeded, `onError` when it failed (also when an
+ *   outbox queued it: `result.queued`), and `onSettled` after either, and
+ *   after a cancelled run.
+ * - Not called after the component unmounted or `reset()`, nor when `run`
+ *   rejects (a run that could not start).
+ * - A callback that throws is logged; it does not change the result.
+ */
+export type FlowRunCallbacks<TInput, TResult, TMeta extends FlowMeta = FlowMeta> = {
+  onSuccess?: (data: TResult, input: TInput, result: Extract<FlowRunResult<TResult, TMeta>, { status: "success" }>) => unknown;
+  onError?: (
+    error: unknown,
+    input: TInput,
+    result: Extract<FlowRunResult<TResult, TMeta>, { status: "error" | "cancelled" }> & { status: "error" },
+  ) => unknown;
+  onSettled?: (result: FlowRunResult<TResult, TMeta>, input: TInput) => unknown;
+};
+
 export type UseFlowOptions<TMeta extends FlowMeta = FlowMeta> = {
   store?: ResourceStore;
   events?: MutationEventStore;
@@ -562,7 +585,10 @@ export type UseFlowOptions<TMeta extends FlowMeta = FlowMeta> = {
 export type UseOptimisticFlowOptions<TMeta extends FlowMeta = FlowMeta> = Omit<UseFlowOptions<TMeta>, "store">;
 
 export type UseFlowResult<TInput, TResult, TMeta extends FlowMeta = FlowMeta> = {
-  run: (input: TInput, options?: UseFlowRunOptions<TMeta>) => Promise<FlowRunResult<TResult, TMeta>>;
+  run: (
+    input: TInput,
+    options?: UseFlowRunOptions<TMeta> & FlowRunCallbacks<TInput, TResult, TMeta>,
+  ) => Promise<FlowRunResult<TResult, TMeta>>;
   cancel: (flowId?: string) => void;
   cancelAll: () => void;
   pending: boolean;

@@ -2,7 +2,15 @@ import { useActionState } from "react";
 
 import { isFlowActionError } from "../core/actionFailure.js";
 import { isFlowFormValidationError } from "../core/form.js";
-import type { FlowDefinition, FlowFormState, FlowMeta, FormFlowDefinition, UseFlowFormOptions, UseFlowFormResult } from "../types.js";
+import type {
+  FlowDefinition,
+  FlowFormState,
+  FlowMeta,
+  FlowRunCallbacks,
+  FormFlowDefinition,
+  UseFlowFormOptions,
+  UseFlowFormResult,
+} from "../types.js";
 import { useFlowController } from "./useFlow.js";
 import { useOptimisticWithOutbox } from "./useOptimisticFlow.js";
 
@@ -119,15 +127,17 @@ function textValues(formData: FormData): Record<string, string> {
  */
 export function useFlowForm<TInput, TResult, TState = undefined, TMeta extends FlowMeta = FlowMeta>(
   flow: FormFlowDefinition<TInput, TResult, TMeta, FlowStateFor<TState>>,
-  options?: UseFlowFormOptions<TInput, TState, TMeta>,
+  options?: UseFlowFormOptions<TInput, TState, TMeta> & FlowRunCallbacks<TInput, TResult, TMeta>,
 ): UseFlowFormResult<TInput, TResult, TState, TMeta>;
 export function useFlowForm<TInput, TResult, TState = undefined, TMeta extends FlowMeta = FlowMeta>(
   flow: FlowDefinition<TInput, TResult, TMeta, FlowStateFor<TState>>,
-  options: UseFlowFormOptions<TInput, TState, TMeta> & Required<Pick<UseFlowFormOptions<TInput, TState, TMeta>, "parse">>,
+  options: UseFlowFormOptions<TInput, TState, TMeta> &
+    Required<Pick<UseFlowFormOptions<TInput, TState, TMeta>, "parse">> &
+    FlowRunCallbacks<TInput, TResult, TMeta>,
 ): UseFlowFormResult<TInput, TResult, TState, TMeta>;
 export function useFlowForm<TInput, TResult, TState = undefined, TMeta extends FlowMeta = FlowMeta>(
   flow: FlowDefinition<TInput, TResult, TMeta, FlowStateFor<TState>> & Partial<Pick<FormFlowDefinition<TInput, TResult>, "parse">>,
-  options: UseFlowFormOptions<TInput, TState, TMeta> = {},
+  options: UseFlowFormOptions<TInput, TState, TMeta> & FlowRunCallbacks<TInput, TResult, TMeta> = {},
 ): UseFlowFormResult<TInput, TResult, TState, TMeta> {
   const parse = options.parse ?? flow.parse;
 

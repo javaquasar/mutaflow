@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Added
+
+- Run callbacks on the hooks: `useFlow`, `useOptimisticFlow` and `useFlowForm` take `onSuccess`, `onError` and `onSettled` for every run, and `run(input, { onSuccess })` takes them for one run, e.g. to show a toast, navigate or call `router.refresh()`. The hook's are called first, then the run's; each is awaited before `run` resolves. A run that ends after a re-render calls the latest callbacks; none is called after unmount or `reset()`, and one that throws is logged without changing the result. New type `FlowRunCallbacks`.
+
 ## 1.0.0-rc.3
 
 The fourth release candidate of 1.0, under the `next` dist-tag: `npm install mutaflow@next`. It fixes two server-side cases where a change that was made came back as an error, found by using `queue` with a `mutaflow/http` route handler in a Next.js app on 1.0.0-rc.2. The API is unchanged. All four packages are released at 1.0.0-rc.3; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0-rc.3`.

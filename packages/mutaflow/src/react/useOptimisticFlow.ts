@@ -6,6 +6,7 @@ import type {
   FlowRunInternalOptions,
   FlowDefinition,
   FlowMeta,
+  FlowRunCallbacks,
   FlowRunResult,
   UseOptimisticFlowOptions,
   UseOptimisticFlowResult,
@@ -152,7 +153,7 @@ export function useOptimisticWithOutbox<TInput, TResult, TState, TMeta extends F
 export function useOptimisticFlow<TInput, TResult, TState, TMeta extends FlowMeta = FlowMeta>(
   flow: FlowDefinition<TInput, TResult, TMeta, NoInferState<TState>>,
   state: TState,
-  options: UseOptimisticFlowOptions<TMeta> = {},
+  options: UseOptimisticFlowOptions<TMeta> & FlowRunCallbacks<TInput, TResult, TMeta> = {},
 ): UseOptimisticFlowResult<TInput, TResult, TState, TMeta> {
   const apply = flow.config.optimistic?.apply;
   const [optimisticState, execute] = useOptimisticWithOutbox(flow, state, options.outbox, true);
