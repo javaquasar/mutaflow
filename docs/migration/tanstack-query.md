@@ -11,6 +11,7 @@ Keep your queries. Each `useMutation` with `onMutate` / `onError` / `onSettled` 
 | `onSettled`: `invalidateQueries` | `invalidate: [...]` with `invalidateQueriesOnSuccess(events, queryClient)` |
 | `retry` | `retries` (with the same mutation id each time) |
 | `mutation.mutate(input)` / `mutateAsync` | `flow.run(input)` from `useFlow` (returns the run) |
+| `onSuccess` / `onError` for the UI (toast, navigate), in `useMutation` or `mutate(input, { onSuccess })` | the same callbacks in `useFlow(flow, { onSuccess })` or `run(input, { onSuccess })` |
 | `isPending`, `error`, `data` | `pending`, `error`, `lastResult` |
 | `useMutationState` / `useIsMutating` | `useMutationState(flow, { events })` |
 | `scope` (serial mutations) | `concurrency: "queue"`, or `{ mode, key }` per item |

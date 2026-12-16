@@ -147,6 +147,7 @@ createPost.run({ title: "Hello" }, { onSuccess: (post) => router.push(`/posts/${
 - `onSuccess(data, input, result)` after a success; `onError(error, input, result)` after a failure, also when an outbox queued the run (`result.queued`); `onSettled(result, input)` after either, and after a cancelled run.
 - A run that ends after a re-render calls the callbacks of the latest render. None is called after the component unmounted or `reset()`.
 - A callback that throws is logged and does not change the result.
+- These are for the UI. The `onSuccess` / `onError` / `onSettled` of `createFlow` are part of the run: they run outside React too, and an error thrown in its `onSuccess` fails the run.
 
 ## One Definition per Mutation
 
@@ -1056,7 +1057,7 @@ The two libraries solve different halves of a mutation, and they work together.
 | Mutation state outside the component that started it | no | `useMutationState(flow, { key })` |
 | Cache invalidation | you call `revalidateTag` / `revalidatePath` in the action | declared once in a contract and applied by the server action; the client flow reports what was invalidated |
 | One definition for server and client | no | `defineMutation`: name, schema and contract shared by both sides |
-| Lifecycle hooks | `onExecute`, `onSuccess`, `onError`, `onSettled` | `beforeRun`, `onSuccess`, `onError`, `onSettled`, plus client middleware and an event log |
+| Lifecycle hooks | `onExecute`, `onSuccess`, `onError`, `onSettled` | `beforeRun`, `onSuccess`, `onError`, `onSettled` on the flow; `onSuccess`, `onError`, `onSettled` on the hook and on `run`; plus client middleware and an event log |
 | Devtools, OpenTelemetry, Sentry | no | `@mutaflow/devtools`, `mutaflow/otel`, `mutaflow/sentry` |
 | One trace from the click to the server handler | no | the flow sends `traceparent`; `continueTrace` on the server action |
 | Test helpers | no | `@mutaflow/testkit` |
