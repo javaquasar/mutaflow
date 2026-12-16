@@ -191,6 +191,8 @@ React components do not just read mutation status. They can also read the optimi
 - `useMutationState(flow, { events, key })` reads whether a flow, or one key of it, has runs in flight and how the last run ended, in any component
 - `useMutationEvents(...)` exposes raw events for debugging and devtools
 
+The hooks that run a flow also take `onSuccess`, `onError` and `onSettled`, for the hook or for one `run`, to react in the UI when a run ends: a toast, navigation, `router.refresh()`.
+
 ```mermaid
 flowchart LR
     UI["React component"] --> UOF["useOptimisticFlow(...)"]

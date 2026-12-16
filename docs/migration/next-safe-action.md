@@ -32,6 +32,7 @@ For idempotent retries, guards and one definition per mutation:
 | rate-limit middleware | `rateLimit: { limiter, limit, windowMs, key }` |
 | `returnValidationErrors(...)` | `return actionFailure({ fieldErrors })` |
 | `useAction(action)` | `useFlow(mutation.client(action))` or `useFlowForm` |
+| `useAction(action, { onSuccess, onError, onSettled })` | the same callbacks in `useFlow(flow, { ... })`, `useFlowForm` or `run(input, { ... })`; `onExecute` is `beforeRun` on the flow |
 | (none) | `idempotency`: a retry gets the saved answer |
 
 ```ts

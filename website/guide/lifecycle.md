@@ -46,6 +46,7 @@ The change is on the server now, so nothing here is retried or rolled back. If a
 3. **Temporary id.** A create with `tempId` records its real id, and runs waiting for it go on.
 4. **Hooks.** `onSuccess`, with the result and the run (`flowId`, `attempt`, `meta`, `invalidations`). An error it throws fails the run.
 5. **`flow:success`**, then `onSettled`.
+6. **Callbacks of the hook.** When the run came from `useFlow`, `useOptimisticFlow` or `useFlowForm` and the component is still mounted: the `onSuccess` / `onError` / `onSettled` given to the hook, then those given to `run`. They are for the UI (a toast, navigation); an error they throw is logged and does not change the result.
 
 On the server, the action wrapper (`createMutationAction`, `withFlowContract`, `createMutationHandler`) does its own steps in this order: rate limit, idempotency claim (or replay of a stored answer), schema validation, `authorize`, `precondition`, the handler, the contract (`revalidateTag` / `updateTag` / `revalidatePath`), `broadcast` to other users, the audit entry.
 

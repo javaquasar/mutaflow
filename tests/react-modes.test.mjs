@@ -410,6 +410,124 @@ test("StrictMode: useFlowForm stops showing the last submission's errors while t
   }
 });
 
+test("StrictMode: run callbacks: the hook's then the run's, once each, awaited, with the latest ones and never after unmount", async () => {
+  const log = [];
+  const answers = [];
+  const save = createFlow({
+    name: "saveNote",
+    // Stops on its signal, as a fetch does, so a cancel ends the run.
+    action: (input, { signal }) =>
+      new Promise((resolve, reject) => {
+        answers.push({ resolve, reject, input });
+        signal?.addEventListener("abort", () => reject(signal.reason));
+      }),
+  });
+  let api;
+  function Note({ tag }) {
+    api = useFlow(save, {
+      onSuccess: async (data, input, result) => {
+        await Promise.resolve();
+        log.push(`hook ${tag} success ${data.text} ${input.text} ${result.status}`);
+      },
+      onError: (error, input, result) => log.push(`hook ${tag} error ${error.message} ${result.status}`),
+      onSettled: (result) => log.push(`hook ${tag} settled ${result.status}`),
+    });
+    return h("p", null, api.stage);
+  }
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const render = (tag) => act(async () => root.render(h(StrictMode, null, h(Note, { tag }))));
+  await render("v1");
+  const logged = [];
+  const original = console.error;
+  console.error = (...args) => logged.push(args.map(String).join(" "));
+
+  try {
+    // Success: the hook's callbacks, then the run's; the run resolves after them.
+    let run;
+    await act(async () => {
+      run = api.run(
+        { text: "a" },
+        {
+          onSuccess: () => {
+            log.push("run success");
+            throw new Error("toast failed");
+          },
+          onSettled: () => log.push("run settled"),
+        },
+      );
+    });
+    // Rendered again with new callbacks while the run is in flight: the new ones are called.
+    await render("v2");
+    await act(async () => answers.shift().resolve({ text: "A" }));
+    const result = await run;
+    assert.equal(result.status, "success", "a callback that throws does not change the result");
+    assert.deepEqual(log, ["hook v2 success A a success", "hook v2 settled success", "run success", "run settled"]);
+    assert.equal(logged.length, 1);
+    assert.match(logged[0], /saveNote: onSuccess threw.*toast failed/);
+
+    // Failure: onError and onSettled, not onSuccess.
+    log.length = 0;
+    await act(async () => {
+      run = api.run({ text: "b" });
+    });
+    await act(async () => answers.shift().reject(new Error("offline")));
+    await run;
+    assert.deepEqual(log, ["hook v2 error offline error", "hook v2 settled error"]);
+
+    // Cancelled: only onSettled.
+    log.length = 0;
+    await act(async () => {
+      run = api.run({ text: "c" }, { onError: () => log.push("run error") });
+      api.cancel();
+    });
+    answers.shift();
+    assert.equal((await run).status, "cancelled");
+    assert.deepEqual(log, ["hook v2 settled cancelled"]);
+
+    // Unmounted while a run is in flight: no callback.
+    log.length = 0;
+    await act(async () => {
+      run = api.run({ text: "d" }, { onSettled: () => log.push("run settled") });
+    });
+    await act(async () => root.unmount());
+    answers.shift()?.resolve({ text: "D" });
+    await run;
+    assert.deepEqual(log, []);
+  } finally {
+    console.error = original;
+    container.remove();
+  }
+});
+
+test("StrictMode: useFlowForm calls onSuccess once for a submission", async () => {
+  const seen = [];
+  const save = createFlow({ name: "saveTitle", action: async (input) => ({ id: "t1", ...input }) });
+  function Form() {
+    const form = useFlowForm(save, {
+      parse: (formData) => ({ title: String(formData.get("title") ?? "") }),
+      onSuccess: (data) => seen.push(data),
+    });
+    return h("form", { action: form.action }, h("input", { name: "title", defaultValue: "" }));
+  }
+  const nodeFormData = globalThis.FormData;
+  globalThis.FormData = dom.window.FormData;
+  const page = await renderStrict(h(Form));
+
+  try {
+    await act(async () => {
+      page.container.querySelector("input").value = "Milk";
+      page.container.querySelector("form").requestSubmit();
+    });
+    await act(async () => {});
+    assert.deepEqual(seen, [{ id: "t1", title: "Milk" }]);
+  } finally {
+    await page.unmount();
+    globalThis.FormData = nodeFormData;
+  }
+});
+
 test("StrictMode: the devtools subscribe once and let go on unmount", async () => {
   const deps = setup();
   const subscriptions = countSubscriptions(deps.events);

@@ -131,6 +131,24 @@ export function Posts({ posts }: { posts: Post[] }) {
 }
 ```
 
+### When a run ends
+
+Pass `onSuccess`, `onError` and `onSettled` to the hook for every run, or to `run` for one run, e.g. to show a toast or navigate:
+
+```tsx
+const createPost = useOptimisticFlow(createPostFlow, posts, {
+  onError: (error, input, result) => toast(result.queued ? "Saved offline, will retry" : "Could not save"),
+});
+
+createPost.run({ title: "Hello" }, { onSuccess: (post) => router.push(`/posts/${post.id}`) });
+```
+
+- `useFlow`, `useOptimisticFlow` and `useFlowForm` take them. The hook's are called first, then the run's, and each is awaited before `run` resolves.
+- `onSuccess(data, input, result)` after a success; `onError(error, input, result)` after a failure, also when an outbox queued the run (`result.queued`); `onSettled(result, input)` after either, and after a cancelled run.
+- A run that ends after a re-render calls the callbacks of the latest render. None is called after the component unmounted or `reset()`.
+- A callback that throws is logged and does not change the result.
+- These are for the UI. The `onSuccess` / `onError` / `onSettled` of `createFlow` are part of the run: they run outside React too, and an error thrown in its `onSuccess` fails the run.
+
 ## One Definition per Mutation
 
 `defineMutation` declares what the server action and the client flow share: the name, the input schema (any Standard Schema: zod, valibot, arktype) and the cache contract. Each side builds its part from it, so the two cannot drift apart.
@@ -972,8 +990,8 @@ The packages are ESM with `sideEffects: false`, and each feature is its own modu
 | Import | gzip |
 |---|---|
 | `createFlow`, `runFlow` | 5.9 kB |
-| `useFlow`, `createResourceStore`, `useResource` | 7.1 kB |
-| `useOptimisticFlow` | 6.9 kB |
+| `useFlow`, `createResourceStore`, `useResource` | 7.3 kB |
+| `useOptimisticFlow` | 7.1 kB |
 | `defineMutation`, `createServerActionAdapter` (`mutaflow/next`) | 1.7 kB |
 | `createMutationOutbox`, IndexedDB storage | 7.5 kB |
 | `createQueryCacheStore` (`mutaflow/query`) | 1.5 kB |
@@ -1039,7 +1057,7 @@ The two libraries solve different halves of a mutation, and they work together.
 | Mutation state outside the component that started it | no | `useMutationState(flow, { key })` |
 | Cache invalidation | you call `revalidateTag` / `revalidatePath` in the action | declared once in a contract and applied by the server action; the client flow reports what was invalidated |
 | One definition for server and client | no | `defineMutation`: name, schema and contract shared by both sides |
-| Lifecycle hooks | `onExecute`, `onSuccess`, `onError`, `onSettled` | `beforeRun`, `onSuccess`, `onError`, `onSettled`, plus client middleware and an event log |
+| Lifecycle hooks | `onExecute`, `onSuccess`, `onError`, `onSettled` | `beforeRun`, `onSuccess`, `onError`, `onSettled` on the flow; `onSuccess`, `onError`, `onSettled` on the hook and on `run`; plus client middleware and an event log |
 | Devtools, OpenTelemetry, Sentry | no | `@mutaflow/devtools`, `mutaflow/otel`, `mutaflow/sentry` |
 | One trace from the click to the server handler | no | the flow sends `traceparent`; `continueTrace` on the server action |
 | Test helpers | no | `@mutaflow/testkit` |

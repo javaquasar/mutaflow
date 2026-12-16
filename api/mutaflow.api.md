@@ -192,6 +192,17 @@ type FlowMeta = Record<string, unknown>;
 type FlowMiddleware<TInput, TResult, TMeta extends FlowMeta = FlowMeta> = (context: FlowMiddlewareContext<TInput, TResult, TMeta>, next: FlowMiddlewareNext<TResult>) => Promise<TResult>;
 type FlowMiddlewareContext<TInput, TResult, TMeta extends FlowMeta = FlowMeta> = FlowBaseContext<TInput, TResult, TMeta>;
 type FlowMiddlewareNext<TResult> = () => Promise<TResult>;
+type FlowRunCallbacks<TInput, TResult, TMeta extends FlowMeta = FlowMeta> = {
+    onSuccess?: (data: TResult, input: TInput, result: Extract<FlowRunResult<TResult, TMeta>, {
+        status: "success";
+    }>) => unknown;
+    onError?: (error: unknown, input: TInput, result: Extract<FlowRunResult<TResult, TMeta>, {
+        status: "error" | "cancelled";
+    }> & {
+        status: "error";
+    }) => unknown;
+    onSettled?: (result: FlowRunResult<TResult, TMeta>, input: TInput) => unknown;
+};
 type FlowRunJournal = {
     begin(entry: FlowJournalEntry): void | Promise<void>;
     finish(mutationId: string): void | Promise<void>;
@@ -481,7 +492,7 @@ type UseFlowOptions<TMeta extends FlowMeta = FlowMeta> = {
     faults?: FaultInjector;
 };
 type UseFlowResult<TInput, TResult, TMeta extends FlowMeta = FlowMeta> = {
-    run: (input: TInput, options?: UseFlowRunOptions<TMeta>) => Promise<FlowRunResult<TResult, TMeta>>;
+    run: (input: TInput, options?: UseFlowRunOptions<TMeta> & FlowRunCallbacks<TInput, TResult, TMeta>) => Promise<FlowRunResult<TResult, TMeta>>;
     cancel: (flowId?: string) => void;
     cancelAll: () => void;
     pending: boolean;
@@ -571,13 +582,13 @@ type UseOutboxResult = {
     pending: number;
     flush: MutationOutbox["flush"];
 };
-function useFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(flow: FlowDefinition<TInput, TResult, TMeta>, options?: UseFlowOptions<TMeta>): UseFlowResult<TInput, TResult, TMeta>;
-function useFlowForm<TInput, TResult, TState = undefined, TMeta extends FlowMeta = FlowMeta>(flow: FormFlowDefinition<TInput, TResult, TMeta, FlowStateFor<TState>>, options?: UseFlowFormOptions<TInput, TState, TMeta>): UseFlowFormResult<TInput, TResult, TState, TMeta>;
-function useFlowForm<TInput, TResult, TState = undefined, TMeta extends FlowMeta = FlowMeta>(flow: FlowDefinition<TInput, TResult, TMeta, FlowStateFor<TState>>, options: UseFlowFormOptions<TInput, TState, TMeta> & Required<Pick<UseFlowFormOptions<TInput, TState, TMeta>, "parse">>): UseFlowFormResult<TInput, TResult, TState, TMeta>;
+function useFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(flow: FlowDefinition<TInput, TResult, TMeta>, options?: UseFlowOptions<TMeta> & FlowRunCallbacks<TInput, TResult, TMeta>): UseFlowResult<TInput, TResult, TMeta>;
+function useFlowForm<TInput, TResult, TState = undefined, TMeta extends FlowMeta = FlowMeta>(flow: FormFlowDefinition<TInput, TResult, TMeta, FlowStateFor<TState>>, options?: UseFlowFormOptions<TInput, TState, TMeta> & FlowRunCallbacks<TInput, TResult, TMeta>): UseFlowFormResult<TInput, TResult, TState, TMeta>;
+function useFlowForm<TInput, TResult, TState = undefined, TMeta extends FlowMeta = FlowMeta>(flow: FlowDefinition<TInput, TResult, TMeta, FlowStateFor<TState>>, options: UseFlowFormOptions<TInput, TState, TMeta> & Required<Pick<UseFlowFormOptions<TInput, TState, TMeta>, "parse">> & FlowRunCallbacks<TInput, TResult, TMeta>): UseFlowFormResult<TInput, TResult, TState, TMeta>;
 function useFlowState(store: MutationEventStore, flowName?: string): FlowStage;
 function useMutationEvents(store: MutationEventStore): MutationEvent[];
 function useMutationState<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(flow: FlowDefinition<TInput, TResult, TMeta, any>, options: UseMutationStateOptions<TInput>): MutationState<TInput, TResult>;
-function useOptimisticFlow<TInput, TResult, TState, TMeta extends FlowMeta = FlowMeta>(flow: FlowDefinition<TInput, TResult, TMeta, NoInferState<TState>>, state: TState, options?: UseOptimisticFlowOptions<TMeta>): UseOptimisticFlowResult<TInput, TResult, TState, TMeta>;
+function useOptimisticFlow<TInput, TResult, TState, TMeta extends FlowMeta = FlowMeta>(flow: FlowDefinition<TInput, TResult, TMeta, NoInferState<TState>>, state: TState, options?: UseOptimisticFlowOptions<TMeta> & FlowRunCallbacks<TInput, TResult, TMeta>): UseOptimisticFlowResult<TInput, TResult, TState, TMeta>;
 function useOutbox(outbox: MutationOutbox): UseOutboxResult;
 function useResolvedId(id: string, ids?: IdRegistry): string;
 function useResource<TValue>(target: ResourceKey<TValue>, store: ResourceStore): TValue | undefined;
