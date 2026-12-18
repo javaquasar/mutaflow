@@ -52,3 +52,24 @@ withFlowContract({}, async (input: { id: string }, _call, ctx) => `${input.id}:$
 export const renameHandler = createMutationHandler(rename, async (input, _context, ctx) => ({ id: `${input.id}:${ctx.userId}` }), {
   ctx: (request: Request) => ({ userId: request.headers.get("x-user") ?? "anonymous" }),
 });
+
+// audit.actor gets the typed ctx.
+createMutationAction(
+  rename,
+  async (input) => ({ id: input.id }),
+  {},
+  {
+    ctx: async () => ({ user: (await currentUser())! }),
+    audit: { write: () => {}, actor: ({ user }) => user.id },
+  },
+);
+createMutationAction(
+  rename,
+  async (input) => ({ id: input.id }),
+  {},
+  {
+    ctx: async () => ({ user: (await currentUser())! }),
+    // @ts-expect-error the ctx has no `account`
+    audit: { write: () => {}, actor: ({ account }) => account },
+  },
+);

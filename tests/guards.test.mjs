@@ -412,3 +412,46 @@ test("isFlowActionError with a mutation answers like without: the mutation only 
   assert.equal(isFlowActionError(new Error("boom"), deleteTodo), false);
   assert.equal(isFlowActionError(undefined, deleteTodo), false);
 });
+
+test("audit.actor reads who made the call from ctx; a call ctx refused has none, and an actor that throws is logged", async () => {
+  const entries = [];
+  const errors = [];
+  const originalError = console.error;
+  console.error = (...args) => errors.push(args.map(String).join(" "));
+  const users = { alice: { id: "u1" }, bob: { id: "u2", broken: true } };
+  const action = createMutationAction(
+    deleteTodo,
+    async (input) => ({ id: input.id }),
+    {},
+    {
+      ctx: (context) => users[context?.who] ?? actionFailure({ code: "unauthorized" }),
+      audit: {
+        write: (entry) => entries.push(entry),
+        actor: (user) => {
+          if (user.broken) throw new Error("no id");
+          return user.id;
+        },
+      },
+    },
+  );
+
+  try {
+    await action({ id: "1" }, { who: "alice" });
+    await action({ id: "2" });
+    const answer = await action({ id: "3" }, { who: "bob" });
+    assert.deepEqual(answer, { id: "3" }, "a throwing actor does not change the answer");
+  } finally {
+    console.error = originalError;
+  }
+
+  assert.deepEqual(
+    entries.map((entry) => [entry.outcome, entry.code, entry.actor]),
+    [
+      ["success", undefined, "u1"],
+      ["failure", "unauthorized", undefined],
+      ["success", undefined, undefined],
+    ],
+  );
+  assert.ok(!("actor" in entries[1]), "no actor key when there is none");
+  assert.match(errors[0], /audit actor failed/);
+});

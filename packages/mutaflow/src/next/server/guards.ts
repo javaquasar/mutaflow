@@ -27,6 +27,8 @@ export type AuditEntry = {
   at: string;
   durationMs: number;
   traceparent?: string;
+  /** Who made the call: what `audit.actor` read from `ctx`, e.g. the user id. */
+  actor?: string;
   /** What `audit.input` chose from the input, if set. */
   input?: unknown;
 };
