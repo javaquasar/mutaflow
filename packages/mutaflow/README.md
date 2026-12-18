@@ -638,8 +638,8 @@ export const deleteTodoAction = createMutationAction(deleteTodo, (input, _call, 
     authorize: async (input, _call, { user }) => (await db.todoOwner(input.id)) === user.id,
     // How often: 30 deletes a minute per user, shared by every server instance.
     rateLimit: { limiter: createRedisRateLimiter(redis), limit: 30, windowMs: 60_000, key: (_input, _call, { user }) => user.id },
-    // What happened: one entry per call, with the id of the todo but not the rest of the input.
-    audit: { write: (entry) => auditLog.insert(entry), input: (input) => ({ id: input.id }) },
+    // What happened and who did it: one entry per call, with the user and the id of the todo but not the rest of the input.
+    audit: { write: (entry) => auditLog.insert(entry), actor: ({ user }) => user.id, input: (input) => ({ id: input.id }) },
     idempotency: { store: idempotencyStore, scope: (_input, { user }) => user.id },
   },
 );
@@ -648,7 +648,7 @@ export const deleteTodoAction = createMutationAction(deleteTodo, (input, _call, 
 - `ctx` resolves what every check needs once per call, so `auth()` is not called in each of them. Its type follows from what it returns: the handler, `authorize`, `rateLimit.key`, `precondition.current` (each after the call's context) and `idempotency.scope` (after the input) get it typed. An `ActionFailure` from it ends the call before anything else runs. For HTTP, `createMutationHandler` passes it the `Request`: `ctx: async (request) => ({ user: await userFrom(request) })`.
 - Order: `ctx` first; then the rate limit, on the raw input; then validation; then `authorize`, the precondition and the handler, on the validated input.
 - A call over the limit is answered with code `"rate_limited"` and `retryAfterMs`; the flow fails without retrying, and `error.retryAfterMs` says when to try again. Over HTTP it is a 429 with `Retry-After`, `"forbidden"` is a 403 and `"unauthorized"` a 401.
-- Audit entries: `{ action, mutationId, outcome, code, at, durationMs, traceparent, input }`, where `outcome` is `success`, `replayed` (a retry answered from the idempotency store), `failure` (with its `code`, also `forbidden` and `rate_limited`) or `error` (the handler threw). A `write` that throws is logged and does not change the answer.
+- Audit entries: `{ action, mutationId, actor, outcome, code, at, durationMs, traceparent, input }`, where `outcome` is `success`, `replayed` (a retry answered from the idempotency store), `failure` (with its `code`, also `forbidden` and `rate_limited`) or `error` (the handler threw). `actor` is what `audit.actor` read from `ctx`; a call that `ctx` refused has none. A `write` or `actor` that throws is logged and does not change the answer.
 - Limiters: `createMemoryRateLimiter()` for tests and one server, `createRedisRateLimiter(client)` from `mutaflow/redis` (one atomic script per call), or your own `RateLimiter` (`hit(key, limit, windowMs)`). A limiter that throws (Redis down) makes the call throw, and the handler does not run.
 
 ## Multi-step Mutations (Sagas)

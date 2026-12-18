@@ -712,6 +712,7 @@ type AuditEntry = {
     at: string;
     durationMs: number;
     traceparent?: string;
+    actor?: string;
     input?: unknown;
 };
 type BatchActionOptions = {
@@ -734,6 +735,7 @@ type FlowContractActionOptions<TInput = any, TCtx = undefined> = ApplyFlowContra
     audit?: {
         write: (entry: AuditEntry) => void | Promise<void>;
         input?: (input: TInput) => unknown;
+        actor?: (ctx: TCtx) => string | undefined;
     };
     broadcast?: (message: {
         action: string;

@@ -290,11 +290,14 @@ export type FlowContractActionOptions<TInput = any, TCtx = undefined> = ApplyFlo
   /**
    * Writes one entry per call: the action, the mutation id, how it ended and
    * how long it took. Input is left out unless `input` picks a part of it.
-   * A `write` that throws is logged and does not change the answer.
+   * `actor` reads who made the call from what `ctx` resolved, e.g.
+   * `({ user }) => user.id`; a call refused by `ctx` has no actor.
+   * A `write` or `actor` that throws is logged and does not change the answer.
    */
   audit?: {
     write: (entry: AuditEntry) => void | Promise<void>;
     input?: (input: TInput) => unknown;
+    actor?: (ctx: TCtx) => string | undefined;
   };
   /**
    * Sends the invalidations of each successful call to other users' browsers,
@@ -656,7 +659,7 @@ export function withFlowContract<TInput, TResult, TCtx = undefined>(
     span: OtelSpanLike | undefined,
     input: TInput,
     context: ServerActionContext | undefined,
-    callState: { replayed: boolean },
+    callState: { replayed: boolean; actor?: string },
   ): Promise<TResult | ActionFailure<TInput>> {
     let ctx = undefined as TCtx;
 
@@ -668,6 +671,14 @@ export function withFlowContract<TInput, TResult, TCtx = undefined>(
       }
 
       ctx = resolved as TCtx;
+
+      if (audit?.actor) {
+        try {
+          callState.actor = audit.actor(ctx);
+        } catch (error) {
+          console.error("[mutaflow] audit actor failed", error);
+        }
+      }
     }
 
     if (rateLimit) {
@@ -705,7 +716,7 @@ export function withFlowContract<TInput, TResult, TCtx = undefined>(
         }
 
         const startedAt = Date.now();
-        const callState = { replayed: false };
+        const callState: { replayed: boolean; actor?: string } = { replayed: false };
         const base = {
           action: name,
           ...(readMutationId(context) ? { mutationId: readMutationId(context) } : {}),
@@ -719,13 +730,19 @@ export function withFlowContract<TInput, TResult, TCtx = undefined>(
           const failed = isActionFailure(result);
           await writeAudit({
             ...base,
+            ...(callState.actor !== undefined ? { actor: callState.actor } : {}),
             outcome: failed ? "failure" : callState.replayed ? "replayed" : "success",
             ...(failed && result.code ? { code: result.code } : {}),
             durationMs: Date.now() - startedAt,
           });
           return result;
         } catch (error) {
-          await writeAudit({ ...base, outcome: "error", durationMs: Date.now() - startedAt });
+          await writeAudit({
+            ...base,
+            ...(callState.actor !== undefined ? { actor: callState.actor } : {}),
+            outcome: "error",
+            durationMs: Date.now() - startedAt,
+          });
           throw error;
         }
       },
