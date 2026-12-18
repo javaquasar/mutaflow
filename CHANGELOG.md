@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Added
+
+- An action client: `createActionClient({ cache, audit, ... })` in `mutaflow/next/server` shares the cache bindings, `ctx` and options of an app's server actions, and `client.mutation(mutation, handler, options)` makes each action, like `createMutationAction`. `client.extend({ ctx: (ctx) => ({ ...ctx, admin }) })` chains contexts, typed; a failure from any of them ends the call. An action's options replace the client's, except `authorize`, which runs the client's first. New types `ActionClient`, `ActionClientOptions` and `ActionClientMutationOptions`.
+
 ## 1.0.0-rc.6
 
 The seventh release candidate of 1.0, under the `next` dist-tag: `npm install mutaflow@next`. It adds failure codes declared with the mutation and typed on both sides, `actor` in audit entries, and recipes for react-hook-form and TanStack Form. The changes are additive. All four packages are released at 1.0.0-rc.6; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0-rc.6`.

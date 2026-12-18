@@ -651,6 +651,44 @@ export const deleteTodoAction = createMutationAction(deleteTodo, (input, _call, 
 - Audit entries: `{ action, mutationId, actor, outcome, code, at, durationMs, traceparent, input }`, where `outcome` is `success`, `replayed` (a retry answered from the idempotency store), `failure` (with its `code`, also `forbidden` and `rate_limited`) or `error` (the handler threw). `actor` is what `audit.actor` read from `ctx`; a call that `ctx` refused has none. A `write` or `actor` that throws is logged and does not change the answer.
 - Limiters: `createMemoryRateLimiter()` for tests and one server, `createRedisRateLimiter(client)` from `mutaflow/redis` (one atomic script per call), or your own `RateLimiter` (`hit(key, limit, windowMs)`). A limiter that throws (Redis down) makes the call throw, and the handler does not run.
 
+### One client for the app's actions
+
+Most actions of an app share the cache bindings, who calls, the audit log and the rate limit. `createActionClient` declares them once, and `extend` adds to them, each `ctx` getting the one before:
+
+```ts
+// lib/actions.ts (server)
+import { createActionClient } from "mutaflow/next/server";
+
+export const action = createActionClient({
+  cache: { revalidateTag, updateTag, revalidatePath },
+  audit: { write: (entry) => auditLog.insert(entry) },
+});
+
+export const userAction = action.extend({
+  ctx: async () => {
+    const user = await currentUser();
+    return user ? { user } : actionFailure({ code: "unauthorized", message: "Sign in first." });
+  },
+  audit: { write: (entry) => auditLog.insert(entry), actor: ({ user }) => user.id },
+});
+
+export const adminAction = userAction.extend({
+  ctx: (ctx) => (ctx.user.admin ? { ...ctx, admin: true } : actionFailure({ code: "forbidden" })),
+});
+```
+
+```ts
+// app/actions.ts
+"use server";
+export const deleteTodoAction = userAction.mutation(deleteTodo, (input, _call, { user }) => db.deleteTodo(input.id, user.id), {
+  authorize: async (input, _call, { user }) => (await db.todoOwner(input.id)) === user.id,
+});
+```
+
+- `client.mutation(mutation, handler, options)` is `createMutationAction` with the client's cache bindings, `ctx` and options. The handler and the action's checks get the client's context, typed, and the mutation's declared failure codes still hold.
+- The ctx chain runs in order, once per call; a failure from any of them ends the call before anything else. The next context must keep what the one before had (`{ ...ctx, admin }`), so the checks of the client before it still type-check.
+- Options of an action replace the client's, and options of `extend` replace its parent's, except `authorize`: the parent's runs first, then the next one.
+
 ## Multi-step Mutations (Sagas)
 
 A checkout reserves stock, charges the card and confirms the order. If the confirmation fails, the charge must be refunded and the stock released; if the server dies after the charge, a retry must not charge again. `mutaflow/saga` runs such mutations step by step, with a compensation for each step, and keeps the progress per mutation id:
@@ -1110,7 +1148,7 @@ The two libraries solve different halves of a mutation, and they work together.
 | | `next-safe-action` | Mutaflow |
 |---|---|---|
 | Input validation on the server | yes, any Standard Schema (`inputSchema`) | yes, with `createMutationAction` or by hand |
-| Server middleware and typed context (auth, metadata) | yes (`use`, `metadata`) | typed context (`ctx`, resolved once and passed to `authorize`, `rateLimit`, `idempotency` and the handler); no middleware chain |
+| Server middleware and typed context (auth, metadata) | yes (`use`, `metadata`) | typed context (`ctx`, resolved once and passed to `authorize`, `rateLimit`, `idempotency` and the handler); `createActionClient` with `extend` for a chain of contexts shared by the app's actions |
 | Output validation, bind args | yes | no |
 | Error handling | `serverError`, `validationErrors`, `returnValidationErrors`, `handleServerError` | `actionFailure` / `FlowActionError`: field errors and messages survive production builds; failure codes declared with the mutation, checked in the handler and typed on the client |
 | Client hooks | `useAction`, `useOptimisticAction` | `useFlow`, `useOptimisticFlow`, `useFlowForm` |
