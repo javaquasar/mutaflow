@@ -1115,7 +1115,7 @@ The two libraries solve different halves of a mutation, and they work together.
 | Error handling | `serverError`, `validationErrors`, `returnValidationErrors`, `handleServerError` | `actionFailure` / `FlowActionError`: field errors and messages survive production builds; failure codes declared with the mutation, checked in the handler and typed on the client |
 | Client hooks | `useAction`, `useOptimisticAction` | `useFlow`, `useOptimisticFlow`, `useFlowForm` |
 | Optimistic updates | `useOptimisticAction` with an `updateFn` | `useOptimisticFlow` on server data, or a resource store with rollback and reconcile |
-| Forms | through its react-hook-form adapter | `useFlowForm` on `useActionState`: schema parsing in the form, field errors from the client and the server |
+| Forms | through its react-hook-form adapter | `useFlowForm` on `useActionState`: schema parsing in the form, field errors from the client and the server; recipes for react-hook-form and TanStack Form |
 | Forms without JavaScript (progressive enhancement) | through React `useActionState` with the safe action | `createFormAction` plus `useFlowForm(flow, { formAction })`: the form posts to the server until the page is hydrated, then runs the flow |
 | Retries and cancellation | no | yes, per flow |
 | Undo window ("Deleted. Undo") before the call is sent | no | `undo: { delayMs }` |
@@ -1215,7 +1215,7 @@ TanStack Query and SWR cache reads, and run a mutation as a request with callbac
 
 - consumer demo: [examples/published-next-app/README.md](https://github.com/javaquasar/mutaflow/blob/main/examples/published-next-app/README.md)
 - concepts guide: [docs/CONCEPTS.md](https://github.com/javaquasar/mutaflow/blob/main/docs/CONCEPTS.md)
-- recipes: [file upload, infinite list, autosave, payment](https://github.com/javaquasar/mutaflow/tree/main/docs/recipes)
+- recipes: [file upload, infinite list, autosave, payment, react-hook-form and TanStack Form](https://github.com/javaquasar/mutaflow/tree/main/docs/recipes)
 - [upgrading from 0.8](https://github.com/javaquasar/mutaflow/blob/main/docs/migration/from-0.8.md): what replaces each name 1.0 removed
 - migrating from [TanStack Query `useMutation`](https://github.com/javaquasar/mutaflow/blob/main/docs/migration/tanstack-query.md) or [next-safe-action](https://github.com/javaquasar/mutaflow/blob/main/docs/migration/next-safe-action.md)
 - integration examples, type-checked: [examples/integrations](https://github.com/javaquasar/mutaflow/tree/main/examples/integrations)
