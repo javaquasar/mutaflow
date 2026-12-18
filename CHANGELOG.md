@@ -2,7 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 1.0.0-rc.5
+
+The sixth release candidate of 1.0, under the `next` dist-tag: `npm install mutaflow@next`. It adds a typed server context (`ctx`) and forms that work before JavaScript has loaded, two things next-safe-action and React's own Server Action forms had that mutaflow did not. Both are additive; one status code changes over HTTP (see Changed). All four packages are released at 1.0.0-rc.5; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0-rc.5`.
 
 ### Added
 
