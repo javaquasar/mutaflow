@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - Typed failure codes: `defineMutation<Input, Result, "title_taken" | "too_many_todos">` declares the codes the server action may fail with. `createMutationAction` and `createMutationHandler` refuse a handler that returns another code (mutaflow's own are always allowed), and `isFlowActionError(error, mutation)` types `error.code` as the declared codes plus mutaflow's own on the client. Types only; without the third type argument any code goes, as before. New types `MutaflowFailureCode` and `FailureSource`; `ActionFailure`, `ActionFailureInit`, `FlowActionError` and `Mutation` take the code type as an optional last parameter.
+- Recipes for form libraries ([docs/recipes/form-libraries.md](docs/recipes/form-libraries.md)): react-hook-form and TanStack Form keep the field state and the schema checks, and the submission runs through a flow, with the optimistic item and the server's `actionFailure` as errors on the fields. Typed examples in `examples/integrations`, rendered with the real libraries by the tests.
 
 ## 1.0.0-rc.5
 

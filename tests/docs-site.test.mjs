@@ -115,7 +115,7 @@ test("recipes, migration guides and the stability policy get pages", () => {
     const manifest = JSON.parse(readFileSync(join(site.out, ".vitepress/generated.json"), "utf8"));
     assert.deepEqual(
       manifest.recipes.map((page) => page.text),
-      ["Autosave", "File Upload", "Infinite List", "Payment"],
+      ["Autosave", "File Upload", "Form Libraries (react-hook-form, TanStack Form)", "Infinite List", "Payment"],
     );
     assert.deepEqual(
       manifest.migration.map((page) => page.text),
