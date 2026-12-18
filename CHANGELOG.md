@@ -2,7 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 1.0.0-rc.7
+
+The eighth release candidate of 1.0, under the `next` dist-tag: `npm install mutaflow@next`. It adds an action client, `createActionClient`, which shares the cache bindings, context and options of an app's server actions, with `extend` to chain contexts. The change is additive. All four packages are released at 1.0.0-rc.7; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0-rc.7`.
 
 ### Added
 
