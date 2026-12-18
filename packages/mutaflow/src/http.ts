@@ -30,7 +30,17 @@ export type MutationResponseBody<TResult> = { ok: true; result: TResult } | { ok
  */
 export type MutationHandlerContext = Partial<Pick<ServerActionContext, "mutationId" | "traceparent">>;
 
-export type MutationHandlerOptions<TInput> = FlowContractActionOptions<TInput> & {
+export type MutationHandlerOptions<TInput, TCtx = undefined> = Omit<FlowContractActionOptions<TInput, TCtx>, "ctx"> & {
+  /**
+   * Resolves what the checks and the handler need once per request, e.g. the
+   * user from its cookie or `authorization` header:
+   * `ctx: async (request) => ({ user: await userFrom(request) })`. As with
+   * `createMutationAction`, the value is passed to `authorize`,
+   * `rateLimit.key`, `idempotency.scope`, `precondition.current` and the
+   * handler; an `ActionFailure` ends the request (code `"unauthorized"`
+   * answers 401).
+   */
+  ctx?: (request: Request, context: MutationHandlerContext) => TCtx | ActionFailure<any> | Promise<TCtx | ActionFailure<any>>;
   /**
    * Called with the invalidations of a mutation that succeeded, e.g. to purge
    * a CDN or a server cache. Default: nothing (React Router and TanStack
@@ -58,6 +68,7 @@ const FAILURE_STATUS: Record<string, number> = {
   precondition_required: 428,
   idempotency_key_reused: 422,
   mutation_in_progress: 409,
+  unauthorized: 401,
   forbidden: 403,
   rate_limited: 429,
 };
@@ -127,15 +138,20 @@ async function readInput(request: Request): Promise<{ input: unknown } | { failu
  * returns to the flow as an answer; 405 for other methods; 500 without
  * details when the handler throws.
  */
-export function createMutationHandler<TInput, TResult>(
+export function createMutationHandler<TInput, TResult, TCtx = undefined>(
   mutation: Mutation<TInput, TResult>,
-  handler: (input: TInput, context: MutationHandlerContext) => Promise<TResult | ActionFailure<any>>,
-  options: MutationHandlerOptions<TInput> = {},
+  handler: (input: TInput, context: MutationHandlerContext, ctx: TCtx) => Promise<TResult | ActionFailure<any>>,
+  options: MutationHandlerOptions<TInput, TCtx> = {},
 ): (argument: MutationHandlerArgument) => Promise<Response> {
-  const { cache = {}, onError, ...actionOptions } = options;
+  const { cache = {}, onError, ctx: resolveCtx, ...actionOptions } = options;
   // A request to this handler is never a Server Action, the only place Next.js allows updateTag.
   const { updateTag: _serverActionsOnly, ...bindings } = cache;
-  const action = createMutationAction(mutation, (input, context) => handler(input, context ?? {}), bindings, actionOptions);
+  // The request of each call, found by the context object made for it below.
+  const requests = new WeakMap<object, Request>();
+  const action = createMutationAction(mutation, (input, context, ctx: TCtx) => handler(input, context ?? {}, ctx), bindings, {
+    ...actionOptions,
+    ...(resolveCtx ? { ctx: (context: ServerActionContext | undefined) => resolveCtx(requests.get(context!)!, context ?? {}) } : {}),
+  });
 
   return async function mutationHandler(argument) {
     const request = argument instanceof Request ? argument : argument.request;
@@ -156,6 +172,7 @@ export function createMutationHandler<TInput, TResult>(
       ...(mutationId ? { mutationId } : {}),
       ...(traceparent ? { traceparent } : {}),
     };
+    requests.set(context, request);
 
     try {
       const result = await action(read.input as TInput, context as ServerActionContext);

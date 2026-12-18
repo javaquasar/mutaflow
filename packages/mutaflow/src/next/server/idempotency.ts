@@ -25,16 +25,17 @@ export type IdempotencyStore = {
   release(key: string): Promise<void>;
 };
 
-export type IdempotencyOptions<TInput = unknown> = {
+export type IdempotencyOptions<TInput = unknown, TCtx = undefined> = {
   store: IdempotencyStore;
   /** How long a result is kept. Default: 24 hours. */
   ttlMs?: number;
   /**
    * Part of the key next to the mutation name and id, usually the user:
-   * `scope: async () => (await auth()).userId`. Without it, anyone who knows a
+   * `scope: async () => (await auth()).userId`, or with `ctx`:
+   * `scope: (input, { user }) => user.id`. Without it, anyone who knows a
    * mutation id gets its result.
    */
-  scope?: (input: TInput) => string | Promise<string>;
+  scope?: (input: TInput, ctx: TCtx) => string | Promise<string>;
   /**
    * How long a retry waits for the first call with the same id to finish
    * before it gives up with an `ActionFailure` (code `"mutation_in_progress"`).

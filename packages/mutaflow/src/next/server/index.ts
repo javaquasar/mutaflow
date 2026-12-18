@@ -149,7 +149,7 @@ export type ApplyFlowContractOptions = {
  * Optimistic locking: compare the version the client edited with the version
  * the record has now, before the handler runs.
  */
-export type MutationPrecondition<TInput> = {
+export type MutationPrecondition<TInput, TCtx = undefined> = {
   /**
    * The version the client expects, from the input. `createMutationAction`
    * reads it with the mutation's `version.read` when this is left out.
@@ -161,6 +161,7 @@ export type MutationPrecondition<TInput> = {
    */
   current: (
     input: TInput,
+    ctx: TCtx,
   ) => { version: MutationVersion; value?: unknown } | undefined | Promise<{ version: MutationVersion; value?: unknown } | undefined>;
   /**
    * Refuse an input without a version with code `"precondition_required"`,
@@ -175,9 +176,10 @@ export type MutationPrecondition<TInput> = {
  * conditional (`UPDATE ... WHERE version = $expected`), because another
  * request can change the record between the check and the write.
  */
-export async function checkPrecondition<TInput>(
-  precondition: MutationPrecondition<TInput>,
+export async function checkPrecondition<TInput, TCtx = undefined>(
+  precondition: MutationPrecondition<TInput, TCtx>,
   input: TInput,
+  ctx?: TCtx,
 ): Promise<ActionFailure<TInput> | undefined> {
   const expected = precondition.expected?.(input);
 
@@ -190,7 +192,7 @@ export async function checkPrecondition<TInput>(
         });
   }
 
-  const current = await precondition.current(input);
+  const current = await precondition.current(input, ctx as TCtx);
 
   if (!current) {
     return conflictFailure<TInput>({ expectedVersion: expected, currentVersion: null });
@@ -207,7 +209,24 @@ export async function checkPrecondition<TInput>(
   return undefined;
 }
 
-export type FlowContractActionOptions<TInput = any> = ApplyFlowContractOptions & {
+/** What `ctx` returns: the context, or a failure that ends the call. */
+export type ServerContextResolver<TCtx> = (
+  context: ServerActionContext | undefined,
+) => TCtx | ActionFailure<any> | Promise<TCtx | ActionFailure<any>>;
+
+export type FlowContractActionOptions<TInput = any, TCtx = undefined> = ApplyFlowContractOptions & {
+  /**
+   * Resolves what every check and the handler need once per call, e.g. the
+   * user: `ctx: async () => ({ user: await currentUser() })`. The value is
+   * passed to `authorize`, `rateLimit.key`, `idempotency.scope`,
+   * `precondition.current` and the handler, after the call's context, and
+   * its type follows from what `ctx` returns. Return an `ActionFailure`
+   * (e.g. code `"unauthorized"`) to end the call before anything else runs.
+   *
+   * It runs first, before `rateLimit`, and gets the call's context but not
+   * the input, which is not validated yet.
+   */
+  ctx?: ServerContextResolver<TCtx>;
   /** Called after the invalidations were applied, e.g. for logging. */
   onApplied?: (summary: NextServerExecutionSummary) => void | Promise<void>;
   /**
@@ -239,14 +258,14 @@ export type FlowContractActionOptions<TInput = any> = ApplyFlowContractOptions &
    * was lost, the stored result is returned and the action does not run again.
    * A call without a mutation id runs as usual.
    */
-  idempotency?: IdempotencyOptions<TInput>;
+  idempotency?: IdempotencyOptions<TInput, TCtx>;
   /**
    * Answers an edit of a record that changed since the user loaded it with a
    * conflict (`conflictFailure`), before the handler runs. It is checked after
    * `idempotency`: a retry of an edit that was saved gets the saved result,
    * not a conflict with its own change.
    */
-  precondition?: MutationPrecondition<TInput>;
+  precondition?: MutationPrecondition<TInput, TCtx>;
   /**
    * Checks that the caller may run this mutation, after validation and
    * before the precondition and the handler. Return `false` for a failure
@@ -255,13 +274,14 @@ export type FlowContractActionOptions<TInput = any> = ApplyFlowContractOptions &
   authorize?: (
     input: TInput,
     context: ServerActionContext | undefined,
+    ctx: TCtx,
   ) => boolean | ActionFailure<any> | Promise<boolean | ActionFailure<any>>;
   /**
    * Allows `limit` calls per `windowMs` for each key, e.g. per user. A call
    * over the limit is answered with code `"rate_limited"` and `retryAfterMs`,
-   * before anything else runs.
+   * before anything but `ctx` runs.
    */
-  rateLimit?: MutationRateLimit<TInput>;
+  rateLimit?: MutationRateLimit<TInput, TCtx>;
   /**
    * Writes one entry per call: the action, the mutation id, how it ended and
    * how long it took. Input is left out unless `input` picks a part of it.
@@ -280,21 +300,22 @@ export type FlowContractActionOptions<TInput = any> = ApplyFlowContractOptions &
   broadcast?: (message: { action: string; invalidations: InvalidateEntry[]; mutationId?: string }) => void | Promise<void>;
 };
 
-export type MutationRateLimit<TInput> = {
+export type MutationRateLimit<TInput, TCtx = undefined> = {
   limiter: RateLimiter;
   limit: number;
   windowMs: number;
-  /** Whose calls are counted together, e.g. `async () => (await auth()).userId`. */
-  key: (input: TInput, context: ServerActionContext | undefined) => string | Promise<string>;
+  /** Whose calls are counted together, e.g. `async () => (await auth()).userId`, or `(input, call, { user }) => user.id`. */
+  key: (input: TInput, context: ServerActionContext | undefined, ctx: TCtx) => string | Promise<string>;
 };
 
 /** Runs `authorize`: a failure to return, or undefined to go on. */
-async function checkAuthorization<TInput>(
-  authorize: NonNullable<FlowContractActionOptions<TInput>["authorize"]>,
+async function checkAuthorization<TInput, TCtx>(
+  authorize: NonNullable<FlowContractActionOptions<TInput, TCtx>["authorize"]>,
   input: TInput,
   context: ServerActionContext | undefined,
+  ctx: TCtx,
 ): Promise<ActionFailure<TInput> | undefined> {
-  const verdict = await authorize(input, context);
+  const verdict = await authorize(input, context, ctx);
 
   if (verdict === true) {
     return undefined;
@@ -431,22 +452,26 @@ export async function applyFlowContract<TInput, TResult>(
  * A thrown `FlowActionError` is returned as an `ActionFailure`, because Next.js
  * hides the message of thrown errors in production.
  */
-export function withFlowContract<TInput, TResult>(
+export function withFlowContract<TInput, TResult, TCtx = undefined>(
   contract: FlowContract<TInput, TResult>,
-  action: (input: TInput, context: ServerActionContext | undefined) => Promise<TResult | ActionFailure<any>>,
+  action: (input: TInput, context: ServerActionContext | undefined, ctx: TCtx) => Promise<TResult | ActionFailure<any>>,
   bindings: NextCacheBindings,
-  options: FlowContractActionOptions<TInput> = {},
+  options: FlowContractActionOptions<TInput, TCtx> = {},
 ): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>> {
   const name = options.name || action.name || "serverAction";
-  const { precondition, authorize, rateLimit, audit } = options;
-  // The context is passed only when the call has one: `action(input)` stays a one-argument call.
-  const call = (input: TInput, context: ServerActionContext | undefined) =>
-    context === undefined ? (action as (input: TInput) => ReturnType<typeof action>)(input) : action(input, context);
+  const { precondition, authorize, rateLimit, audit, ctx: resolveCtx } = options;
+  // Without `ctx`, the context is passed only when the call has one: `action(input)` stays a one-argument call.
+  const call = (input: TInput, context: ServerActionContext | undefined, ctx: TCtx) =>
+    resolveCtx
+      ? action(input, context, ctx)
+      : context === undefined
+        ? (action as (input: TInput) => ReturnType<typeof action>)(input)
+        : (action as (input: TInput, context: ServerActionContext) => ReturnType<typeof action>)(input, context);
   // authorize, then precondition, then the action.
-  const guarded = async (input: TInput, context: ServerActionContext | undefined) =>
-    (authorize ? await checkAuthorization(authorize, input, context) : undefined) ??
-    (precondition ? await checkPrecondition(precondition, input) : undefined) ??
-    call(input, context);
+  const guarded = async (input: TInput, context: ServerActionContext | undefined, ctx: TCtx) =>
+    (authorize ? await checkAuthorization(authorize, input, context, ctx) : undefined) ??
+    (precondition ? await checkPrecondition(precondition, input, ctx) : undefined) ??
+    call(input, context, ctx);
 
   async function succeed(span: OtelSpanLike | undefined, input: TInput, result: TResult, fresh?: { mutationId: string | undefined }) {
     let summary: NextServerExecutionSummary;
@@ -497,11 +522,11 @@ export function withFlowContract<TInput, TResult>(
   }
 
   /** Runs the action; `ok` tells whether the mutation happened. */
-  async function execute(span: OtelSpanLike | undefined, input: TInput, context: ServerActionContext | undefined) {
+  async function execute(span: OtelSpanLike | undefined, input: TInput, context: ServerActionContext | undefined, ctx: TCtx) {
     let result: TResult | ActionFailure<any>;
 
     try {
-      result = await guarded(input, context);
+      result = await guarded(input, context, ctx);
     } catch (error) {
       // Returned, not thrown: Next.js hides the message of thrown errors in production.
       if (isFlowActionError(error)) {
@@ -523,13 +548,14 @@ export function withFlowContract<TInput, TResult>(
     span: OtelSpanLike | undefined,
     input: TInput,
     mutationId: string,
-    idempotency: IdempotencyOptions<TInput>,
+    idempotency: IdempotencyOptions<TInput, TCtx>,
     context: ServerActionContext | undefined,
+    ctx: TCtx,
     callState: { replayed: boolean },
   ): Promise<TResult | ActionFailure<TInput>> {
     const { store } = idempotency;
     const ttlMs = idempotency.ttlMs ?? DEFAULT_IDEMPOTENCY_TTL_MS;
-    const scope = idempotency.scope ? `${await idempotency.scope(input)}:` : "";
+    const scope = idempotency.scope ? `${await idempotency.scope(input, ctx)}:` : "";
     const key = `mutaflow:${name}:${scope}${mutationId}`;
     const fingerprint = fingerprintInput(input);
     const deadline = Date.now() + (idempotency.waitMs ?? DEFAULT_IDEMPOTENCY_WAIT_MS);
@@ -594,7 +620,7 @@ export function withFlowContract<TInput, TResult>(
     };
 
     try {
-      outcome = await execute(span, input, context);
+      outcome = await execute(span, input, context, ctx);
     } catch (error) {
       await release();
       throw error;
@@ -627,8 +653,20 @@ export function withFlowContract<TInput, TResult>(
     context: ServerActionContext | undefined,
     callState: { replayed: boolean },
   ): Promise<TResult | ActionFailure<TInput>> {
+    let ctx = undefined as TCtx;
+
+    if (resolveCtx) {
+      const resolved = await resolveCtx(context);
+
+      if (isActionFailure(resolved)) {
+        return fail(span, resolved);
+      }
+
+      ctx = resolved as TCtx;
+    }
+
     if (rateLimit) {
-      const key = `mutaflow:rate:${name}:${await rateLimit.key(input, context)}`;
+      const key = `mutaflow:rate:${name}:${await rateLimit.key(input, context, ctx)}`;
       const verdict = await rateLimit.limiter.hit(key, rateLimit.limit, rateLimit.windowMs);
 
       if (!verdict.allowed) {
@@ -646,10 +684,10 @@ export function withFlowContract<TInput, TResult>(
     const mutationId = options.idempotency ? readMutationId(context) : undefined;
 
     if (options.idempotency && mutationId) {
-      return executeOnce(span, input, mutationId, options.idempotency, context, callState);
+      return executeOnce(span, input, mutationId, options.idempotency, context, ctx, callState);
     }
 
-    return (await execute(span, input, context)).value;
+    return (await execute(span, input, context, ctx)).value;
   }
 
   return function flowContractAction(input: TInput, context?: ServerActionContext): Promise<TResult | ActionFailure<TInput>> {
@@ -709,28 +747,35 @@ export function withFlowContract<TInput, TResult>(
  * );
  * ```
  */
-export function createMutationAction<TInput, TResult>(
+export function createMutationAction<TInput, TResult, TCtx = undefined>(
   mutation: Mutation<TInput, TResult>,
-  /** Gets the validated input, and the context of the call: its `mutationId`, e.g. for a saga. */
-  handler: (input: TInput, context: ServerActionContext | undefined) => Promise<TResult | ActionFailure<any>>,
+  /**
+   * Gets the validated input, the context of the call (its `mutationId`, e.g.
+   * for a saga), and what `ctx` resolved, e.g. the user.
+   */
+  handler: (input: TInput, context: ServerActionContext | undefined, ctx: TCtx) => Promise<TResult | ActionFailure<any>>,
   bindings: NextCacheBindings,
-  options: FlowContractActionOptions<TInput> = {},
+  options: FlowContractActionOptions<TInput, TCtx> = {},
 ): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>> {
   const schema = mutation.input;
   const { precondition, authorize, ...contractOptions } = options;
   const expected = precondition?.expected ?? mutation.version?.read;
-  // Checked on the validated input, right before the handler.
-  const callHandler = (input: TInput, context: ServerActionContext | undefined) =>
-    context === undefined ? (handler as (input: TInput) => ReturnType<typeof handler>)(input) : handler(input, context);
+  // Without `ctx`, the context is passed only when the call has one.
+  const callHandler = (input: TInput, context: ServerActionContext | undefined, ctx: TCtx) =>
+    options.ctx
+      ? handler(input, context, ctx)
+      : context === undefined
+        ? (handler as (input: TInput) => ReturnType<typeof handler>)(input)
+        : (handler as (input: TInput, context: ServerActionContext) => ReturnType<typeof handler>)(input, context);
   // On the validated input: authorize, then precondition, then the handler.
-  const guardedHandler = async (input: TInput, context: ServerActionContext | undefined) =>
-    (authorize ? await checkAuthorization(authorize, input, context) : undefined) ??
-    (precondition ? await checkPrecondition({ ...precondition, ...(expected ? { expected } : {}) }, input) : undefined) ??
-    callHandler(input, context);
+  const guardedHandler = async (input: TInput, context: ServerActionContext | undefined, ctx: TCtx) =>
+    (authorize ? await checkAuthorization(authorize, input, context, ctx) : undefined) ??
+    (precondition ? await checkPrecondition({ ...precondition, ...(expected ? { expected } : {}) }, input, ctx) : undefined) ??
+    callHandler(input, context, ctx);
 
-  async function validated(input: TInput, context: ServerActionContext | undefined): Promise<TResult | ActionFailure<any>> {
+  async function validated(input: TInput, context: ServerActionContext | undefined, ctx: TCtx): Promise<TResult | ActionFailure<any>> {
     if (!schema) {
-      return guardedHandler(input, context);
+      return guardedHandler(input, context, ctx);
     }
 
     const result = await schema["~standard"].validate(input);
@@ -746,7 +791,7 @@ export function createMutationAction<TInput, TResult>(
       });
     }
 
-    return guardedHandler(result.value, context);
+    return guardedHandler(result.value, context, ctx);
   }
 
   return withFlowContract(mutation.contract, validated, bindings, { name: mutation.name, ...contractOptions });

@@ -307,3 +307,98 @@ test("a cache that fails after the handler ran is logged, and the caller gets th
     console.error = original;
   }
 });
+
+test("ctx is resolved once per call and passed to every check and the handler", async () => {
+  const resolved = [];
+  const seen = [];
+  const store = createMemoryIdempotencyStore();
+  const users = { "s-ann": { id: "ann", admin: false }, "s-bob": { id: "bob", admin: true } };
+  const action = createMutationAction(
+    deleteTodo,
+    async (input, call, ctx) => {
+      seen.push(["handler", ctx.user.id, call?.mutationId]);
+      return { deletedBy: ctx.user.id, id: input.id };
+    },
+    {},
+    {
+      ctx: (call) => {
+        resolved.push(call?.session);
+        const user = users[call?.session];
+        return user ? { user } : actionFailure({ code: "unauthorized", message: "Sign in first." });
+      },
+      rateLimit: {
+        limiter: createMemoryRateLimiter(),
+        limit: 10,
+        windowMs: 60_000,
+        key: (_input, _call, ctx) => (seen.push(["rate", ctx.user.id]), ctx.user.id),
+      },
+      idempotency: { store, scope: (_input, ctx) => (seen.push(["scope", ctx.user.id]), ctx.user.id) },
+      authorize: (input, _call, ctx) => (seen.push(["authorize", ctx.user.id]), ctx.user.admin || input.id !== "shared"),
+      precondition: {
+        required: false,
+        expected: () => 1,
+        current: (_input, ctx) => (seen.push(["current", ctx.user.id]), { version: 1 }),
+      },
+    },
+  );
+
+  assert.deepEqual(await action({ id: " t1 " }, { mutationId: "m-1", session: "s-ann" }), { deletedBy: "ann", id: "t1" });
+  assert.deepEqual(resolved, ["s-ann"], "once per call");
+  assert.deepEqual(seen, [
+    ["rate", "ann"],
+    ["scope", "ann"],
+    ["authorize", "ann"],
+    ["current", "ann"],
+    ["handler", "ann", "m-1"],
+  ]);
+
+  // The scope keeps users apart: bob's call with the same mutation id runs.
+  assert.deepEqual(await action({ id: "t1" }, { mutationId: "m-1", session: "s-bob" }), { deletedBy: "bob", id: "t1" });
+  assert.equal((await action({ id: "shared" }, { session: "s-ann" })).code, "forbidden");
+
+  // A failure from ctx ends the call before anything else runs.
+  seen.length = 0;
+  const failure = await action({ id: "t1" }, { mutationId: "m-2" });
+  assert.equal(failure.code, "unauthorized");
+  assert.deepEqual(seen, []);
+});
+
+test("without ctx the handler and the plain action keep their arguments", async () => {
+  const calls = [];
+  const plain = withFlowContract({}, async (...args) => (calls.push(args.length), "ok"), {});
+  await plain({ id: "a" });
+  await plain({ id: "a" }, { mutationId: "m" });
+  const withCtx = withFlowContract({}, async (...args) => (calls.push(args.length), args[2].tenant), {}, { ctx: () => ({ tenant: "t" }) });
+  assert.equal(await withCtx({ id: "a" }), "t");
+  assert.deepEqual(calls, [1, 2, 3]);
+});
+
+test("over HTTP, ctx gets the request; unauthorized is 401", async () => {
+  const handler = createMutationHandler(
+    deleteTodo,
+    async (input, context, ctx) => ({ id: input.id, by: ctx.user, mutationId: context.mutationId }),
+    {
+      ctx: (request, context) => {
+        const user = request.headers.get("authorization")?.replace(/^Bearer /, "");
+        assert.equal(typeof context, "object");
+        return user ? { user } : actionFailure({ code: "unauthorized" });
+      },
+    },
+  );
+  const post = (headers) =>
+    handler(
+      new Request("http://app.test/x", {
+        method: "POST",
+        headers: { "content-type": "application/json", ...headers },
+        body: JSON.stringify({ input: { id: "t1" } }),
+      }),
+    );
+
+  const signedIn = await post({ authorization: "Bearer ann", "x-mutaflow-mutation-id": "m-9" });
+  assert.equal(signedIn.status, 200);
+  assert.deepEqual(await signedIn.json(), { ok: true, result: { id: "t1", by: "ann", mutationId: "m-9" } });
+
+  const anonymous = await post({});
+  assert.equal(anonymous.status, 401);
+  assert.equal((await anonymous.json()).failure.code, "unauthorized");
+});

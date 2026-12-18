@@ -710,7 +710,8 @@ type BatchActionOptions = {
     maxItems?: number;
     onError?: (error: unknown, name: string) => void | Promise<void>;
 };
-type FlowContractActionOptions<TInput = any> = ApplyFlowContractOptions & {
+type FlowContractActionOptions<TInput = any, TCtx = undefined> = ApplyFlowContractOptions & {
+    ctx?: ServerContextResolver<TCtx>;
     onApplied?: (summary: NextServerExecutionSummary) => void | Promise<void>;
     tracer?: OtelTracerLike;
     continueTrace?: {
@@ -718,10 +719,10 @@ type FlowContractActionOptions<TInput = any> = ApplyFlowContractOptions & {
         context: OtelContextApiLike;
     };
     name?: string;
-    idempotency?: IdempotencyOptions<TInput>;
-    precondition?: MutationPrecondition<TInput>;
-    authorize?: (input: TInput, context: ServerActionContext | undefined) => boolean | ActionFailure<any> | Promise<boolean | ActionFailure<any>>;
-    rateLimit?: MutationRateLimit<TInput>;
+    idempotency?: IdempotencyOptions<TInput, TCtx>;
+    precondition?: MutationPrecondition<TInput, TCtx>;
+    authorize?: (input: TInput, context: ServerActionContext | undefined, ctx: TCtx) => boolean | ActionFailure<any> | Promise<boolean | ActionFailure<any>>;
+    rateLimit?: MutationRateLimit<TInput, TCtx>;
     audit?: {
         write: (entry: AuditEntry) => void | Promise<void>;
         input?: (input: TInput) => unknown;
@@ -732,10 +733,10 @@ type FlowContractActionOptions<TInput = any> = ApplyFlowContractOptions & {
         mutationId?: string;
     }) => void | Promise<void>;
 };
-type IdempotencyOptions<TInput = unknown> = {
+type IdempotencyOptions<TInput = unknown, TCtx = undefined> = {
     store: IdempotencyStore;
     ttlMs?: number;
-    scope?: (input: TInput) => string | Promise<string>;
+    scope?: (input: TInput, ctx: TCtx) => string | Promise<string>;
     waitMs?: number;
     pendingTtlMs?: number;
 };
@@ -755,9 +756,9 @@ type IdempotencyStore = {
     }>, ttlMs: number): Promise<void>;
     release(key: string): Promise<void>;
 };
-type MutationPrecondition<TInput> = {
+type MutationPrecondition<TInput, TCtx = undefined> = {
     expected?: (input: TInput) => MutationVersion | undefined;
-    current: (input: TInput) => {
+    current: (input: TInput, ctx: TCtx) => {
         version: MutationVersion;
         value?: unknown;
     } | undefined | Promise<{
@@ -766,11 +767,11 @@ type MutationPrecondition<TInput> = {
     } | undefined>;
     required?: boolean;
 };
-type MutationRateLimit<TInput> = {
+type MutationRateLimit<TInput, TCtx = undefined> = {
     limiter: RateLimiter;
     limit: number;
     windowMs: number;
-    key: (input: TInput, context: ServerActionContext | undefined) => string | Promise<string>;
+    key: (input: TInput, context: ServerActionContext | undefined, ctx: TCtx) => string | Promise<string>;
 };
 type NextCacheBindings = {
     revalidateTag?: (tag: string, profile: NextRevalidateTagProfile) => void | Promise<void>;
@@ -797,10 +798,11 @@ type RateLimitResult = {
 type RateLimiter = {
     hit(key: string, limit: number, windowMs: number): RateLimitResult | Promise<RateLimitResult>;
 };
+type ServerContextResolver<TCtx> = (context: ServerActionContext | undefined) => TCtx | ActionFailure<any> | Promise<TCtx | ActionFailure<any>>;
 function applyFlowContract<TInput, TResult>(contract: FlowContract<TInput, TResult>, input: TInput, result: TResult, bindings: NextCacheBindings, options?: ApplyFlowContractOptions): Promise<NextServerExecutionSummary>;
 function applyNextInvalidations(invalidations: InvalidateEntry[], bindings: NextCacheBindings, options?: ApplyInvalidationsOptions): Promise<NextServerExecutionSummary>;
 function applyNextServerConsistency(preset: ConsistencyPreset, bindings: NextCacheBindings, options?: Omit<ApplyInvalidationsOptions, "strategy" | "readYourOwnWrites">): Promise<NextServerExecutionSummary>;
-function checkPrecondition<TInput>(precondition: MutationPrecondition<TInput>, input: TInput): Promise<ActionFailure<TInput> | undefined>;
+function checkPrecondition<TInput, TCtx = undefined>(precondition: MutationPrecondition<TInput, TCtx>, input: TInput, ctx?: TCtx): Promise<ActionFailure<TInput> | undefined>;
 function createBatchAction(actions: Record<string, (input: any, context?: ServerActionContext) => Promise<unknown>>, options?: BatchActionOptions): BatchAction;
 function createMemoryIdempotencyStore(options?: {
     now?: () => number;
@@ -812,8 +814,8 @@ function createMemoryRateLimiter(options?: {
 }): RateLimiter & {
     reset(): void;
 };
-function createMutationAction<TInput, TResult>(mutation: Mutation<TInput, TResult>, handler: (input: TInput, context: ServerActionContext | undefined) => Promise<TResult | ActionFailure<any>>, bindings: NextCacheBindings, options?: FlowContractActionOptions<TInput>): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>>;
-function withFlowContract<TInput, TResult>(contract: FlowContract<TInput, TResult>, action: (input: TInput, context: ServerActionContext | undefined) => Promise<TResult | ActionFailure<any>>, bindings: NextCacheBindings, options?: FlowContractActionOptions<TInput>): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>>;
+function createMutationAction<TInput, TResult, TCtx = undefined>(mutation: Mutation<TInput, TResult>, handler: (input: TInput, context: ServerActionContext | undefined, ctx: TCtx) => Promise<TResult | ActionFailure<any>>, bindings: NextCacheBindings, options?: FlowContractActionOptions<TInput, TCtx>): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>>;
+function withFlowContract<TInput, TResult, TCtx = undefined>(contract: FlowContract<TInput, TResult>, action: (input: TInput, context: ServerActionContext | undefined, ctx: TCtx) => Promise<TResult | ActionFailure<any>>, bindings: NextCacheBindings, options?: FlowContractActionOptions<TInput, TCtx>): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>>;
 ```
 
 ## mutaflow/next-safe-action
@@ -1118,7 +1120,8 @@ type MutationHandlerArgument = Request | {
     request: Request;
 };
 type MutationHandlerContext = Partial<Pick<ServerActionContext, "mutationId" | "traceparent">>;
-type MutationHandlerOptions<TInput> = FlowContractActionOptions<TInput> & {
+type MutationHandlerOptions<TInput, TCtx = undefined> = Omit<FlowContractActionOptions<TInput, TCtx>, "ctx"> & {
+    ctx?: (request: Request, context: MutationHandlerContext) => TCtx | ActionFailure<any> | Promise<TCtx | ActionFailure<any>>;
     cache?: NextCacheBindings;
     onError?: (error: unknown, request: Request) => void | Promise<void>;
 };
@@ -1134,7 +1137,7 @@ type MutationResponseBody<TResult> = {
     failure: ActionFailure<any>;
 };
 function createHttpAction<TInput, TResult>(url: string | URL, options?: HttpActionOptions): (input: TInput, context?: Partial<FlowActionContext>) => Promise<TResult | ActionFailure<TInput>>;
-function createMutationHandler<TInput, TResult>(mutation: Mutation<TInput, TResult>, handler: (input: TInput, context: MutationHandlerContext) => Promise<TResult | ActionFailure<any>>, options?: MutationHandlerOptions<TInput>): (argument: MutationHandlerArgument) => Promise<Response>;
+function createMutationHandler<TInput, TResult, TCtx = undefined>(mutation: Mutation<TInput, TResult>, handler: (input: TInput, context: MutationHandlerContext, ctx: TCtx) => Promise<TResult | ActionFailure<any>>, options?: MutationHandlerOptions<TInput, TCtx>): (argument: MutationHandlerArgument) => Promise<Response>;
 ```
 
 ## mutaflow/saga (experimental)
