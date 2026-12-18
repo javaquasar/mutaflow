@@ -2,7 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 1.0.0-rc.6
+
+The seventh release candidate of 1.0, under the `next` dist-tag: `npm install mutaflow@next`. It adds failure codes declared with the mutation and typed on both sides, `actor` in audit entries, and recipes for react-hook-form and TanStack Form. The changes are additive. All four packages are released at 1.0.0-rc.6; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0-rc.6`.
 
 ### Added
 
