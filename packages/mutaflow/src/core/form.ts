@@ -59,6 +59,22 @@ export function formDataToObject(formData: FormData): Record<string, FormDataEnt
   return output;
 }
 
+/**
+ * The text values of a submission, first value per field, to put back in the
+ * form after React resets it. Files and React's `$ACTION_*` fields are left out.
+ */
+export function formTextValues(formData: FormData): Record<string, string> {
+  const values: Record<string, string> = {};
+
+  for (const [key, value] of formData.entries()) {
+    if (typeof value === "string" && !key.startsWith("$ACTION_") && !Object.prototype.hasOwnProperty.call(values, key)) {
+      setField(values, key, value);
+    }
+  }
+
+  return values;
+}
+
 /*
  * Structural subset of Standard Schema v1 (https://standardschema.dev),
  * implemented by zod, valibot, arktype and others. No dependency needed.

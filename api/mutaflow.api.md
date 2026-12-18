@@ -473,6 +473,8 @@ type UseFlowFormOptions<TInput, TState, TMeta extends FlowMeta = FlowMeta> = Use
         };
         formErrors?: string[];
     } | undefined;
+    formAction?: (state: FlowFormState<TInput, any>, formData: FormData) => Promise<FlowFormState<TInput, any>>;
+    permalink?: string;
 };
 type UseFlowFormResult<TInput, TResult, TState, TMeta extends FlowMeta = FlowMeta> = UseFlowResult<TInput, TResult, TMeta> & {
     action: (formData: FormData) => void;
@@ -733,6 +735,7 @@ type FlowContractActionOptions<TInput = any, TCtx = undefined> = ApplyFlowContra
         mutationId?: string;
     }) => void | Promise<void>;
 };
+type FormAction<TInput, TResult> = (state: FlowFormState<TInput, TResult>, formData: FormData) => Promise<FlowFormState<TInput, TResult>>;
 type IdempotencyOptions<TInput = unknown, TCtx = undefined> = {
     store: IdempotencyStore;
     ttlMs?: number;
@@ -804,6 +807,7 @@ function applyNextInvalidations(invalidations: InvalidateEntry[], bindings: Next
 function applyNextServerConsistency(preset: ConsistencyPreset, bindings: NextCacheBindings, options?: Omit<ApplyInvalidationsOptions, "strategy" | "readYourOwnWrites">): Promise<NextServerExecutionSummary>;
 function checkPrecondition<TInput, TCtx = undefined>(precondition: MutationPrecondition<TInput, TCtx>, input: TInput, ctx?: TCtx): Promise<ActionFailure<TInput> | undefined>;
 function createBatchAction(actions: Record<string, (input: any, context?: ServerActionContext) => Promise<unknown>>, options?: BatchActionOptions): BatchAction;
+function createFormAction<TInput, TResult>(mutation: Pick<Mutation<TInput, TResult>, "parse">, action: (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<any>>): FormAction<TInput, TResult>;
 function createMemoryIdempotencyStore(options?: {
     now?: () => number;
 }): IdempotencyStore & {

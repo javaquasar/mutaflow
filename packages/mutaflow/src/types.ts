@@ -645,6 +645,18 @@ export type UseFlowFormOptions<TInput, TState, TMeta extends FlowMeta = FlowMeta
    * next-safe-action validation errors are mapped; return `undefined` to fall back to that.
    */
   mapError?(error: unknown): { fieldErrors?: { [field: string]: string[] | undefined }; formErrors?: string[] } | undefined;
+  /**
+   * The form's server action from `createFormAction` (mutaflow/next/server),
+   * so the form works before JavaScript has loaded: until the page is hydrated,
+   * `action` posts the form to it and the page comes back with its result in
+   * `formState`. After that, submissions run the flow as usual.
+   */
+  formAction?: (state: FlowFormState<TInput, any>, formData: FormData) => Promise<FlowFormState<TInput, any>>;
+  /**
+   * With `formAction`: the URL of the page the form is on, for a submission
+   * before hydration that lands on another page (React `useActionState` permalink).
+   */
+  permalink?: string;
 };
 
 export type UseFlowFormResult<TInput, TResult, TState, TMeta extends FlowMeta = FlowMeta> = UseFlowResult<TInput, TResult, TMeta> & {

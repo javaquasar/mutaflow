@@ -240,7 +240,7 @@ function NewTodo({ todos }: { todos: Todo[] }) {
 - React resets the form after every submission. `values` holds the submitted text until the next success, so `defaultValue={form.values.title}` keeps what the user typed when it fails.
 - With `state`, optimistic updates work like `useOptimisticFlow`. The result also has everything `useFlow` returns (`stage`, `cancel`, `error` and so on), and `formState.status` is `idle`, `invalid`, `success`, `error` or `cancelled`.
 
-The flow runs on the client, so the form needs JavaScript. Submissions run one after another, like any `useActionState` action.
+Submissions run one after another, like any `useActionState` action. The flow runs on the client, so by itself the form needs JavaScript. With `formAction` from `createFormAction` (mutaflow/next/server), it does not: until the page is hydrated, the form posts to that Server Action, which reads the form with the mutation's schema and calls the mutation's server action, and the page comes back with the result in `formState`. After hydration, submissions run the flow.
 
 ## Expected Failures From Server Actions
 

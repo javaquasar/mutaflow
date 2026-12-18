@@ -189,3 +189,28 @@ test("a delete that is not undone reaches the server when the window ends", asyn
   await page.reload();
   await expect(page.getByRole("listitem").filter({ hasText: title })).toHaveCount(0);
 });
+
+test.describe("before JavaScript has loaded", () => {
+  test.use({ javaScriptEnabled: false });
+
+  test("the form posts to the server: an empty title comes back as a field error, then a todo is created", async ({ page }) => {
+    const title = uniqueTitle("No JS");
+    await page.goto("/");
+
+    const input = page.getByPlaceholder("Create a todo through a real server action");
+    await input.fill("   ");
+    await page.getByRole("button", { name: "Create todo" }).click();
+    await expect(fieldError(page)).toHaveText("Title is required");
+
+    await input.fill(title);
+    await page.getByRole("button", { name: "Create todo" }).click();
+    await expect(page.getByRole("listitem").filter({ hasText: title })).toHaveCount(1);
+    await expect(fieldError(page)).toHaveCount(0);
+
+    // A duplicate is refused by the same server check as with JavaScript, and the text is kept.
+    await input.fill(title);
+    await page.getByRole("button", { name: "Create todo" }).click();
+    await expect(fieldError(page)).toHaveText(`"${title}" already exists`);
+    await expect(input).toHaveValue(title);
+  });
+});

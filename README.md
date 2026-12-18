@@ -160,7 +160,7 @@ export function Posts({ posts }: { posts: Post[] }) {
 - optimistic UI on top of Server Component data through React `useOptimistic`, with no client store to hydrate
 - flow contracts: cache invalidations declared once and applied by the server action via `withFlowContract`
 - optimistic resources with rollback and reconcile, typed through `defineResource<T>(key)`
-- typed forms: `useFlowForm` on top of `useActionState`, with Standard Schema parsing and field errors from the client and from next-safe-action
+- typed forms: `useFlowForm` on top of `useActionState`, with Standard Schema parsing and field errors from the client and from next-safe-action, and `createFormAction` so the form works before JavaScript has loaded
 - a failure protocol for Server Actions: return `actionFailure(...)` so field errors and messages survive production builds, where Next.js hides thrown error messages
 - concurrency per mutation key: queue runs, drop double submits, or keep only the latest (autosave)
 - lifecycle hooks and middleware

@@ -9,6 +9,8 @@ export {
   createMutationAction,
   withFlowContract,
 } from "./server/index.js";
+export { createFormAction } from "./server/form.js";
+export type { FormAction } from "./server/form.js";
 export type {
   ApplyFlowContractOptions,
   ApplyInvalidationsOptions,
