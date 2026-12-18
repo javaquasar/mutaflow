@@ -28,7 +28,8 @@ For idempotent retries, guards and one definition per mutation:
 |---|---|
 | `actionClient.inputSchema(schema)` | `defineMutation({ name, input: schema })` |
 | `.action(async ({ parsedInput }) => ...)` | the handler of `createMutationAction(mutation, handler, cache)` |
-| `.use(authMiddleware)` that puts the user in `ctx` | `ctx: async () => ({ user })`: typed, passed to the checks and the handler; return an `actionFailure` to stop |
+| `createSafeActionClient({ ... })` shared by the actions | `createActionClient({ cache, audit, ... })`, then `client.mutation(mutation, handler)` |
+| `.use(authMiddleware)` that puts the user in `ctx` | `client.extend({ ctx: async () => ({ user }) })`, or `ctx` on one action: typed, passed to the checks and the handler; return an `actionFailure` to stop |
 | a check that the user may do this | `authorize: (input, call, ctx) => ...` |
 | rate-limit middleware | `rateLimit: { limiter, limit, windowMs, key }` |
 | `returnValidationErrors(...)` | `return actionFailure({ fieldErrors })` |

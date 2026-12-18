@@ -694,6 +694,19 @@ const tags: BuilderProxy;
 ## mutaflow/next/server
 
 ```ts
+type ActionClient<TCtx> = {
+    mutation<TInput, TResult, TCode extends string = string>(mutation: Mutation<TInput, TResult, TCode>, handler: (input: TInput, context: ServerActionContext | undefined, ctx: TCtx) => Promise<TResult | ActionFailure<any, DeclaredCode<TCode> | MutaflowFailureCode>>, options?: ActionClientMutationOptions<TInput, TCtx>): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput, TCode | MutaflowFailureCode>>;
+    extend<TNext extends ContextOf<TCtx> = ContextOf<TCtx>>(options: ActionClientOptions<TNext> & {
+        ctx?: (ctx: TCtx, context: ServerActionContext | undefined) => TNext | ActionFailure<any> | Promise<TNext | ActionFailure<any>>;
+    }): ActionClient<TNext>;
+};
+type ActionClientMutationOptions<TInput, TCtx> = Omit<FlowContractActionOptions<TInput, TCtx>, "ctx">;
+type ActionClientOptions<TCtx> = Omit<FlowContractActionOptions<unknown, TCtx>, "ctx" | "name" | "precondition" | "authorize" | "rateLimit" | "idempotency"> & {
+    cache?: NextCacheBindings;
+    authorize?: (input: unknown, context: ServerActionContext | undefined, ctx: TCtx) => boolean | ActionFailure<any> | Promise<boolean | ActionFailure<any>>;
+    rateLimit?: MutationRateLimit<unknown, TCtx>;
+    idempotency?: IdempotencyOptions<unknown, TCtx>;
+};
 type ApplyFlowContractOptions = {
     pathType?: NextPathType;
     revalidateProfile?: NextRevalidateTagProfile;
@@ -814,6 +827,9 @@ function applyFlowContract<TInput, TResult>(contract: FlowContract<TInput, TResu
 function applyNextInvalidations(invalidations: InvalidateEntry[], bindings: NextCacheBindings, options?: ApplyInvalidationsOptions): Promise<NextServerExecutionSummary>;
 function applyNextServerConsistency(preset: ConsistencyPreset, bindings: NextCacheBindings, options?: Omit<ApplyInvalidationsOptions, "strategy" | "readYourOwnWrites">): Promise<NextServerExecutionSummary>;
 function checkPrecondition<TInput, TCtx = undefined>(precondition: MutationPrecondition<TInput, TCtx>, input: TInput, ctx?: TCtx): Promise<ActionFailure<TInput> | undefined>;
+function createActionClient<TCtx = undefined>(options?: ActionClientOptions<TCtx> & {
+    ctx?: ServerContextResolver<TCtx>;
+}): ActionClient<TCtx>;
 function createBatchAction(actions: Record<string, (input: any, context?: ServerActionContext) => Promise<unknown>>, options?: BatchActionOptions): BatchAction;
 function createFormAction<TInput, TResult>(mutation: Pick<Mutation<TInput, TResult>, "parse">, action: (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<any>>): FormAction<TInput, TResult>;
 function createMemoryIdempotencyStore(options?: {
