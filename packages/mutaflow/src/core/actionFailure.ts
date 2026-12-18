@@ -28,10 +28,37 @@ export type MutationConflict<TCurrent = unknown> = {
   current?: TCurrent;
 };
 
-export type ActionFailure<TInput = unknown> = {
+/**
+ * The codes mutaflow itself fails a call with: the server checks of
+ * `createMutationAction` and `createMutationHandler` (`invalid_input`,
+ * `forbidden`, `rate_limited`, `conflict`, `precondition_required`,
+ * `idempotency_key_reused`, `mutation_in_progress`), the HTTP layer
+ * (`invalid_request`, `method_not_allowed`), batches (`unknown_action`) and
+ * sagas (`saga_failed`). `unauthorized` is the code to refuse a caller with,
+ * e.g. from `ctx`; over HTTP it is a 401.
+ */
+export type MutaflowFailureCode =
+  | "invalid_input"
+  | "unauthorized"
+  | "forbidden"
+  | "rate_limited"
+  | "conflict"
+  | "precondition_required"
+  | "idempotency_key_reused"
+  | "mutation_in_progress"
+  | "invalid_request"
+  | "method_not_allowed"
+  | "unknown_action"
+  | "saga_failed";
+
+/**
+ * `TCode` is the union of codes the failure can have. It is `string` unless a
+ * mutation declares its codes: `defineMutation<Input, Result, "not_found" | "taken">(...)`.
+ */
+export type ActionFailure<TInput = unknown, TCode extends string = string> = {
   kind: typeof ACTION_FAILURE_KIND;
   message: string;
-  code?: string;
+  code?: TCode;
   fieldErrors: { [K in FormFieldName<TInput>]?: string[] };
   formErrors: string[];
   /** Set by `conflictFailure`: what the record looks like now. */
@@ -40,11 +67,11 @@ export type ActionFailure<TInput = unknown> = {
   retryAfterMs?: number;
 };
 
-export type ActionFailureInit<TInput = unknown> = {
+export type ActionFailureInit<TInput = unknown, TCode extends string = string> = {
   /** Defaults to the first form error, the first field error, or "Action failed". */
   message?: string;
   /** A machine-readable reason, e.g. "conflict" or "not_found". */
-  code?: string;
+  code?: TCode;
   fieldErrors?: { [K in FormFieldName<TInput>]?: string[] };
   formErrors?: string[];
   conflict?: MutationConflict;
@@ -54,7 +81,7 @@ export type ActionFailureInit<TInput = unknown> = {
 /** The success part of an action result. */
 export type ActionResult<T> = Exclude<T, ActionFailure<any>>;
 
-function firstMessage(init: ActionFailureInit<any>): string {
+function firstMessage(init: ActionFailureInit<any, string>): string {
   if (init.message) {
     return init.message;
   }
@@ -72,12 +99,12 @@ function firstMessage(init: ActionFailureInit<any>): string {
   return "Action failed";
 }
 
-function normalize<TInput>(init: ActionFailureInit<TInput>): ActionFailure<TInput> {
+function normalize<TInput, TCode extends string>(init: ActionFailureInit<TInput, TCode>): ActionFailure<TInput, TCode> {
   return {
     kind: ACTION_FAILURE_KIND,
     message: firstMessage(init),
     ...(init.code !== undefined ? { code: init.code } : {}),
-    fieldErrors: { ...(init.fieldErrors ?? {}) } as ActionFailure<TInput>["fieldErrors"],
+    fieldErrors: { ...(init.fieldErrors ?? {}) } as ActionFailure<TInput, TCode>["fieldErrors"],
     formErrors: [...(init.formErrors ?? [])],
     ...(init.conflict ? { conflict: { ...init.conflict } } : {}),
     ...(init.retryAfterMs !== undefined ? { retryAfterMs: init.retryAfterMs } : {}),
@@ -93,7 +120,9 @@ function normalize<TInput>(init: ActionFailureInit<TInput>): ActionFailure<TInpu
  * }
  * ```
  */
-export function actionFailure<TInput = unknown>(init: ActionFailureInit<TInput> = {}): ActionFailure<TInput> {
+export function actionFailure<TInput = unknown, TCode extends string = string>(
+  init: ActionFailureInit<TInput, TCode> = {},
+): ActionFailure<TInput, TCode> {
   return normalize(init);
 }
 
@@ -116,7 +145,7 @@ export function actionFailure<TInput = unknown>(init: ActionFailureInit<TInput> 
 export function conflictFailure<TInput = unknown, TCurrent = unknown>(
   conflict: MutationConflict<TCurrent>,
   init: Omit<ActionFailureInit<TInput>, "conflict" | "code"> = {},
-): ActionFailure<TInput> {
+): ActionFailure<TInput, "conflict"> {
   return normalize({
     message: conflict.currentVersion === null ? "This record no longer exists." : "This record was changed by someone else.",
     ...init,
@@ -134,16 +163,16 @@ export function isActionFailure(value: unknown): value is ActionFailure<any> {
  * `withActionFailures` or `withFlowContract`; on the client, `runFlow` reports
  * returned failures as this error. It is not retried.
  */
-export class FlowActionError<TInput = unknown> extends Error {
-  readonly code?: string;
-  readonly fieldErrors: ActionFailure<TInput>["fieldErrors"];
+export class FlowActionError<TInput = unknown, TCode extends string = string> extends Error {
+  readonly code?: TCode;
+  readonly fieldErrors: ActionFailure<TInput, TCode>["fieldErrors"];
   readonly formErrors: string[];
   /** Set when the server reported a conflict (`conflictFailure`). */
   readonly conflict?: MutationConflict;
   /** Set for a failure that passes with time, e.g. a rate limit. */
   readonly retryAfterMs?: number;
 
-  constructor(init: ActionFailureInit<TInput> = {}) {
+  constructor(init: ActionFailureInit<TInput, TCode> = {}) {
     const failure = normalize(init);
     super(failure.message);
     this.name = "FlowActionError";
@@ -160,7 +189,7 @@ export class FlowActionError<TInput = unknown> extends Error {
     }
   }
 
-  toFailure(): ActionFailure<TInput> {
+  toFailure(): ActionFailure<TInput, TCode> {
     return normalize({
       message: this.message,
       code: this.code,
@@ -184,7 +213,31 @@ export function getConflict<TCurrent = unknown>(error: unknown): MutationConflic
   return error instanceof FlowActionError && error.conflict ? (error.conflict as MutationConflict<TCurrent>) : undefined;
 }
 
-export function isFlowActionError(error: unknown): error is FlowActionError<any> {
+/**
+ * Something that declares the failures of a mutation: a `defineMutation` mutation.
+ * Only its type is read.
+ */
+export type FailureSource<TInput, TCode extends string> = { readonly "~failure"?: ActionFailure<TInput, TCode> };
+
+/**
+ * Whether `error` is an expected failure from the server. Pass the mutation to
+ * type `error.code` with its declared codes and mutaflow's own:
+ *
+ * ```ts
+ * if (isFlowActionError(error, createTodo)) {
+ *   switch (error.code) {
+ *     case "taken": ...      // declared: defineMutation<Input, Todo, "taken">
+ *     case "rate_limited": ... // mutaflow's own (MutaflowFailureCode)
+ *   }
+ * }
+ * ```
+ */
+export function isFlowActionError(error: unknown): error is FlowActionError<any>;
+export function isFlowActionError<TInput, TCode extends string>(
+  error: unknown,
+  mutation: FailureSource<TInput, TCode>,
+): error is FlowActionError<TInput, TCode | MutaflowFailureCode>;
+export function isFlowActionError(error: unknown, _mutation?: unknown): boolean {
   return error instanceof FlowActionError;
 }
 

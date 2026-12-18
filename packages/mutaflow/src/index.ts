@@ -7,7 +7,15 @@ export {
   isFlowActionError,
   withActionFailures,
 } from "./core/actionFailure.js";
-export type { ActionFailure, ActionFailureInit, ActionResult, MutationConflict, MutationVersion } from "./core/actionFailure.js";
+export type {
+  ActionFailure,
+  ActionFailureInit,
+  ActionResult,
+  FailureSource,
+  MutaflowFailureCode,
+  MutationConflict,
+  MutationVersion,
+} from "./core/actionFailure.js";
 export { isMutationSkippedError, MutationSkippedError } from "./core/concurrency.js";
 export {
   getMutationState,

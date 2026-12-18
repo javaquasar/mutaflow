@@ -30,7 +30,10 @@ export const todoInvalidation = createInvalidationRegistry({
   })),
 });
 
-export const createTodo = defineMutation<CreateTodoInput, CreatedTodo>({
+// The third type argument lists the failure codes the server action may return
+// besides mutaflow's own: the handler cannot return another, and
+// isFlowActionError(error, createTodo) types error.code on the client.
+export const createTodo = defineMutation<CreateTodoInput, CreatedTodo, "title_taken">({
   // A stable name for events, devtools and monitoring. Function names can be
   // minified in production builds.
   name: "createTodoAction",
@@ -55,7 +58,7 @@ export type ToggledTodo = {
   done: boolean;
 };
 
-export const toggleTodo = defineMutation<ToggleTodoInput, ToggledTodo>({
+export const toggleTodo = defineMutation<ToggleTodoInput, ToggledTodo, "not_found">({
   name: "toggleTodoAction",
   input: toggleTodoInput,
   consistency: ({ result }) =>
@@ -70,7 +73,7 @@ export const deleteTodoInput = z.object({
 
 export type DeleteTodoInput = z.infer<typeof deleteTodoInput>;
 
-export const deleteTodo = defineMutation<DeleteTodoInput, { id: string }>({
+export const deleteTodo = defineMutation<DeleteTodoInput, { id: string }, "not_found">({
   name: "deleteTodoAction",
   input: deleteTodoInput,
   consistency: ({ result }) =>

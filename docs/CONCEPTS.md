@@ -263,6 +263,7 @@ export const createTodoAction = withFlowContract(createTodoContract, async (inpu
 - The flow result type excludes the failure, so `result` stays `Todo` in `reconcile`, `redirect` and `data`.
 - `useFlowForm` puts the failure in `fieldErrors` and `formErrors`. A failure with only a message becomes a form error.
 - The Sentry sink adds a breadcrumb for expected failures but does not create an issue for them, unless `captureError: true`.
+- A `defineMutation` mutation can declare its failure codes as the third type argument: `defineMutation<CreateTodoInput, Todo, "title_taken">`. Then `createMutationAction` accepts only those codes and mutaflow's own (`MutaflowFailureCode`) from the handler, and on the client `isFlowActionError(error, createTodo)` types `error.code` as that union, so a `switch` over it is checked. The codes are types only.
 
 Throw an ordinary error for anything unexpected. It still settles the run as an error and reaches Sentry.
 
