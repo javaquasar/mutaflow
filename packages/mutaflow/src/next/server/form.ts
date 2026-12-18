@@ -59,10 +59,7 @@ export function createFormAction<TInput, TResult>(
       input = await mutation.parse(formData);
     } catch (error) {
       if (isFlowFormValidationError(error)) {
-        return invalid(
-          actionFailure({ code: "invalid_input", fieldErrors: error.fieldErrors, formErrors: error.formErrors }),
-          values,
-        );
+        return invalid(actionFailure({ code: "invalid_input", fieldErrors: error.fieldErrors, formErrors: error.formErrors }), values);
       }
 
       throw error;

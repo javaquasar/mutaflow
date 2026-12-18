@@ -167,31 +167,28 @@ export function useFlowForm<TInput, TResult, TState = undefined, TMeta extends F
     };
   }
 
-  const [formState, action, actionPending] = useActionState<State, FormData>(
-    async (_previous, formData) => {
-      const values = formTextValues(formData);
-      let input: TInput;
+  const [formState, action, actionPending] = useActionState<State, FormData>(async (_previous, formData) => {
+    const values = formTextValues(formData);
+    let input: TInput;
 
-      try {
-        input = await parse(formData);
-      } catch (error) {
-        return failure(error, values);
+    try {
+      input = await parse(formData);
+    } catch (error) {
+      return failure(error, values);
+    }
+
+    try {
+      const result = await mutation.run(input);
+
+      if (result.status === "success") {
+        return { status: "success", result: result.data, fieldErrors: {}, formErrors: [], values: {} };
       }
 
-      try {
-        const result = await mutation.run(input);
-
-        if (result.status === "success") {
-          return { status: "success", result: result.data, fieldErrors: {}, formErrors: [], values: {} };
-        }
-
-        return failure(result.error, values, result.status === "cancelled");
-      } catch (error) {
-        return failure(error, values);
-      }
-    },
-    initialFormState as State,
-  );
+      return failure(result.error, values, result.status === "cancelled");
+    } catch (error) {
+      return failure(error, values);
+    }
+  }, initialFormState as State);
 
   // Before hydration the form posts to the server action, which React can
   // render as a plain HTML form (progressive enhancement).

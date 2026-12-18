@@ -11,7 +11,8 @@ const createTodo = defineMutation<CreateTodoInput, Todo>({ name: "createTodo" })
 
 const createTodoAction = createMutationAction(
   createTodo,
-  async (input) => (input.title ? { id: "1", title: input.title } : actionFailure<CreateTodoInput>({ fieldErrors: { title: ["Required"] } })),
+  async (input) =>
+    input.title ? { id: "1", title: input.title } : actionFailure<CreateTodoInput>({ fieldErrors: { title: ["Required"] } }),
   {},
 );
 
@@ -39,6 +40,8 @@ export function Form() {
   const result: Todo | undefined = form.formState.result;
   const errors: string[] | undefined = form.fieldErrors.title;
   // @ts-expect-error the form action of another mutation
-  useFlowForm(flow, { formAction: createFormAction(defineMutation<{ id: number }, Todo>({ name: "other" }), async () => ({ id: "1", title: "" })) });
+  useFlowForm(flow, {
+    formAction: createFormAction(defineMutation<{ id: number }, Todo>({ name: "other" }), async () => ({ id: "1", title: "" })),
+  });
   return { action: form.action, result, errors };
 }
