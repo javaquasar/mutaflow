@@ -1,7 +1,7 @@
-import { useActionState } from "react";
+import { useActionState, useMemo, useSyncExternalStore } from "react";
 
-import { isFlowActionError } from "../core/actionFailure.js";
-import { isFlowFormValidationError } from "../core/form.js";
+import { FlowActionError, isActionFailure, isFlowActionError } from "../core/actionFailure.js";
+import { formTextValues, isFlowFormValidationError } from "../core/form.js";
 import type {
   FlowDefinition,
   FlowFormState,
@@ -23,6 +23,13 @@ type MappedErrors = { fieldErrors?: { [field: string]: string[] | undefined }; f
 // Shown while a submission runs, so the last one's errors are not: they may no longer apply.
 const noFieldErrors = Object.freeze({});
 const noFormErrors: string[] = Object.freeze([]) as unknown as string[];
+
+const initialFormState = Object.freeze({ status: "idle", fieldErrors: noFieldErrors, formErrors: noFormErrors, values: {} });
+const noFormAction = async (state: any) => state;
+// False while the server renders and while the page hydrates, true after.
+const subscribeNever = () => () => {};
+const isHydrated = () => true;
+const isServer = () => false;
 
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
@@ -89,18 +96,6 @@ function defaultMapError(error: unknown): MappedErrors | undefined {
   return undefined;
 }
 
-function textValues(formData: FormData): Record<string, string> {
-  const values: Record<string, string> = {};
-
-  for (const [key, value] of formData.entries()) {
-    if (typeof value === "string" && !key.startsWith("$ACTION_") && !(key in values)) {
-      values[key] = value;
-    }
-  }
-
-  return values;
-}
-
 /**
  * Runs a flow from a `<form action>` through React `useActionState`.
  *
@@ -115,7 +110,9 @@ function textValues(formData: FormData): Record<string, string> {
  * - `values` keeps the submitted text, because React resets the form after each submission.
  * - With `state`, optimistic updates work like `useOptimisticFlow`.
  *
- * The flow runs on the client, so the form needs JavaScript (no progressive enhancement).
+ * - With `formAction` (from `createFormAction`), the form works before
+ *   JavaScript has loaded: until the page is hydrated, it posts to that server
+ *   action, and the page comes back with the result in `formState`.
  *
  * ```tsx
  * const form = useFlowForm(createTodoFlow, { parse: formParser(todoSchema), state: todos, events });
@@ -172,7 +169,7 @@ export function useFlowForm<TInput, TResult, TState = undefined, TMeta extends F
 
   const [formState, action, actionPending] = useActionState<State, FormData>(
     async (_previous, formData) => {
-      const values = textValues(formData);
+      const values = formTextValues(formData);
       let input: TInput;
 
       try {
@@ -193,23 +190,40 @@ export function useFlowForm<TInput, TResult, TState = undefined, TMeta extends F
         return failure(error, values);
       }
     },
-    { status: "idle", fieldErrors: {}, formErrors: [], values: {} },
+    initialFormState as State,
+  );
+
+  // Before hydration the form posts to the server action, which React can
+  // render as a plain HTML form (progressive enhancement).
+  const [serverFormState, serverAction, serverPending] = useActionState<State, FormData>(
+    options.formAction ?? noFormAction,
+    initialFormState as State,
+    options.permalink,
+  );
+  const hydrated = useSyncExternalStore(subscribeNever, isHydrated, isServer);
+  const progressive = Boolean(options.formAction) && !hydrated;
+  // A submission before hydration ran on the server; once the flow has run, its state is the newer one.
+  const shown = formState.status === "idle" ? serverFormState : formState;
+  // Errors cross the server boundary as plain failures; give them the shape the flow reports.
+  const shownFormState = useMemo(
+    () => (isActionFailure(shown.error) ? { ...shown, error: new FlowActionError(shown.error) } : shown),
+    [shown],
   );
 
   // While the action is pending, the controller's own state updates are part of
   // the same transition and not rendered yet, so report the in-flight stage here.
-  const pending = actionPending || mutation.pending;
-  const stage = actionPending ? (optimistic ? "optimistic" : "running") : mutation.stage;
+  const pending = actionPending || serverPending || mutation.pending;
+  const stage = actionPending ? (optimistic ? "optimistic" : "running") : serverPending ? "running" : mutation.stage;
 
   return {
     ...mutation,
     pending,
     stage,
-    action,
-    formState,
-    fieldErrors: actionPending ? (noFieldErrors as Fields) : formState.fieldErrors,
-    formErrors: actionPending ? noFormErrors : formState.formErrors,
-    values: formState.values,
+    action: progressive ? serverAction : action,
+    formState: shownFormState,
+    fieldErrors: actionPending || serverPending ? (noFieldErrors as Fields) : shownFormState.fieldErrors,
+    formErrors: actionPending || serverPending ? noFormErrors : shownFormState.formErrors,
+    values: shownFormState.values,
     state: optimisticState,
   };
 }

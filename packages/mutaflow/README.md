@@ -193,6 +193,29 @@ const form = useFlowForm(createTodoFlow, { state: todos });
 - The flow brings the schema's `parse`, so `useFlowForm` needs only the server data.
 - The server validates the parsed value, so schema transforms must give the same result twice (`trim()` does).
 
+### Before JavaScript has loaded
+
+`useFlowForm` runs the flow on the client, so a form submitted before the page is hydrated (a slow network, a failed script) would do nothing. `createFormAction` makes the server action of the form, and with it the form works without JavaScript:
+
+```ts
+// app/actions.ts
+"use server";
+import { createFormAction, createMutationAction } from "mutaflow/next/server";
+
+export const createTodoAction = createMutationAction(createTodo, insertTodo, { revalidateTag, updateTag, revalidatePath });
+export const createTodoFormAction = createFormAction(createTodo, createTodoAction);
+```
+
+```tsx
+const form = useFlowForm(createTodoFlow, { state: todos, formAction: createTodoFormAction });
+```
+
+- Until the page is hydrated, `form.action` posts the form to `createTodoFormAction`, and the page comes back with the result in `formState`: field errors with the text the user typed, or a success, with the server data revalidated. The page needs nothing else: it is React's `useActionState` with a Server Action.
+- After hydration, submissions run the flow as before: optimistic update, retries, events.
+- `createFormAction` reads the form with the mutation's schema and calls the action you give it, so the server validation, `ctx`, guards and invalidations are those of `createMutationAction`. Failures come back as field and form errors; a thrown error is rethrown, so `redirect()` and `notFound()` work.
+- A submission without JavaScript has no mutation id, so `idempotency` does not apply to it, and there is no optimistic update.
+- For a form that can land on another page before hydration, pass that page's URL as `permalink`.
+
 ## Concurrent Runs
 
 By default every run of a flow calls its action at once. Set `concurrency`, optionally per key, to decide which runs reach the server:
@@ -1056,6 +1079,7 @@ The two libraries solve different halves of a mutation, and they work together.
 | Client hooks | `useAction`, `useOptimisticAction` | `useFlow`, `useOptimisticFlow`, `useFlowForm` |
 | Optimistic updates | `useOptimisticAction` with an `updateFn` | `useOptimisticFlow` on server data, or a resource store with rollback and reconcile |
 | Forms | through its react-hook-form adapter | `useFlowForm` on `useActionState`: schema parsing in the form, field errors from the client and the server |
+| Forms without JavaScript (progressive enhancement) | through React `useActionState` with the safe action | `createFormAction` plus `useFlowForm(flow, { formAction })`: the form posts to the server until the page is hydrated, then runs the flow |
 | Retries and cancellation | no | yes, per flow |
 | Undo window ("Deleted. Undo") before the call is sent | no | `undo: { delayMs }` |
 | A retry does not repeat a mutation that already happened | no | `idempotency` on the server action, per mutation id |

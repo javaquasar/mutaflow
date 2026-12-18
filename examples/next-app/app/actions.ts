@@ -5,7 +5,7 @@
 import { revalidatePath, revalidateTag, updateTag } from "next/cache";
 
 import { actionFailure } from "mutaflow";
-import { createMutationAction } from "mutaflow/next/server";
+import { createFormAction, createMutationAction } from "mutaflow/next/server";
 
 import { deleteTodo as removeTodo, insertTodo, setTodoDone, titleExists } from "../lib/data";
 import { idempotencyStore } from "../lib/idempotency";
@@ -54,6 +54,11 @@ export const createTodoAction = createMutationAction(
     },
   },
 );
+
+// The same mutation for the form before JavaScript has loaded: it posts here,
+// and the page comes back with the new todo or the field errors. Validation,
+// the duplicate check and the invalidations are those of createTodoAction.
+export const createTodoFormAction = createFormAction(createTodo, createTodoAction);
 
 // Called for the first and the newest click per todo: the client flow skips the
 // clicks in between (concurrency "latest", see lib/flows.ts).

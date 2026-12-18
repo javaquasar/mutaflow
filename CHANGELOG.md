@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - A typed server context: `createMutationAction`, `withFlowContract` and `createMutationHandler` take `ctx`, which resolves what the checks need once per call, e.g. the user: `ctx: async () => ({ user: await currentUser() })`. Its value is passed, typed from what `ctx` returns, to `authorize`, `rateLimit.key`, `precondition.current` and the handler (after the call's context) and to `idempotency.scope` (after the input), so `auth()` is no longer called in each of them. An `ActionFailure` from `ctx` ends the call before anything else runs. For HTTP, `ctx` gets the `Request`. New type `ServerContextResolver`.
+- Forms that work before JavaScript has loaded (progressive enhancement): `createFormAction(mutation, action)` in `mutaflow/next/server` makes the `<form action>` server action of a mutation, and `useFlowForm(flow, { formAction })` posts the form to it until the page is hydrated. The page comes back with field errors and the submitted text, or the result, in `formState`; after hydration, submissions run the flow as before. The form action reads the form with the mutation's schema and calls the given action, usually the one from `createMutationAction`, so validation, guards and invalidations are the same. New type `FormAction`; `useFlowForm` also takes `permalink`.
 
 ### Changed
 

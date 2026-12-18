@@ -3,6 +3,7 @@
 import { useFlowForm, useFlowState, useMutationEvents, useOptimisticFlow } from "mutaflow/react";
 
 import { events, type ClientTodo } from "../../lib/client-store";
+import { createTodoFormAction } from "../actions";
 import { createTodoFlow, deleteTodoFlow, toggleTodoFlow } from "../../lib/flows";
 import { SavingSummary, TodoSaveStatus } from "./SaveStatus";
 import { UndoToast } from "./UndoToast";
@@ -12,7 +13,9 @@ export function TodoExperience({ todos: serverTodos }: { todos: ClientTodo[] }) 
   // contract revalidation; form.state adds the in-flight optimistic items.
   // The flow brings createTodo's parse: the form is validated with the shared
   // schema before the flow runs, so an empty title never reaches the server.
-  const form = useFlowForm(createTodoFlow, { state: serverTodos, events, retries: 1 });
+  // Until the page is hydrated, the form posts to createTodoFormAction, so it
+  // works before JavaScript has loaded; after that, it runs the flow.
+  const form = useFlowForm(createTodoFlow, { state: serverTodos, events, retries: 1, formAction: createTodoFormAction });
   // The toggle's optimistic state sits on top of the form's: a new todo and a
   // checked box both show at once.
   const toggle = useOptimisticFlow(toggleTodoFlow, form.state, { events });

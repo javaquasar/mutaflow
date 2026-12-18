@@ -116,6 +116,51 @@ test("rendering with no runs reads neither the clock nor Math.random, so Next.js
   assert.deepEqual(reads, []);
 });
 
+// A stand-in for a Server Action reference as react-server-dom makes it: React
+// renders a form whose action has `$$FORM_ACTION` as a plain HTML form that
+// posts to the server, so it works before JavaScript has loaded.
+function serverReference(id, fn) {
+  const formAction = () => {
+    const data = new FormData();
+    data.append(`$ACTION_ID_${id}`, "");
+    return { name: `$ACTION_REF_${id}`, method: "POST", encType: "multipart/form-data", data };
+  };
+  const reference = (target) =>
+    Object.assign(target, {
+      $$FORM_ACTION: formAction,
+      bind: (self, ...args) => reference(Function.prototype.bind.call(target, self, ...args)),
+    });
+  return reference(fn);
+}
+
+const parseTitle = (formData) => ({ title: String(formData.get("title") ?? "") });
+
+function ProgressiveForm({ flow, formAction }) {
+  const form = useFlowForm(flow, { parse: parseTitle, formAction });
+  return h(
+    "form",
+    { action: form.action },
+    h("input", { name: "title", defaultValue: form.values.title ?? "" }),
+    h("output", null, `${form.formState.status}|${form.fieldErrors.title?.join(",") ?? ""}`),
+  );
+}
+
+let progressiveHtml;
+
+test("with formAction, the server renders a form that posts to the server action, with no JavaScript needed", () => {
+  const flow = createFlow({ name: "saveTitle", action: async (input) => input });
+  const formAction = serverReference("saveTitle", async (state) => state);
+
+  progressiveHtml = renderToString(h(ProgressiveForm, { flow, formAction }));
+  const plain = renderToString(h(ProgressiveForm, { flow }));
+
+  assert.match(progressiveHtml, /<form[^>]*method="POST"/);
+  assert.match(progressiveHtml, /<form[^>]*encType="multipart\/form-data"/);
+  assert.match(progressiveHtml, /<input type="hidden" name="\$ACTION_ID_saveTitle"/);
+  assert.match(progressiveHtml, /<input type="hidden" name="\$ACTION_KEY"/, "useActionState marks the state the response belongs to");
+  assert.doesNotMatch(plain, /\$ACTION_/, "without formAction the form is the client-only one");
+});
+
 // From here on, a browser.
 const { JSDOM } = await import("jsdom");
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
@@ -158,6 +203,30 @@ test("the server HTML hydrates with no mismatch", async () => {
   } finally {
     page.cleanup();
     localStorage.clear();
+  }
+});
+
+test("with formAction, the form hydrates with no mismatch, and then a submission runs the flow, not the server action", async () => {
+  const runs = [];
+  const posts = [];
+  const flow = createFlow({ name: "saveTitle", action: async (input) => (runs.push(input.title), input) });
+  const formAction = serverReference("saveTitle", async (state) => (posts.push(state), state));
+  const nodeFormData = globalThis.FormData;
+  globalThis.FormData = dom.window.FormData;
+  const page = await hydrate(progressiveHtml, h(ProgressiveForm, { flow, formAction }));
+
+  try {
+    assert.deepEqual(page.recoverable.map(String), []);
+    assert.deepEqual(page.consoleErrors, []);
+    page.container.querySelector("input[name=title]").value = "Milk";
+    await act(async () => page.container.querySelector("form").requestSubmit());
+    await act(async () => {});
+    assert.deepEqual(runs, ["Milk"]);
+    assert.deepEqual(posts, []);
+    assert.equal(page.container.querySelector("output").textContent, "success|");
+  } finally {
+    page.cleanup();
+    globalThis.FormData = nodeFormData;
   }
 });
 
