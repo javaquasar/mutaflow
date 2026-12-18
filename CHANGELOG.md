@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Added
+
+- A typed server context: `createMutationAction`, `withFlowContract` and `createMutationHandler` take `ctx`, which resolves what the checks need once per call, e.g. the user: `ctx: async () => ({ user: await currentUser() })`. Its value is passed, typed from what `ctx` returns, to `authorize`, `rateLimit.key`, `precondition.current` and the handler (after the call's context) and to `idempotency.scope` (after the input), so `auth()` is no longer called in each of them. An `ActionFailure` from `ctx` ends the call before anything else runs. For HTTP, `ctx` gets the `Request`. New type `ServerContextResolver`.
+
+### Changed
+
+- Over HTTP, a failure with code `"unauthorized"` is now a 401; it was a 400. The client takes it as an answer, as before.
+
 ## 1.0.0-rc.4
 
 The fifth release candidate of 1.0, under the `next` dist-tag: `npm install mutaflow@next`. It adds run callbacks to the React hooks, the most common thing TanStack Query and next-safe-action had that mutaflow did not. The change is additive. All four packages are released at 1.0.0-rc.4; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0-rc.4`.

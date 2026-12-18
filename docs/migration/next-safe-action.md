@@ -28,7 +28,8 @@ For idempotent retries, guards and one definition per mutation:
 |---|---|
 | `actionClient.inputSchema(schema)` | `defineMutation({ name, input: schema })` |
 | `.action(async ({ parsedInput }) => ...)` | the handler of `createMutationAction(mutation, handler, cache)` |
-| `.use(authMiddleware)` | `authorize` |
+| `.use(authMiddleware)` that puts the user in `ctx` | `ctx: async () => ({ user })`: typed, passed to the checks and the handler; return an `actionFailure` to stop |
+| a check that the user may do this | `authorize: (input, call, ctx) => ...` |
 | rate-limit middleware | `rateLimit: { limiter, limit, windowMs, key }` |
 | `returnValidationErrors(...)` | `return actionFailure({ fieldErrors })` |
 | `useAction(action)` | `useFlow(mutation.client(action))` or `useFlowForm` |
@@ -40,7 +41,11 @@ export const renameTodo = defineMutation<RenameInput, Todo>({ name: "renameTodo"
 
 export const renameTodoAction = createMutationAction(renameTodo, (input) => db.rename(input), { revalidateTag }, {
   idempotency: { store: idempotencyStore },
-  authorize: async () => Boolean(await currentUser()),
+  ctx: async () => {
+    const user = await currentUser();
+    return user ? { user } : actionFailure({ code: "unauthorized" });
+  },
+  authorize: (input, _call, { user }) => user.canEdit(input.id),
 });
 
 export const renameTodoFlow = renameTodo.client(renameTodoAction); // "use client"

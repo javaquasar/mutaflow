@@ -566,22 +566,28 @@ A server action is a public endpoint. `createMutationAction` (and `withFlowContr
 ```ts
 // app/actions.ts
 "use server";
-export const deleteTodoAction = createMutationAction(deleteTodo, (input) => db.deleteTodo(input.id),
+export const deleteTodoAction = createMutationAction(deleteTodo, (input, _call, { user }) => db.deleteTodo(input.id, user.id),
   { revalidateTag, updateTag, revalidatePath },
   {
+    // Who calls: resolved once per call, typed, and passed to every check and the handler.
+    ctx: async () => {
+      const user = await currentUser();
+      return user ? { user } : actionFailure({ code: "unauthorized", message: "Sign in first." });
+    },
     // Who may: false is a failure with code "forbidden"; or return your own actionFailure.
-    authorize: async (input) => (await db.todoOwner(input.id)) === (await auth()).userId,
+    authorize: async (input, _call, { user }) => (await db.todoOwner(input.id)) === user.id,
     // How often: 30 deletes a minute per user, shared by every server instance.
-    rateLimit: { limiter: createRedisRateLimiter(redis), limit: 30, windowMs: 60_000, key: async () => (await auth()).userId },
+    rateLimit: { limiter: createRedisRateLimiter(redis), limit: 30, windowMs: 60_000, key: (_input, _call, { user }) => user.id },
     // What happened: one entry per call, with the id of the todo but not the rest of the input.
     audit: { write: (entry) => auditLog.insert(entry), input: (input) => ({ id: input.id }) },
-    idempotency: { store: idempotencyStore, scope: async () => (await auth()).userId },
+    idempotency: { store: idempotencyStore, scope: (_input, { user }) => user.id },
   },
 );
 ```
 
-- Order: the rate limit first, on the raw input; then validation; then `authorize`, the precondition and the handler, on the validated input.
-- A call over the limit is answered with code `"rate_limited"` and `retryAfterMs`; the flow fails without retrying, and `error.retryAfterMs` says when to try again. Over HTTP it is a 429 with `Retry-After`, and `"forbidden"` is a 403.
+- `ctx` resolves what every check needs once per call, so `auth()` is not called in each of them. Its type follows from what it returns: the handler, `authorize`, `rateLimit.key`, `precondition.current` (each after the call's context) and `idempotency.scope` (after the input) get it typed. An `ActionFailure` from it ends the call before anything else runs. For HTTP, `createMutationHandler` passes it the `Request`: `ctx: async (request) => ({ user: await userFrom(request) })`.
+- Order: `ctx` first; then the rate limit, on the raw input; then validation; then `authorize`, the precondition and the handler, on the validated input.
+- A call over the limit is answered with code `"rate_limited"` and `retryAfterMs`; the flow fails without retrying, and `error.retryAfterMs` says when to try again. Over HTTP it is a 429 with `Retry-After`, `"forbidden"` is a 403 and `"unauthorized"` a 401.
 - Audit entries: `{ action, mutationId, outcome, code, at, durationMs, traceparent, input }`, where `outcome` is `success`, `replayed` (a retry answered from the idempotency store), `failure` (with its `code`, also `forbidden` and `rate_limited`) or `error` (the handler threw). A `write` that throws is logged and does not change the answer.
 - Limiters: `createMemoryRateLimiter()` for tests and one server, `createRedisRateLimiter(client)` from `mutaflow/redis` (one atomic script per call), or your own `RateLimiter` (`hit(key, limit, windowMs)`). A limiter that throws (Redis down) makes the call throw, and the handler does not run.
 
@@ -1044,7 +1050,7 @@ The two libraries solve different halves of a mutation, and they work together.
 | | `next-safe-action` | Mutaflow |
 |---|---|---|
 | Input validation on the server | yes, any Standard Schema (`inputSchema`) | yes, with `createMutationAction` or by hand |
-| Server middleware and typed context (auth, metadata) | yes (`use`, `metadata`) | no: check auth in the action |
+| Server middleware and typed context (auth, metadata) | yes (`use`, `metadata`) | typed context (`ctx`, resolved once and passed to `authorize`, `rateLimit`, `idempotency` and the handler); no middleware chain |
 | Output validation, bind args | yes | no |
 | Error handling | `serverError`, `validationErrors`, `returnValidationErrors`, `handleServerError` | `actionFailure` / `FlowActionError`: field errors and messages survive production builds |
 | Client hooks | `useAction`, `useOptimisticAction` | `useFlow`, `useOptimisticFlow`, `useFlowForm` |

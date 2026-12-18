@@ -22,6 +22,7 @@ export type {
   MutationRateLimit,
   RateLimiter,
   RateLimitResult,
+  ServerContextResolver,
   NextCacheBindings,
   NextPathType,
   NextRevalidateTagProfile,
