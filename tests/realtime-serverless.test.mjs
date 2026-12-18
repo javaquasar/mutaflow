@@ -448,28 +448,66 @@ test("a message over NOTIFY's 8000-byte limit is sent in parts that together inv
 describe("sources back off and share one poller", () => {
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  test("a WebSocket that keeps failing waits longer each time, and starts over once it opens", async () => {
+  /**
+   * Fake setTimeout and Date, and no jitter, so the waits are exact and do not
+   * depend on how busy the machine is. `advance(ms)` moves the clock one
+   * millisecond at a time and lets promises settle in between.
+   */
+  const fakeClock = (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+    t.mock.method(Math, "random", () => 0.5); // jitter(ms) === ms
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+    return async (ms) => {
+      await settle();
+      for (let i = 0; i < ms; i += 1) {
+        t.mock.timers.tick(1);
+        await settle();
+      }
+    };
+  };
+  const gapsOf = (times) => times.slice(1).map((time, i) => time - times[i]);
+
+  test("a WebSocket that keeps failing waits longer each time, and starts over once it opens", async (t) => {
+    const advance = fakeClock(t);
     const opened = [];
+    const sockets = [];
     let accept = false;
     const createWebSocket = () => {
       const listeners = { open: [], message: [], close: [] };
+      const socket = {
+        addEventListener: (type, listener) => listeners[type].push(listener),
+        emit: (type) => listeners[type].forEach((listener) => listener()),
+        close() {},
+      };
       opened.push(Date.now());
-      setTimeout(() => (accept ? listeners.open : listeners.close).forEach((listener) => listener()), 0);
-      return { addEventListener: (type, listener) => listeners[type].push(listener), close() {} };
+      sockets.push(socket);
+      queueMicrotask(() => socket.emit(accept ? "open" : "close"));
+      return socket;
     };
     const stop = webSocketSource("wss://app.test/ws", { createWebSocket, reconnectMs: 10, maxReconnectMs: 80 }).listen(
       () => {},
       () => {},
     );
-    await sleep(400);
-    stop();
-    const gaps = opened.slice(1).map((time, i) => time - opened[i]);
-    assert.ok(gaps.length >= 4 && gaps.length <= 8, `tries: ${gaps.length}`);
-    assert.ok(gaps[3] > gaps[0] * 2, `the waits grow: ${gaps}`);
-    assert.ok(Math.max(...gaps) < 80 * 1.2 + 30, `capped: ${gaps}`);
+
+    try {
+      await advance(10 + 20 + 40 + 80 + 80);
+      assert.deepEqual(gapsOf(opened), [10, 20, 40, 80, 80], "doubles from 10 ms, up to 80 ms");
+
+      // The next try opens; when that socket closes, the wait starts over at 10 ms.
+      accept = true;
+      await advance(80);
+      assert.equal(opened.length, 7);
+      accept = false;
+      sockets.at(-1).emit("close");
+      await advance(10 + 20);
+      assert.deepEqual(gapsOf(opened.slice(6)), [10, 20]);
+    } finally {
+      stop();
+    }
   });
 
-  test("failed polls wait longer each time, and an answer brings the interval back", async () => {
+  test("failed polls wait longer each time, and an answer brings the interval back", async (t) => {
+    const advance = fakeClock(t);
     const times = [];
     let failing = true;
     const fetch = async () => {
@@ -481,15 +519,18 @@ describe("sources back off and share one poller", () => {
       () => {},
       () => {},
     );
-    await sleep(350);
-    const failedGaps = times.slice(1).map((time, i) => time - times[i]);
-    assert.ok(failedGaps.length <= 8, `not every 10 ms: ${failedGaps.length} polls`);
-    failing = false;
-    await sleep(250);
-    const count = times.length;
-    await sleep(100);
-    stop();
-    assert.ok(times.length - count >= 5, `back to every 10 ms: ${times.length - count}`);
+
+    try {
+      await advance(20 + 40 + 80 + 80);
+      assert.deepEqual(gapsOf(times), [20, 40, 80, 80], "doubles from 20 ms after the first failure, up to 80 ms");
+
+      failing = false;
+      const answeredFrom = times.length;
+      await advance(80 + 10 + 10 + 10);
+      assert.deepEqual(gapsOf(times.slice(answeredFrom - 1)), [80, 10, 10, 10], "every 10 ms again after an answer");
+    } finally {
+      stop();
+    }
   });
 
   test("tabs of one browser make one request per interval, and all of them get the messages", async () => {
