@@ -10,11 +10,11 @@ A Mutaflow release is considered ready only when:
 - the CI workflow is green
 - the Security workflow is green: security tests, the dependency vulnerability scan and CodeQL
 
-## v1.0.0-rc.4 Scope
+## v1.0.0-rc.5 Scope
 
-`v1.0.0-rc.4` is the fifth release candidate of 1.0 (see [CHANGELOG.md](CHANGELOG.md) and [docs/ROADMAP.md](docs/ROADMAP.md)): it adds run callbacks (`onSuccess`, `onError`, `onSettled`) to the React hooks and to `run`. The change is additive.
+`v1.0.0-rc.5` is the sixth release candidate of 1.0 (see [CHANGELOG.md](CHANGELOG.md) and [docs/ROADMAP.md](docs/ROADMAP.md)): it adds a typed server context (`ctx`) and forms that work before JavaScript has loaded (`createFormAction`, `useFlowForm` with `formAction`). Both are additive; over HTTP, a failure with code `"unauthorized"` is now a 401 instead of a 400.
 
-All four packages move to 1.0.0-rc.4, and `devtools` and `testkit` require `mutaflow` `^1.0.0-rc.4` (which 1.0.0 and later 1.x versions satisfy too). The version has a hyphen, so the workflow publishes it under the `next` dist-tag and `latest` stays at 0.8.0. Create the GitHub release with `--prerelease`, so it is not shown as the latest release either.
+All four packages move to 1.0.0-rc.5, and `devtools` and `testkit` require `mutaflow` `^1.0.0-rc.5` (which 1.0.0 and later 1.x versions satisfy too). The version has a hyphen, so the workflow publishes it under the `next` dist-tag and `latest` stays at 0.8.0. Create the GitHub release with `--prerelease`, so it is not shown as the latest release either.
 
 ## Before Publish
 
@@ -45,7 +45,7 @@ Releases are published by GitHub Actions ([.github/workflows/release.yml](.githu
 2. Create the release from `main`, with a tag matching the `mutaflow` version:
 
    ```powershell
-   gh release create v1.0.0-rc.4 --target main --title "v1.0.0-rc.4" --prerelease --notes-file <notes.md>
+   gh release create v1.0.0-rc.5 --target main --title "v1.0.0-rc.5" --prerelease --notes-file <notes.md>
    ```
 
 3. The `Release` workflow first runs the `Security` workflow ([.github/workflows/security.yml](.github/workflows/security.yml)): the security tests ([tests/security.test.mjs](tests/security.test.mjs)), `npm audit` (moderate and above fails) with `npm audit signatures`, and CodeQL with the `security-extended` queries (a finding of medium severity or above fails, see [scripts/check-sarif.mjs](scripts/check-sarif.mjs)). Only when all of them pass does it check that the tag matches the version, run typecheck, build, tests and the security tests again, and publish `mutaflow`, `@mutaflow/devtools`, `@mutaflow/testkit` and `@mutaflow/eslint-plugin` in that order. A package whose version is already on npm is skipped, so bump only what changed.
