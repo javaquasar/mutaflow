@@ -402,3 +402,13 @@ test("over HTTP, ctx gets the request; unauthorized is 401", async () => {
   assert.equal(anonymous.status, 401);
   assert.equal((await anonymous.json()).failure.code, "unauthorized");
 });
+
+test("isFlowActionError with a mutation answers like without: the mutation only types the code", async () => {
+  const { createFlow, isFlowActionError } = await import("../packages/mutaflow/dist/index.js");
+  const failure = await runFlow(createFlow({ name: "deleteTodo", action: async () => actionFailure({ code: "taken" }) }), { id: "1" });
+  assert.equal(failure.status, "error");
+  assert.equal(isFlowActionError(failure.error, deleteTodo), true);
+  assert.equal(failure.error.code, "taken");
+  assert.equal(isFlowActionError(new Error("boom"), deleteTodo), false);
+  assert.equal(isFlowActionError(undefined, deleteTodo), false);
+});

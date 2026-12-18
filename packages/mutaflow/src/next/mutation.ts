@@ -1,4 +1,4 @@
-import type { ActionFailure, MutationConflict, MutationVersion } from "../core/actionFailure.js";
+import type { ActionFailure, MutaflowFailureCode, MutationConflict, MutationVersion } from "../core/actionFailure.js";
 import { createFlow } from "../core/createFlow.js";
 import { mergeChanges, type FieldConflict, type MergeOptions } from "../core/merge.js";
 import { formDataToObject, formParser, type StandardSchemaLike } from "../core/form.js";
@@ -47,8 +47,17 @@ export type MutationMergeResult<TInput> = {
   clean: boolean;
 };
 
-export type Mutation<TInput, TResult> = {
+/**
+ * `TCode` is the union of failure codes the server action may return, besides
+ * mutaflow's own (`MutaflowFailureCode`); `string` when not declared.
+ */
+export type Mutation<TInput, TResult, TCode extends string = string> = {
   readonly kind: "mutaflow.mutation";
+  /**
+   * Type only, never set: the failures of the mutation, read by
+   * `createMutationAction` and `isFlowActionError(error, mutation)`.
+   */
+  readonly "~failure"?: ActionFailure<TInput, TCode | MutaflowFailureCode>;
   readonly name: string;
   /** The `invalidate` / `consistency` contract, applied by the server action and reported by the flow. */
   readonly contract: FlowContract<TInput, TResult>;
@@ -105,8 +114,15 @@ export type Mutation<TInput, TResult> = {
  * // component
  * const form = useFlowForm(createTodoFlow, { state: todos });
  * ```
+ *
+ * The third type argument declares the failure codes the server action may
+ * return, e.g. `defineMutation<CreateTodoInput, Todo, "taken">`: the handler
+ * may return only those and mutaflow's own, and `isFlowActionError(error, createTodo)`
+ * types `error.code` with them on the client.
  */
-export function defineMutation<TInput, TResult>(definition: MutationDefinition<TInput, TResult>): Mutation<TInput, TResult> {
+export function defineMutation<TInput, TResult, TCode extends string = string>(
+  definition: MutationDefinition<TInput, TResult>,
+): Mutation<TInput, TResult, TCode> {
   const { name, input: schema, invalidate, consistency, version } = definition;
   const contract: FlowContract<TInput, TResult> = { invalidate, consistency };
   const parseWithSchema = schema ? formParser(schema) : undefined;

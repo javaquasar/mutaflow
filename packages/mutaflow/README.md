@@ -216,6 +216,43 @@ const form = useFlowForm(createTodoFlow, { state: todos, formAction: createTodoF
 - A submission without JavaScript has no mutation id, so `idempotency` does not apply to it, and there is no optimistic update.
 - For a form that can land on another page before hydration, pass that page's URL as `permalink`.
 
+### Failure codes
+
+A failure's `code` is a `string` by default. Declare the codes a mutation can fail with as the third type argument, and both sides are checked:
+
+```ts
+// lib/todos.mutation.ts
+export const createTodo = defineMutation<CreateTodoInput, Todo, "title_taken" | "too_many_todos">({ name: "createTodo", input });
+```
+
+```ts
+// app/actions.ts: the handler may return only these codes and mutaflow's own
+export const createTodoAction = createMutationAction(
+  createTodo,
+  async (input) => {
+    if (await titleExists(input.title)) return actionFailure({ code: "title_taken", fieldErrors: { title: ["Already exists"] } });
+    return insertTodo(input.title);
+  },
+  cache,
+);
+```
+
+```ts
+// the client: the mutation types error.code
+if (isFlowActionError(error, createTodo)) {
+  switch (error.code) {
+    case "title_taken": // declared
+    case "too_many_todos":
+    case "rate_limited": // mutaflow's own: MutaflowFailureCode
+  }
+}
+```
+
+- The codes are types only: nothing changes at runtime, and without the third type argument any code goes, as before.
+- Mutaflow's own codes (`MutaflowFailureCode`) are always allowed: `invalid_input`, `unauthorized`, `forbidden`, `rate_limited`, `conflict`, `precondition_required`, `idempotency_key_reused`, `mutation_in_progress`, `invalid_request`, `method_not_allowed`, `unknown_action` and `saga_failed`.
+- Give `actionFailure` no type argument, or both (`actionFailure<CreateTodoInput, "title_taken">`): with only the input, the code is a plain `string` and the handler is refused.
+- `createMutationHandler` (`mutaflow/http`) checks the codes the same way.
+
 ## Concurrent Runs
 
 By default every run of a flow calls its action at once. Set `concurrency`, optionally per key, to decide which runs reach the server:
@@ -1075,7 +1112,7 @@ The two libraries solve different halves of a mutation, and they work together.
 | Input validation on the server | yes, any Standard Schema (`inputSchema`) | yes, with `createMutationAction` or by hand |
 | Server middleware and typed context (auth, metadata) | yes (`use`, `metadata`) | typed context (`ctx`, resolved once and passed to `authorize`, `rateLimit`, `idempotency` and the handler); no middleware chain |
 | Output validation, bind args | yes | no |
-| Error handling | `serverError`, `validationErrors`, `returnValidationErrors`, `handleServerError` | `actionFailure` / `FlowActionError`: field errors and messages survive production builds |
+| Error handling | `serverError`, `validationErrors`, `returnValidationErrors`, `handleServerError` | `actionFailure` / `FlowActionError`: field errors and messages survive production builds; failure codes declared with the mutation, checked in the handler and typed on the client |
 | Client hooks | `useAction`, `useOptimisticAction` | `useFlow`, `useOptimisticFlow`, `useFlowForm` |
 | Optimistic updates | `useOptimisticAction` with an `updateFn` | `useOptimisticFlow` on server data, or a resource store with rollback and reconcile |
 | Forms | through its react-hook-form adapter | `useFlowForm` on `useActionState`: schema parsing in the form, field errors from the client and the server |

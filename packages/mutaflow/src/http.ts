@@ -1,4 +1,7 @@
-import { actionFailure, isActionFailure, type ActionFailure } from "./core/actionFailure.js";
+import { actionFailure, isActionFailure, type ActionFailure, type MutaflowFailureCode } from "./core/actionFailure.js";
+
+// The declared codes of a mutation, not inferred from what the handler returns.
+type DeclaredCode<T> = [T][T extends any ? 0 : never];
 import { formDataToObject } from "./core/form.js";
 import type { ServerActionContext } from "./next/adapters.js";
 import type { Mutation } from "./next/mutation.js";
@@ -138,9 +141,13 @@ async function readInput(request: Request): Promise<{ input: unknown } | { failu
  * returns to the flow as an answer; 405 for other methods; 500 without
  * details when the handler throws.
  */
-export function createMutationHandler<TInput, TResult, TCtx = undefined>(
-  mutation: Mutation<TInput, TResult>,
-  handler: (input: TInput, context: MutationHandlerContext, ctx: TCtx) => Promise<TResult | ActionFailure<any>>,
+export function createMutationHandler<TInput, TResult, TCtx = undefined, TCode extends string = string>(
+  mutation: Mutation<TInput, TResult, TCode>,
+  handler: (
+    input: TInput,
+    context: MutationHandlerContext,
+    ctx: TCtx,
+  ) => Promise<TResult | ActionFailure<any, DeclaredCode<TCode> | MutaflowFailureCode>>,
   options: MutationHandlerOptions<TInput, TCtx> = {},
 ): (argument: MutationHandlerArgument) => Promise<Response> {
   const { cache = {}, onError, ctx: resolveCtx, ...actionOptions } = options;

@@ -26,8 +26,8 @@ export const createTodoAction = createMutationAction(
   createTodo,
   async (input) => {
     if (await titleExists(input.title)) {
-      return actionFailure<CreateTodoInput>({
-        code: "conflict",
+      return actionFailure<CreateTodoInput, "title_taken">({
+        code: "title_taken",
         fieldErrors: { title: [`"${input.title}" already exists`] },
       });
     }

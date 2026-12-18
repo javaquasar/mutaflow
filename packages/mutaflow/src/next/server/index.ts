@@ -5,6 +5,7 @@ import {
   isFlowActionError,
   type ActionFailure,
   type ActionFailureInit,
+  type MutaflowFailureCode,
   type MutationVersion,
 } from "../../core/actionFailure.js";
 import { resolveFlowContract } from "../../core/contract.js";
@@ -32,6 +33,10 @@ export {
   type IdempotencyRecord,
   type IdempotencyStore,
 } from "./idempotency.js";
+
+// The declared codes of a mutation, not inferred from what the handler returns.
+// (Local version of TS 5.4 NoInfer.)
+type DeclaredCode<T> = [T][T extends any ? 0 : never];
 
 export type NextPathType = "page" | "layout";
 
@@ -747,16 +752,20 @@ export function withFlowContract<TInput, TResult, TCtx = undefined>(
  * );
  * ```
  */
-export function createMutationAction<TInput, TResult, TCtx = undefined>(
-  mutation: Mutation<TInput, TResult>,
+export function createMutationAction<TInput, TResult, TCtx = undefined, TCode extends string = string>(
+  mutation: Mutation<TInput, TResult, TCode>,
   /**
    * Gets the validated input, the context of the call (its `mutationId`, e.g.
    * for a saga), and what `ctx` resolved, e.g. the user.
    */
-  handler: (input: TInput, context: ServerActionContext | undefined, ctx: TCtx) => Promise<TResult | ActionFailure<any>>,
+  handler: (
+    input: TInput,
+    context: ServerActionContext | undefined,
+    ctx: TCtx,
+  ) => Promise<TResult | ActionFailure<any, DeclaredCode<TCode> | MutaflowFailureCode>>,
   bindings: NextCacheBindings,
   options: FlowContractActionOptions<TInput, TCtx> = {},
-): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>> {
+): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput, TCode | MutaflowFailureCode>> {
   const schema = mutation.input;
   const { precondition, authorize, ...contractOptions } = options;
   const expected = precondition?.expected ?? mutation.version?.read;
@@ -794,7 +803,10 @@ export function createMutationAction<TInput, TResult, TCtx = undefined>(
     return guardedHandler(result.value, context, ctx);
   }
 
-  return withFlowContract(mutation.contract, validated, bindings, { name: mutation.name, ...contractOptions });
+  return withFlowContract(mutation.contract, validated, bindings, { name: mutation.name, ...contractOptions }) as (
+    input: TInput,
+    context?: ServerActionContext,
+  ) => Promise<TResult | ActionFailure<TInput, TCode | MutaflowFailureCode>>;
 }
 
 export type BatchActionOptions = {
