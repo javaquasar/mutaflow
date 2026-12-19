@@ -9,6 +9,9 @@ import { createTodo, deleteTodo, toggleTodo, type CreateTodoInput, type DeleteTo
 // The name and the contract come from createTodo, so the flow reports exactly
 // the invalidations the server applied.
 export const createTodoFlow = createTodo.client(createTodoAction, {
+  // Over the server's limit (5 per 10 s), wait as long as it says and send the
+  // same run again, with the todo still on screen.
+  waitOnRateLimit: true,
   // Used as the useOptimistic reducer. No rollback or reconcile is needed:
   // React drops the optimistic item when the run ends, and the revalidated
   // server data already contains the real todo.
