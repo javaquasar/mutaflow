@@ -483,7 +483,8 @@ test("handleError gets an unexpected error with the call's details, and the fail
   assert.deepEqual(seen, [["connection refused", { action: "deleteTodo", input: { id: " 1 " }, mutationId: "m1", ctx: { user: "u1" } }]]);
   assert.deepEqual(
     entries.map((entry) => [entry.outcome, entry.code]),
-    [["failure", "internal"]],
+    [["error", "internal"]],
+    "audited as the error it was, with the code of the answer",
   );
 });
 

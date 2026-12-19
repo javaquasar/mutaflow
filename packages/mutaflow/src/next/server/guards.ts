@@ -19,7 +19,9 @@ export type AuditEntry = {
   mutationId?: string;
   /**
    * `success`; `replayed` (a retry answered with the stored result); `failure`
-   * (an `ActionFailure`, see `code`); `error` (the handler threw).
+   * (an `ActionFailure`, see `code`); `error` (the handler threw). An error
+   * that `handleError` answered with a failure is still `error`, with that
+   * failure's `code`.
    */
   outcome: "success" | "replayed" | "failure" | "error";
   code?: string;

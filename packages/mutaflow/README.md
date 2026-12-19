@@ -651,6 +651,7 @@ export const deleteTodoAction = createMutationAction(deleteTodo, (input, _call, 
 - A call over the limit is answered with code `"rate_limited"` and `retryAfterMs`; the flow fails without retrying, and `error.retryAfterMs` says when to try again. With `waitOnRateLimit: true` on the flow (or `mutation.client(action, { waitOnRateLimit: true })`), the run waits that long instead, keeps its optimistic update, and is sent again with the same mutation id: at most 10 s at a time and twice per run, or what `{ maxWaitMs, maxWaits }` say. Over HTTP it is a 429 with `Retry-After`, `"forbidden"` is a 403 and `"unauthorized"` a 401.
 - Audit entries: `{ action, mutationId, actor, outcome, code, at, durationMs, traceparent, input }`, where `outcome` is `success`, `replayed` (a retry answered from the idempotency store), `failure` (with its `code`, also `forbidden` and `rate_limited`) or `error` (the handler threw). `actor` is what `audit.actor` read from `ctx`; a call that `ctx` refused has none. A `write` or `actor` that throws is logged and does not change the answer.
 - To keep the audit write (and the `broadcast` of `mutaflow/realtime`) out of the response time, pass `after` from `next/server`: `createMutationAction(deleteTodo, handler, cache, { after, audit })`. They then run after the response is sent, with the same entry; without it the action waits for them. In `createActionClient({ after, audit })` it is set once for every action.
+- A limit is counted per action: two actions with the same limiter and key do not share their count, so the key needs no action name.
 - Limiters: `createMemoryRateLimiter()` for tests and one server, `createRedisRateLimiter(client)` from `mutaflow/redis` (one atomic script per call), or your own `RateLimiter` (`hit(key, limit, windowMs)`). A limiter that throws (Redis down) makes the call throw, and the handler does not run.
 
 ### Unexpected errors
@@ -669,7 +670,7 @@ createMutationAction(createTodo, insertTodo, cache, {
 
 - Return nothing to rethrow the error as before. A `handleError` that throws is logged, and the original error is rethrown.
 - `redirect()`, `notFound()` and Next.js's other control-flow errors never reach it, and neither do expected failures (`actionFailure`, a thrown `FlowActionError`).
-- `info.input` is the input as it was sent, not yet validated; `info.ctx` is what `ctx` resolved, if it did. The answer is audited as a `failure` with its code.
+- `info.input` is the input as it was sent, not yet validated; `info.ctx` is what `ctx` resolved, if it did. The call is audited as an `error`, with the code of the answer.
 - It works the same in `createMutationHandler` (`mutaflow/http`) and in `createActionClient`, where it is shared by every action.
 
 ### One client for the app's actions
@@ -708,7 +709,9 @@ export const deleteTodoAction = userAction.mutation(deleteTodo, (input, _call, {
 
 - `client.mutation(mutation, handler, options)` is `createMutationAction` with the client's cache bindings, `ctx` and options. The handler and the action's checks get the client's context, typed, and the mutation's declared failure codes still hold.
 - The ctx chain runs in order, once per call; a failure from any of them ends the call before anything else. The next context must keep what the one before had (`{ ...ctx, admin }`), so the checks of the client before it still type-check.
-- Options of an action replace the client's, and options of `extend` replace its parent's, except `authorize`: the parent's runs first, then the next one.
+- Options of an action replace the client's, and options of `extend` replace its parent's, except:
+  - `authorize`: the parent's runs first, then the next one;
+  - `idempotency`, `audit` and `rateLimit`, which are merged field by field. The client can give the shared part (`rateLimit: { limiter, key }`, `idempotency: { store, scope }`), and an action gives only what differs (`rateLimit: { limit: 5, windowMs: 10_000 }`, `idempotency: { waitMs: 15_000 }`). An action whose merged options still miss a required field throws when it is created.
 
 ## Multi-step Mutations (Sagas)
 

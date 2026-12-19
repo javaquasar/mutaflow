@@ -342,7 +342,12 @@ export type MutationRateLimit<TInput, TCtx = undefined> = {
   limiter: RateLimiter;
   limit: number;
   windowMs: number;
-  /** Whose calls are counted together, e.g. `async () => (await auth()).userId`, or `(input, call, { user }) => user.id`. */
+  /**
+   * Whose calls are counted together, e.g. `async () => (await auth()).userId`,
+   * or `(input, call, { user }) => user.id`. Counted per action: the limiter
+   * key is `mutaflow:rate:<action>:<key>`, so actions sharing a limiter and a
+   * key do not share their count, and the key needs no action name.
+   */
   key: (input: TInput, context: ServerActionContext | undefined, ctx: TCtx) => string | Promise<string>;
 };
 
@@ -507,7 +512,7 @@ export function withFlowContract<TInput, TResult, TCtx = undefined>(
     await task();
   }
   // What a call learns on the way, for the audit entry and handleError.
-  type CallState = { replayed: boolean; actor?: string; ctx?: TCtx };
+  type CallState = { replayed: boolean; actor?: string; ctx?: TCtx; handledError?: boolean };
   // Without `ctx`, the context is passed only when the call has one: `action(input)` stays a one-argument call.
   const call = (input: TInput, context: ServerActionContext | undefined, ctx: TCtx) =>
     resolveCtx
@@ -778,6 +783,8 @@ export function withFlowContract<TInput, TResult, TCtx = undefined>(
       }
 
       if (isActionFailure(handled)) {
+        // Audited as an error: the failure is only the answer to it.
+        callState.handledError = true;
         return fail(span, handled);
       }
 
@@ -810,7 +817,7 @@ export function withFlowContract<TInput, TResult, TCtx = undefined>(
           await writeAudit({
             ...base,
             ...(callState.actor !== undefined ? { actor: callState.actor } : {}),
-            outcome: failed ? "failure" : callState.replayed ? "replayed" : "success",
+            outcome: callState.handledError ? "error" : failed ? "failure" : callState.replayed ? "replayed" : "success",
             ...(failed && result.code ? { code: result.code } : {}),
             durationMs: Date.now() - startedAt,
           });

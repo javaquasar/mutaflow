@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 import { actionFailure } from "../packages/mutaflow/dist/index.js";
 import { consistency, defineMutation, tags } from "../packages/mutaflow/dist/next.js";
-import { createActionClient } from "../packages/mutaflow/dist/next/server.js";
+import { createActionClient, createMemoryIdempotencyStore, createMemoryRateLimiter } from "../packages/mutaflow/dist/next/server.js";
 
 const idSchema = {
   "~standard": {
@@ -92,4 +92,57 @@ test("authorize composes: the client's runs first, then the action's; other opti
 
   assert.deepEqual(calls, ["client mine", "action mine", "handler mine", "client locked", "client theirs", "action theirs"]);
   assert.equal(entries.length, 3, "the action's audit replaced the client's");
+});
+
+test("idempotency, audit and rateLimit merge field by field: the client gives the shared part, an action what differs", async () => {
+  const store = createMemoryIdempotencyStore();
+  const entries = [];
+  const client = createActionClient({
+    ctx: () => ({ user: "u1" }),
+    idempotency: { store, scope: (_input, { user }) => user },
+    audit: { write: (entry) => entries.push(entry), actor: ({ user }) => user },
+    // The limiter and the key for every action; each action gives its own limit.
+    rateLimit: { limiter: createMemoryRateLimiter(), key: (_input, _call, { user }) => user },
+  });
+  let runs = 0;
+  const action = client.mutation(deleteTodo, async (input) => (runs++, { id: input.id }), {
+    idempotency: { ttlMs: 60_000 },
+    audit: { input: (input) => input.id },
+    rateLimit: { limit: 2, windowMs: 60_000 },
+  });
+
+  assert.deepEqual(await action({ id: "1" }, { mutationId: "m1" }), { id: "1" });
+  assert.deepEqual(await action({ id: "1" }, { mutationId: "m1" }), { id: "1" });
+  assert.equal(runs, 1, "the client's store answered the retry");
+  assert.equal(
+    (await action({ id: "2" }, { mutationId: "m2" })).code,
+    "rate_limited",
+    "the action's limit with the client's limiter and key",
+  );
+  assert.deepEqual(
+    entries.map((entry) => [entry.outcome, entry.actor, entry.input]),
+    [
+      ["success", "u1", "1"],
+      ["replayed", "u1", "1"],
+      ["failure", "u1", "2"],
+    ],
+    "the client's write and actor, the action's input",
+  );
+});
+
+test("an action whose merged options miss a required field throws when it is created, naming it", () => {
+  const client = createActionClient({ rateLimit: { key: () => "all" } });
+  assert.throws(() => client.mutation(deleteTodo, async (input) => input), /deleteTodo: rateLimit needs limiter, limit, windowMs/);
+  assert.throws(
+    () => createActionClient({}).mutation(deleteTodo, async (input) => input, { idempotency: { ttlMs: 1 } }),
+    /idempotency needs store/,
+  );
+});
+
+test("extend merges the nested options too", async () => {
+  const entries = [];
+  const base = createActionClient({ audit: { write: (entry) => entries.push(entry) } });
+  const withInput = base.extend({ audit: { input: (input) => input.id } });
+  await withInput.mutation(deleteTodo, async (input) => ({ id: input.id }))({ id: "7" });
+  assert.equal(entries[0].input, "7");
 });
