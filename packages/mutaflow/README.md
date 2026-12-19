@@ -647,7 +647,7 @@ export const deleteTodoAction = createMutationAction(deleteTodo, (input, _call, 
 
 - `ctx` resolves what every check needs once per call, so `auth()` is not called in each of them. Its type follows from what it returns: the handler, `authorize`, `rateLimit.key`, `precondition.current` (each after the call's context) and `idempotency.scope` (after the input) get it typed. An `ActionFailure` from it ends the call before anything else runs. For HTTP, `createMutationHandler` passes it the `Request`: `ctx: async (request) => ({ user: await userFrom(request) })`.
 - Order: `ctx` first; then the rate limit, on the raw input; then validation; then `authorize`, the precondition and the handler, on the validated input.
-- A call over the limit is answered with code `"rate_limited"` and `retryAfterMs`; the flow fails without retrying, and `error.retryAfterMs` says when to try again. Over HTTP it is a 429 with `Retry-After`, `"forbidden"` is a 403 and `"unauthorized"` a 401.
+- A call over the limit is answered with code `"rate_limited"` and `retryAfterMs`; the flow fails without retrying, and `error.retryAfterMs` says when to try again. With `waitOnRateLimit: true` on the flow (or `mutation.client(action, { waitOnRateLimit: true })`), the run waits that long instead, keeps its optimistic update, and is sent again with the same mutation id: at most 10 s at a time and twice per run, or what `{ maxWaitMs, maxWaits }` say. Over HTTP it is a 429 with `Retry-After`, `"forbidden"` is a 403 and `"unauthorized"` a 401.
 - Audit entries: `{ action, mutationId, actor, outcome, code, at, durationMs, traceparent, input }`, where `outcome` is `success`, `replayed` (a retry answered from the idempotency store), `failure` (with its `code`, also `forbidden` and `rate_limited`) or `error` (the handler threw). `actor` is what `audit.actor` read from `ctx`; a call that `ctx` refused has none. A `write` or `actor` that throws is logged and does not change the answer.
 - Limiters: `createMemoryRateLimiter()` for tests and one server, `createRedisRateLimiter(client)` from `mutaflow/redis` (one atomic script per call), or your own `RateLimiter` (`hit(key, limit, windowMs)`). A limiter that throws (Redis down) makes the call throw, and the handler does not run.
 
@@ -1093,14 +1093,14 @@ The packages are ESM with `sideEffects: false`, and each feature is its own modu
 <!-- size-table:start (npm run size -- --readme) -->
 | Import | gzip |
 |---|---|
-| `createFlow`, `runFlow` | 5.9 kB |
-| `useFlow`, `createResourceStore`, `useResource` | 7.3 kB |
-| `useOptimisticFlow` | 7.1 kB |
+| `createFlow`, `runFlow` | 6.1 kB |
+| `useFlow`, `createResourceStore`, `useResource` | 7.5 kB |
+| `useOptimisticFlow` | 7.3 kB |
 | `defineMutation`, `createServerActionAdapter` (`mutaflow/next`) | 1.7 kB |
-| `createMutationOutbox`, IndexedDB storage | 7.5 kB |
+| `createMutationOutbox`, IndexedDB storage | 7.7 kB |
 | `createQueryCacheStore` (`mutaflow/query`) | 1.5 kB |
 | `MutaflowDevtools` overlay (`@mutaflow/devtools`) | 6.5 kB |
-| everything in `mutaflow` | 10.3 kB |
+| everything in `mutaflow` | 10.5 kB |
 <!-- size-table:end -->
 
 The table is generated (`npm run size -- --readme`), and CI fails when it is out of date. CI also fails when an import grows past its budget (`scripts/bundle-budget.json`), or pulls in a module it does not import, such as record and replay or three-way merge, with esbuild or with Rollup. Run `npm run size` to see the numbers.

@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Added
+
+- Flows can wait out a rate limit: with `waitOnRateLimit: true`, a run answered with code `"rate_limited"` and `retryAfterMs` keeps its optimistic update, waits that long and calls the action again with the same mutation id, at most 10 s at a time and twice per run (`{ maxWaitMs, maxWaits }` change that). A longer wait ends the run with the failure, as before; cancelling during the wait cancels the run.
+
 ## 1.0.0-rc.7
 
 The eighth release candidate of 1.0, under the `next` dist-tag: `npm install mutaflow@next`. It adds an action client, `createActionClient`, which shares the cache bindings, context and options of an app's server actions, with `extend` to chain contexts. The change is additive. All four packages are released at 1.0.0-rc.7; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0-rc.7`.

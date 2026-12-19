@@ -133,6 +133,10 @@ type FlowConfig<TInput, TResult, TMeta extends FlowMeta = FlowMeta, TState = any
     name?: string;
     concurrency?: FlowConcurrency<TInput>;
     undo?: FlowUndo;
+    waitOnRateLimit?: boolean | {
+        maxWaitMs?: number;
+        maxWaits?: number;
+    };
     tempId?: FlowTempId<TInput, TResult>;
     coalesce?: FlowCoalesce<TInput>;
     action: FlowAction<TInput, TResult | ActionFailure<any>> | FlowActionAdapter<TInput, TResult | ActionFailure<any>>;

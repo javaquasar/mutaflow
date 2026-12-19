@@ -163,6 +163,33 @@ async function runWithMiddleware<TInput, TResult, TMeta extends FlowMeta>(
 
 type EmittedEvent = Omit<MutationEvent, "flowName" | "timestamp" | "flowId" | "meta" | "input">;
 
+/** How long to wait out a rate-limit failure before calling again, or undefined to end the run. */
+function rateLimitDelay(
+  setting: boolean | { maxWaitMs?: number; maxWaits?: number } | undefined,
+  error: unknown,
+  waitsSoFar: number,
+): number | undefined {
+  if (!setting || !isFlowActionError(error) || error.code !== "rate_limited" || error.retryAfterMs === undefined) {
+    return undefined;
+  }
+
+  const { maxWaitMs = 10_000, maxWaits = 2 } = setting === true ? {} : setting;
+  return waitsSoFar < maxWaits && error.retryAfterMs <= maxWaitMs ? Math.max(0, error.retryAfterMs) : undefined;
+}
+
+/** Resolves after `ms`, or as soon as the run is cancelled. */
+function delayUnlessAborted(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", done, { once: true });
+  });
+}
+
 export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(
   flow: FlowDefinition<TInput, TResult, TMeta>,
   input: TInput,
@@ -177,6 +204,7 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
   // Claimed before anything is awaited, so a run started right after this one sees it.
   const createdTempId = flow.config.tempId?.from(input);
   let tempIdSettled = false;
+  let rateLimitWaits = 0;
   let lastError: unknown;
   let lastCancelled = false;
   let wasQueued = false;
@@ -702,6 +730,15 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
             break;
           } catch (error) {
             const cancelled = controller.signal.aborted || isAbortError(error);
+            const waitMs = cancelled ? undefined : rateLimitDelay(flow.config.waitOnRateLimit, error, rateLimitWaits);
+
+            // A rate limit with a known end: wait it out, then call again.
+            if (waitMs !== undefined) {
+              rateLimitWaits += 1;
+              emit({ type: "flow:retrying", attempt, stage: "running", error, target: optimisticTarget });
+              await delayUnlessAborted(waitMs, controller.signal);
+              continue;
+            }
 
             // Expected failures (validation, conflicts) would fail the same way again.
             if (!cancelled && attempt <= retries && !isFlowActionError(error)) {
