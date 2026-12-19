@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Added
+
+- `after` option on `createMutationAction`, `withFlowContract`, `createMutationHandler` and `createActionClient`: pass `after` from `next/server` and the audit write and the realtime `broadcast` run after the response is sent, so the user does not wait for them. The entry and the message are the same; a task that throws is logged. Without it they run before the action answers, as before.
+
 ## 1.0.0-rc.10
 
 The eleventh release candidate of 1.0, under the `next` dist-tag: `npm install mutaflow@next`. It exports `getFormErrors`, the mapping from a failed submission to field and form errors, for forms with their own library. The change is additive. All four packages are released at 1.0.0-rc.10; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0-rc.10`.

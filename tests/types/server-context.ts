@@ -88,3 +88,7 @@ createMutationAction(
     },
   },
 );
+
+// Next.js's after() fits the after option.
+declare function nextAfter<T>(task: Promise<T> | (() => T | Promise<T>)): void;
+createMutationAction(rename, async (input) => ({ id: input.id }), {}, { after: nextAfter });

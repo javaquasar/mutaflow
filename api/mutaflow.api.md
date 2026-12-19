@@ -767,6 +767,7 @@ type FlowContractActionOptions<TInput = any, TCtx = undefined> = ApplyFlowContra
         invalidations: InvalidateEntry[];
         mutationId?: string;
     }) => void | Promise<void>;
+    after?: (task: () => Promise<void>) => void;
     handleError?: (error: unknown, info: {
         action: string;
         input: TInput;

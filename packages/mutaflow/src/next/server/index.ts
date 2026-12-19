@@ -316,6 +316,13 @@ export type FlowContractActionOptions<TInput = any, TCtx = undefined> = ApplyFlo
    */
   broadcast?: (message: { action: string; invalidations: InvalidateEntry[]; mutationId?: string }) => void | Promise<void>;
   /**
+   * Runs the audit write and the broadcast after the response is sent, so the
+   * user does not wait for them: pass `after` from `next/server`. Without it
+   * they run before the action answers. What they record is the same; a task
+   * that throws is logged.
+   */
+  after?: (task: () => Promise<void>) => void;
+  /**
    * Called when the call throws an error that is not an expected failure: a
    * bug, the database down. Report it, and return an `ActionFailure` to answer
    * with it instead of the error, whose message Next.js hides in production:
@@ -491,6 +498,14 @@ export function withFlowContract<TInput, TResult, TCtx = undefined>(
 ): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>> {
   const name = options.name || action.name || "serverAction";
   const { precondition, authorize, rateLimit, audit, handleError, ctx: resolveCtx } = options;
+  // After the response with `options.after`, else now. The task logs its own errors.
+  async function runLater(task: () => Promise<void>) {
+    if (options.after) {
+      options.after(task);
+      return;
+    }
+    await task();
+  }
   // What a call learns on the way, for the audit entry and handleError.
   type CallState = { replayed: boolean; actor?: string; ctx?: TCtx };
   // Without `ctx`, the context is passed only when the call has one: `action(input)` stays a one-argument call.
@@ -534,16 +549,20 @@ export function withFlowContract<TInput, TResult, TCtx = undefined>(
       await options.onApplied?.(summary);
     }
 
-    if (fresh && options.broadcast && summary.invalidations.length > 0) {
-      try {
-        await options.broadcast({
-          action: name,
-          invalidations: summary.invalidations,
-          ...(fresh.mutationId ? { mutationId: fresh.mutationId } : {}),
-        });
-      } catch (error) {
-        console.error("[mutaflow] broadcast failed", error);
-      }
+    const broadcast = options.broadcast;
+    if (fresh && broadcast && summary.invalidations.length > 0) {
+      const message = {
+        action: name,
+        invalidations: summary.invalidations,
+        ...(fresh.mutationId ? { mutationId: fresh.mutationId } : {}),
+      };
+      await runLater(async () => {
+        try {
+          await broadcast(message);
+        } catch (error) {
+          console.error("[mutaflow] broadcast failed", error);
+        }
+      });
     }
 
     return result;
@@ -673,11 +692,13 @@ export function withFlowContract<TInput, TResult, TCtx = undefined>(
   }
 
   async function writeAudit(entry: AuditEntry) {
-    try {
-      await audit?.write(entry);
-    } catch (error) {
-      console.error("[mutaflow] audit write failed", error);
-    }
+    await runLater(async () => {
+      try {
+        await audit?.write(entry);
+      } catch (error) {
+        console.error("[mutaflow] audit write failed", error);
+      }
+    });
   }
 
   async function guardedCall(
