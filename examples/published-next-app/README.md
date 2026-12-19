@@ -4,7 +4,7 @@ This example consumes the published npm packages instead of the local workspace 
 
 ## What It Shows
 
-- `mutaflow` and `@mutaflow/devtools` 1.0.0-rc.5 installed from npm (the `next` dist-tag)
+- `mutaflow` and `@mutaflow/devtools` 1.0.0-rc.11 installed from npm (the `next` dist-tag)
 - a real Next.js 16 App Router page and Server Action, with `updateTag` for read-your-own-writes
 - `useFlowForm` on a plain `<form action>`, with field errors from the client and the server
 - optimistic insert through React `useOptimistic` over Server Component data
@@ -62,7 +62,7 @@ To try unpublished packages, build and pack them from the repository root, then 
 ```powershell
 npm run build
 npm pack --workspace mutaflow --workspace @mutaflow/devtools --pack-destination $env:TEMP
-npm install --no-save "$env:TEMP\mutaflow-1.0.0-rc.5.tgz" "$env:TEMP\mutaflow-devtools-1.0.0-rc.5.tgz"
+npm install --no-save "$env:TEMP\mutaflow-1.0.0-rc.11.tgz" "$env:TEMP\mutaflow-devtools-1.0.0-rc.11.tgz"
 ```
 
 ## Why This Example Exists
