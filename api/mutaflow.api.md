@@ -706,17 +706,20 @@ const tags: BuilderProxy;
 ## mutaflow/next/server
 
 ```ts
+/** @experimental */
 type ActionClient<TCtx> = {
     mutation<TInput, TResult, TCode extends string = string>(mutation: Mutation<TInput, TResult, TCode>, handler: (input: TInput, context: ServerActionContext | undefined, ctx: TCtx) => Promise<TResult | ActionFailure<any, DeclaredCode<TCode> | MutaflowFailureCode>>, options?: ActionClientMutationOptions<TInput, TCtx>): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput, TCode | MutaflowFailureCode>>;
     extend<TNext extends ContextOf<TCtx> = ContextOf<TCtx>>(options: ActionClientOptions<TNext> & {
         ctx?: (ctx: TCtx, context: ServerActionContext | undefined) => TNext | ActionFailure<any> | Promise<TNext | ActionFailure<any>>;
     }): ActionClient<TNext>;
 };
+/** @experimental */
 type ActionClientMutationOptions<TInput, TCtx> = Omit<FlowContractActionOptions<TInput, TCtx>, "ctx" | "idempotency" | "audit" | "rateLimit"> & {
     idempotency?: Partial<IdempotencyOptions<TInput, TCtx>>;
     audit?: Partial<NonNullable<FlowContractActionOptions<TInput, TCtx>["audit"]>>;
     rateLimit?: Partial<MutationRateLimit<TInput, TCtx>>;
 };
+/** @experimental */
 type ActionClientOptions<TCtx> = Omit<FlowContractActionOptions<unknown, TCtx>, "ctx" | "name" | "precondition" | "authorize" | "rateLimit" | "idempotency" | "audit"> & {
     cache?: NextCacheBindings;
     authorize?: (input: unknown, context: ServerActionContext | undefined, ctx: TCtx) => boolean | ActionFailure<any> | Promise<boolean | ActionFailure<any>>;
@@ -851,6 +854,7 @@ function applyFlowContract<TInput, TResult>(contract: FlowContract<TInput, TResu
 function applyNextInvalidations(invalidations: InvalidateEntry[], bindings: NextCacheBindings, options?: ApplyInvalidationsOptions): Promise<NextServerExecutionSummary>;
 function applyNextServerConsistency(preset: ConsistencyPreset, bindings: NextCacheBindings, options?: Omit<ApplyInvalidationsOptions, "strategy" | "readYourOwnWrites">): Promise<NextServerExecutionSummary>;
 function checkPrecondition<TInput, TCtx = undefined>(precondition: MutationPrecondition<TInput, TCtx>, input: TInput, ctx?: TCtx): Promise<ActionFailure<TInput> | undefined>;
+/** @experimental */
 function createActionClient<TCtx = undefined>(options?: ActionClientOptions<TCtx> & {
     ctx?: ServerContextResolver<TCtx>;
 }): ActionClient<TCtx>;

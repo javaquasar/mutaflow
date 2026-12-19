@@ -20,7 +20,7 @@ Where Mutaflow goes next. Everything this page planned up to 0.7 has shipped (se
 ### 1.0
 
 - The stable APIs and `PROTOCOL_VERSION` 1 are frozen.
-- The experimental entry points stay experimental where they have not been used in real apps yet: `mutaflow/realtime`, `saga`, `query`, `swr`, `postgres`, `react-native` and `@mutaflow/eslint-plugin`. Nothing waits for them; each becomes stable in a minor release after 1.0 once it has.
+- The experimental entry points stay experimental where they have not been used in real apps yet: `mutaflow/realtime`, `saga`, `query`, `swr`, `postgres`, `react-native` and `@mutaflow/eslint-plugin`. Nothing waits for them; each becomes stable in a minor release after 1.0 once it has. So does the single export `createActionClient` (`mutaflow/next/server`), added in rc.7.
 
 ## After 1.0
 
