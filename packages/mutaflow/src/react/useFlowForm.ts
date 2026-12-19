@@ -1,7 +1,8 @@
 import { useActionState, useMemo, useSyncExternalStore } from "react";
 
-import { FlowActionError, isActionFailure, isFlowActionError } from "../core/actionFailure.js";
-import { formTextValues, isFlowFormValidationError } from "../core/form.js";
+import { FlowActionError, isActionFailure } from "../core/actionFailure.js";
+import { formTextValues } from "../core/form.js";
+import { getFormErrors } from "../core/formErrors.js";
 import type {
   FlowDefinition,
   FlowFormState,
@@ -18,8 +19,6 @@ import { useOptimisticWithOutbox } from "./useOptimisticFlow.js";
 // Without `state` (TState stays `undefined`), any flow state is accepted.
 type FlowStateFor<T> = [T] extends [undefined] ? any : [T][T extends any ? 0 : never];
 
-type MappedErrors = { fieldErrors?: { [field: string]: string[] | undefined }; formErrors?: string[] };
-
 // Shown while a submission runs, so the last one's errors are not: they may no longer apply.
 const noFieldErrors = Object.freeze({});
 const noFormErrors: string[] = Object.freeze([]) as unknown as string[];
@@ -30,71 +29,6 @@ const noFormAction = async (state: any) => state;
 const subscribeNever = () => () => {};
 const isHydrated = () => true;
 const isServer = () => false;
-
-function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((item) => typeof item === "string");
-}
-
-/**
- * Reads next-safe-action validation errors in both shapes it produces:
- * flattened (`{ formErrors, fieldErrors }`) and formatted (`{ _errors, field: { _errors } }`).
- */
-function fromValidationErrors(validationErrors: unknown): MappedErrors | undefined {
-  if (!validationErrors || typeof validationErrors !== "object") {
-    return undefined;
-  }
-
-  const source = validationErrors as Record<string, unknown>;
-
-  if ("fieldErrors" in source || "formErrors" in source) {
-    const fieldErrors: Record<string, string[]> = {};
-
-    for (const [field, messages] of Object.entries((source.fieldErrors ?? {}) as Record<string, unknown>)) {
-      if (isStringArray(messages) && messages.length > 0) {
-        fieldErrors[field] = messages;
-      }
-    }
-
-    return { fieldErrors, formErrors: isStringArray(source.formErrors) ? source.formErrors : [] };
-  }
-
-  const fieldErrors: Record<string, string[]> = {};
-
-  for (const [field, value] of Object.entries(source)) {
-    if (field === "_errors") {
-      continue;
-    }
-
-    const messages = value && typeof value === "object" ? (value as { _errors?: unknown })._errors : undefined;
-
-    if (isStringArray(messages) && messages.length > 0) {
-      fieldErrors[field] = messages;
-    }
-  }
-
-  return { fieldErrors, formErrors: isStringArray(source._errors) ? source._errors : [] };
-}
-
-function defaultMapError(error: unknown): MappedErrors | undefined {
-  if (isFlowFormValidationError(error)) {
-    return { fieldErrors: error.fieldErrors, formErrors: error.formErrors };
-  }
-
-  // Returned by the Server Action as actionFailure(...). A failure without
-  // field or form errors still shows its message as a form error.
-  if (isFlowActionError(error)) {
-    const hasFieldErrors = Object.values(error.fieldErrors).some((messages) => Array.isArray(messages) && messages.length > 0);
-    const formErrors = error.formErrors.length > 0 || hasFieldErrors ? error.formErrors : [error.message];
-    return { fieldErrors: error.fieldErrors, formErrors };
-  }
-
-  // NextSafeActionError, detected by shape so this module does not import the adapters.
-  if (error && typeof error === "object" && (error as { kind?: unknown }).kind === "validation") {
-    return fromValidationErrors((error as { details?: { validationErrors?: unknown } }).details?.validationErrors);
-  }
-
-  return undefined;
-}
 
 /**
  * Runs a flow from a `<form action>` through React `useActionState`.
@@ -156,7 +90,7 @@ export function useFlowForm<TInput, TResult, TState = undefined, TMeta extends F
   type Values = State["values"];
 
   function failure(error: unknown, values: Record<string, string>, cancelled = false): State {
-    const mapped = cancelled ? undefined : (options.mapError?.(error) ?? defaultMapError(error));
+    const mapped = cancelled ? undefined : (options.mapError?.(error) ?? getFormErrors(error));
 
     return {
       status: cancelled ? "cancelled" : mapped ? "invalid" : "error",

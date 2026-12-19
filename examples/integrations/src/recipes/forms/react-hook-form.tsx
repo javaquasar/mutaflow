@@ -3,7 +3,7 @@
 // item, retries, events, and the server's answer as field errors.
 import { standardSchemaResolver } from "@hookform/resolvers/standard-schema";
 import { useForm, type FieldValues, type Path, type UseFormSetError } from "react-hook-form";
-import { isFlowActionError } from "mutaflow";
+import { getFormErrors, isFlowActionError } from "mutaflow";
 import { useOptimisticFlow } from "mutaflow/react";
 
 import { createTodo, createTodoInput, type CreateTodoFlow, type CreateTodoInput, type Todo } from "./create-todo";
@@ -14,21 +14,18 @@ import { createTodo, createTodoInput, type CreateTodoFlow, type CreateTodoInput,
  * field errors) on `root.server`. Returns false for any other error.
  */
 export function setServerErrors<T extends FieldValues>(error: unknown, setError: UseFormSetError<T>): boolean {
-  if (!isFlowActionError(error)) {
+  const errors = getFormErrors(error);
+  if (!errors) {
     return false;
   }
 
-  let fields = 0;
-  for (const [field, messages] of Object.entries(error.fieldErrors) as Array<[string, string[] | undefined]>) {
+  for (const [field, messages] of Object.entries(errors.fieldErrors) as Array<[string, string[] | undefined]>) {
     if (messages?.[0]) {
       setError(field as Path<T>, { type: "server", message: messages[0] });
-      fields += 1;
     }
   }
-
-  const formMessage = error.formErrors[0] ?? (fields === 0 ? error.message : undefined);
-  if (formMessage) {
-    setError("root.server", { type: "server", message: formMessage });
+  if (errors.formErrors[0]) {
+    setError("root.server", { type: "server", message: errors.formErrors[0] });
   }
   return true;
 }

@@ -26,7 +26,7 @@ const onSubmit = form.handleSubmit(async (input) => {
 });
 ```
 
-`setServerErrors` is part of the example, about 15 lines. It puts each field error of the failure on its field with `setError(field, ...)`. A form error, or the message of a failure without field errors, goes on `root.server`.
+`setServerErrors` is part of the example, about 15 lines. It reads the failure with `getFormErrors(error)` from `mutaflow`, which gives `{ fieldErrors, formErrors }` (the message of a failure without field errors is a form error). Each field error goes on its field with `setError(field, ...)`, and a form error goes on `root.server`.
 
 - **The schema runs twice.** In the form, `handleSubmit` calls the flow only with values the schema accepted, already transformed (trimmed). The server action checks them again, because it is a public endpoint.
 - **What the user typed stays** after a failure, because react-hook-form does not reset the fields. Call `form.reset()` only after a success.
@@ -49,7 +49,7 @@ const form = useForm({
 });
 ```
 
-The flow runs in the async submit validator. Whatever the validator returns becomes the form's errors, so `serverErrors` (also part of the example) returns `{ form, fields }`. The fields' server errors then show like any other validation error, in `field.state.meta.errors`. `onSubmit` is called only when the validator returned nothing, which means the submission succeeded.
+The flow runs in the async submit validator. Whatever the validator returns becomes the form's errors, so `serverErrors` (also part of the example) turns `getFormErrors(error)` into `{ form, fields }`. The fields' server errors then show like any other validation error, in `field.state.meta.errors`. `onSubmit` is called only when the validator returned nothing, which means the submission succeeded.
 
 - The sync `onSubmit` schema must pass before the flow runs. Parse inside the validator to send the transformed values.
 - A thrown error, not an `actionFailure`, becomes a form error here ("Could not save").
