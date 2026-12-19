@@ -2,7 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 1.0.0-rc.11
+
+The twelfth release candidate of 1.0, under the `next` dist-tag: `npm install mutaflow@next`. It adds an `after` option: pass `after` from `next/server` and the audit write and the realtime broadcast run after the response is sent. The change is additive. All four packages are released at 1.0.0-rc.11; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0-rc.11`.
 
 ### Added
 
