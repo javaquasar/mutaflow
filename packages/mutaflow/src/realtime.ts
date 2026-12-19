@@ -203,6 +203,10 @@ export function createInvalidationHub(options: InvalidationHubOptions = {}): Inv
   const transport = options.transport ?? createLocalInvalidationTransport();
   const keep = options.replay ?? 100;
   const recent: InvalidationMessage[] = [];
+  // The position just before recent[0]: a client that reconnects from here
+  // missed exactly what recent holds. A new marker after a gap, so a client
+  // from before the gap gets a reset.
+  let beforeFirst = `start-${randomId()}`;
   const listeners = new Set<(message: InvalidationMessage) => void>();
   const resetListeners = new Set<() => void>();
 
@@ -210,7 +214,8 @@ export function createInvalidationHub(options: InvalidationHubOptions = {}): Inv
     (message) => {
       recent.push(message);
       if (recent.length > keep) {
-        recent.splice(0, recent.length - keep);
+        const dropped = recent.splice(0, recent.length - keep);
+        beforeFirst = dropped[dropped.length - 1]!.id;
       }
 
       for (const listener of [...listeners]) {
@@ -220,6 +225,7 @@ export function createInvalidationHub(options: InvalidationHubOptions = {}): Inv
     () => {
       // Messages were lost: the replay buffer has a hole, and clients must refresh.
       recent.length = 0;
+      beforeFirst = `start-${randomId()}`;
       for (const listener of [...resetListeners]) {
         listener();
       }
@@ -272,13 +278,17 @@ export function createInvalidationHub(options: InvalidationHubOptions = {}): Inv
           // Messages missed while reconnecting, or a reset when they are gone.
           const lastId = request.headers.get("last-event-id");
           if (lastId) {
-            const index = recent.findIndex((message) => message.id === lastId);
-            if (index === -1) {
+            const index = lastId === beforeFirst ? -1 : recent.findIndex((message) => message.id === lastId);
+            if (lastId !== beforeFirst && index === -1) {
               send("event: reset\ndata: {}\n\n");
             } else {
               recent.slice(index + 1).forEach(sendMessage);
             }
           }
+          // The position of the stream, without an event: a client that has
+          // received nothing yet (or only messages its filter left out)
+          // reconnects from here, and gets what it missed while it was down.
+          send(`id: ${recent.length > 0 ? recent[recent.length - 1]!.id : beforeFirst}\n\n`);
 
           const unsubscribe = hub.subscribe(sendMessage, () => send("event: reset\ndata: {}\n\n"));
           const heartbeat = setInterval(() => send(": ping\n\n"), heartbeatMs);

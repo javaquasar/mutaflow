@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 
 - `createActionClient` and its types `ActionClient`, `ActionClientOptions` and `ActionClientMutationOptions` are marked `@experimental`: added in rc.7 and changed in rc.12, they have been used only in the examples so far. Their options may still change in a 1.x minor release; they become stable once used in real apps for a minor release, as [STABILITY](docs/STABILITY.md) describes. Nothing changes in the code; `createMutationAction` stays the stable way to write the same action.
 
+### Fixed
+
+- `mutaflow/realtime`: a page whose stream dropped before it had received a message missed what was published while it was down. EventSource sends `Last-Event-ID` only after a message with an id, so the reconnect looked like a new page. A stream now starts with its position, an `id:` line without an event, and the browser reconnects from there. A page that reconnects from a message the buffer no longer keeps, but after which every message is kept, now gets those messages instead of a reset. Found by using realtime in `examples/next-app`.
+
 ## 1.0.0-rc.12
 
 The thirteenth release candidate of 1.0, under the `next` dist-tag: `npm install mutaflow@next`. It fixes what using the rc.6–rc.11 server APIs in `examples/next-app` found: `createActionClient` merges `idempotency`, `audit` and `rateLimit` field by field, and a handled unexpected error is audited as `error`. All four packages are released at 1.0.0-rc.12; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0-rc.12`.
