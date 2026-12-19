@@ -529,3 +529,60 @@ test("handleError: nothing returned rethrows the error; a hook that throws is lo
   assert.deepEqual(calls, ["crash", "crash"], "only the unexpected errors");
   assert.match(errors[0], /handleError threw/);
 });
+
+test("with after, the audit write and the broadcast wait until the response is out, and record the same", async () => {
+  const deferred = [];
+  const order = [];
+  const entries = [];
+  const messages = [];
+  const renameTodo = defineMutation({ name: "renameTodo", invalidate: [{ kind: "tag", value: "todos" }] });
+  const action = createMutationAction(
+    renameTodo,
+    async (input) => (order.push("handler"), { id: input.id }),
+    { revalidateTag: () => {} },
+    {
+      audit: { write: (entry) => (order.push("audit"), entries.push(entry)) },
+      broadcast: (message) => (order.push("broadcast"), messages.push(message)),
+      after: (task) => deferred.push(task),
+    },
+  );
+
+  const answer = await action({ id: "1" }, { mutationId: "m1" });
+  order.push("answered");
+  assert.deepEqual(answer, { id: "1" });
+  assert.equal(deferred.length, 2);
+  assert.deepEqual(entries, [], "nothing written before the answer");
+
+  for (const task of deferred) await task();
+  assert.deepEqual(order, ["handler", "answered", "broadcast", "audit"]);
+  assert.equal(entries[0].outcome, "success");
+  assert.equal(entries[0].mutationId, "m1");
+  assert.deepEqual(messages, [{ action: "renameTodo", invalidations: [{ kind: "tag", value: "todos" }], mutationId: "m1" }]);
+});
+
+test("a deferred audit write that throws is logged, after the answer went out", async () => {
+  const errors = [];
+  const originalError = console.error;
+  console.error = (...args) => errors.push(args.map(String).join(" "));
+  const deferred = [];
+  try {
+    const action = createMutationAction(
+      deleteTodo,
+      async () => ({ ok: true }),
+      {},
+      {
+        audit: {
+          write: () => {
+            throw new Error("disk full");
+          },
+        },
+        after: (task) => deferred.push(task),
+      },
+    );
+    assert.deepEqual(await action({ id: "1" }), { ok: true });
+    await deferred[0]();
+  } finally {
+    console.error = originalError;
+  }
+  assert.match(errors[0], /audit write failed.*disk full/);
+});
