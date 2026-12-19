@@ -1,5 +1,8 @@
 "use client";
 
+import { useState } from "react";
+
+import { getFormErrors } from "mutaflow";
 import { useFlowForm, useFlowState, useMutationEvents, useOptimisticFlow } from "mutaflow/react";
 
 import { events, type ClientTodo } from "../../lib/client-store";
@@ -8,7 +11,14 @@ import { createTodoFlow, deleteTodoFlow, toggleTodoFlow } from "../../lib/flows"
 import { SavingSummary, TodoSaveStatus } from "./SaveStatus";
 import { UndoToast } from "./UndoToast";
 
+// What a failed toggle or delete says, for the line above the list: the
+// server's message ("This todo no longer exists", or handleError's for a bug).
+function failureMessage(error: unknown) {
+  return getFormErrors(error)?.formErrors[0] ?? "Could not save the change. Try again.";
+}
+
 export function TodoExperience({ todos: serverTodos }: { todos: ClientTodo[] }) {
+  const [listError, setListError] = useState<string | null>(null);
   // serverTodos comes from the Server Component and is refreshed by the
   // contract revalidation; form.state adds the in-flight optimistic items.
   // The flow brings createTodo's parse: the form is validated with the shared
@@ -18,9 +28,17 @@ export function TodoExperience({ todos: serverTodos }: { todos: ClientTodo[] }) 
   const form = useFlowForm(createTodoFlow, { state: serverTodos, events, retries: 1, formAction: createTodoFormAction });
   // The toggle's optimistic state sits on top of the form's: a new todo and a
   // checked box both show at once.
-  const toggle = useOptimisticFlow(toggleTodoFlow, form.state, { events });
+  const toggle = useOptimisticFlow(toggleTodoFlow, form.state, {
+    events,
+    onSuccess: () => setListError(null),
+    onError: (error) => setListError(failureMessage(error)),
+  });
   // Deletes hide the todo at once and reach the server after the undo window.
-  const remove = useOptimisticFlow(deleteTodoFlow, toggle.state, { events });
+  const remove = useOptimisticFlow(deleteTodoFlow, toggle.state, {
+    events,
+    onSuccess: () => setListError(null),
+    onError: (error) => setListError(failureMessage(error)),
+  });
   const todos = remove.state;
   const flowState = useFlowState(events, "createTodoAction");
   const mutationEvents = useMutationEvents(events);
@@ -96,6 +114,12 @@ export function TodoExperience({ todos: serverTodos }: { todos: ClientTodo[] }) 
         <div>Event count: {mutationEvents.length}</div>
         <SavingSummary />
       </div>
+
+      {listError ? (
+        <div role="alert" style={{ color: "#d1242f", fontSize: 14 }}>
+          {listError}
+        </div>
+      ) : null}
 
       <UndoToast todos={toggle.state} undo={(flowId) => remove.cancel(flowId)} />
 

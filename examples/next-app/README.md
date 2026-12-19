@@ -6,7 +6,14 @@ A full App Router example for Mutaflow.
 
 - real Next.js App Router structure
 - a real server action in [app/actions.ts](app/actions.ts)
-- one mutation definition in [lib/todos.mutation.ts](lib/todos.mutation.ts) with `defineMutation`: the name, a zod input schema and the cache contract. `createMutationAction(createTodo, ...)` validates the input again on the server and applies the contract; `createTodo.client(...)` builds the flow that reports the same invalidations and validates the form with the same schema
+- one action client for every server action, in [lib/action-client.ts](lib/action-client.ts) (`createActionClient`), set once:
+  - the cache bindings;
+  - the user, as a typed `ctx` read from a cookie that [proxy.ts](proxy.ts) gives each browser;
+  - idempotency per user;
+  - an audit entry per call with the user as `actor`, written after the response with Next's `after()` (see `/api/audit`);
+  - `handleError`, which logs an unexpected error and answers with a message the form shows. Try the title `simulate outage`.
+- a rate limit of 5 new todos per 10 seconds per user. The client flow waits it out (`waitOnRateLimit`): a sixth todo stays on screen as pending and is saved when the window allows it.
+- one mutation definition in [lib/todos.mutation.ts](lib/todos.mutation.ts) with `defineMutation`: the name, a zod input schema and the cache contract. `action.mutation(createTodo, ...)` validates the input again on the server and applies the contract; `createTodo.client(...)` builds the flow that reports the same invalidations and validates the form with the same schema
 - a form submitted through `useFlowForm` in [app/_components/TodoExperience.tsx](app/_components/TodoExperience.tsx): `<form action>` with `useActionState`, field errors from the schema and from the server, and optimistic UI. The todo list comes from the Server Component, and the optimistic item is layered on top with React `useOptimistic`
 - the list is cached with the `todos.list` tag ([lib/data.ts](lib/data.ts)), which the contract revalidates, so the real todo replaces the optimistic one in the same transition
 - a flow defined in [lib/flows.ts](lib/flows.ts)
@@ -20,6 +27,7 @@ A full App Router example for Mutaflow.
 
 - [lib/todos.mutation.ts](lib/todos.mutation.ts)
 - [app/page.tsx](app/page.tsx)
+- [lib/action-client.ts](lib/action-client.ts)
 - [app/actions.ts](app/actions.ts)
 - [app/_components/TodoExperience.tsx](app/_components/TodoExperience.tsx)
 - [app/_components/DevtoolsPanel.tsx](app/_components/DevtoolsPanel.tsx)

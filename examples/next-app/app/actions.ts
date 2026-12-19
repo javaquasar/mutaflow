@@ -1,17 +1,16 @@
 "use server";
 
-// `updateTag` (Next.js 16) gives `consistency.immediate` read-your-own-writes
-// semantics. Without it, on Next.js 15, tags are expired with `revalidateTag`.
-import { revalidatePath, revalidateTag, updateTag } from "next/cache";
-
 import { actionFailure } from "mutaflow";
-import { createFormAction, createMutationAction } from "mutaflow/next/server";
+import { createFormAction } from "mutaflow/next/server";
 
+// The cache bindings (`updateTag` gives `consistency.immediate`
+// read-your-own-writes on Next.js 16), the user, the audit log and the
+// handling of unexpected errors come from the action client.
+import { action, rateLimiter } from "../lib/action-client";
 import { deleteTodo as removeTodo, insertTodo, setTodoDone, titleExists } from "../lib/data";
-import { idempotencyStore } from "../lib/idempotency";
 import { createTodo, deleteTodo, toggleTodo, type CreatedTodo, type CreateTodoInput } from "../lib/todos.mutation";
 
-// createMutationAction validates the input with the shared schema (an empty
+// action.mutation validates the input with the shared schema (an empty
 // title comes back as a field error without running the handler), then applies
 // the contract after the handler succeeds.
 //
@@ -22,9 +21,19 @@ import { createTodo, deleteTodo, toggleTodo, type CreatedTodo, type CreateTodoIn
 // The form retries once (`retries: 1`). If the response of the first call is
 // lost after the todo was inserted, the retry carries the same mutation id and
 // gets the stored result: no second todo, and no "already exists" error.
-export const createTodoAction = createMutationAction(
+//
+// Each user may create 5 todos per 10 seconds. The client flow waits out the
+// limit (`waitOnRateLimit`, lib/flows.ts): a sixth todo stays on screen as
+// pending and is sent when the window allows it.
+export const createTodoAction = action.mutation(
   createTodo,
   async (input) => {
+    // Try the title "simulate outage": the handler throws, as it would with
+    // the database down, and the action client's handleError answers.
+    if (input.title === "simulate outage") {
+      throw new Error("Simulated database outage");
+    }
+
     if (await titleExists(input.title)) {
       return actionFailure<CreateTodoInput, "title_taken">({
         code: "title_taken",
@@ -39,9 +48,9 @@ export const createTodoAction = createMutationAction(
 
     return created;
   },
-  { revalidateTag, updateTag, revalidatePath },
   {
-    idempotency: { store: idempotencyStore },
+    // Per user and per action: the limiter keys each action's calls apart.
+    rateLimit: { limiter: rateLimiter, limit: 5, windowMs: 10_000, key: (_input, _call, { user }) => user.id },
     onApplied: (summary) => {
       console.log(
         "[mutaflow] applied",
@@ -62,30 +71,22 @@ export const createTodoFormAction = createFormAction(createTodo, createTodoActio
 
 // Called for the first and the newest click per todo: the client flow skips the
 // clicks in between (concurrency "latest", see lib/flows.ts).
-export const toggleTodoAction = createMutationAction(
-  toggleTodo,
-  async (input) => {
-    const todo = await setTodoDone(input.id, input.done);
+export const toggleTodoAction = action.mutation(toggleTodo, async (input) => {
+  const todo = await setTodoDone(input.id, input.done);
 
-    if (!todo) {
-      return actionFailure({ code: "not_found", formErrors: ["This todo no longer exists"] });
-    }
+  if (!todo) {
+    return actionFailure({ code: "not_found", formErrors: ["This todo no longer exists"] });
+  }
 
-    return { id: todo.id, done: todo.done };
-  },
-  { revalidateTag, updateTag, revalidatePath },
-);
+  return { id: todo.id, done: todo.done };
+});
 
 // Called only after the undo window of the client flow has passed (see
 // lib/flows.ts): an undone delete never reaches the server.
-export const deleteTodoAction = createMutationAction(
-  deleteTodo,
-  async (input) => {
-    if (!(await removeTodo(input.id))) {
-      return actionFailure({ code: "not_found", formErrors: ["This todo no longer exists"] });
-    }
+export const deleteTodoAction = action.mutation(deleteTodo, async (input) => {
+  if (!(await removeTodo(input.id))) {
+    return actionFailure({ code: "not_found", formErrors: ["This todo no longer exists"] });
+  }
 
-    return { id: input.id };
-  },
-  { revalidateTag, updateTag, revalidatePath },
-);
+  return { id: input.id };
+});
