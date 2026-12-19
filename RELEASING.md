@@ -10,11 +10,13 @@ A Mutaflow release is considered ready only when:
 - the CI workflow is green
 - the Security workflow is green: security tests, the dependency vulnerability scan and CodeQL
 
-## v1.0.0-rc.12 Scope
+## v1.0.0 Scope
 
-`v1.0.0-rc.12` is the thirteenth release candidate of 1.0 (see [CHANGELOG.md](CHANGELOG.md) and [docs/ROADMAP.md](docs/ROADMAP.md)): fixes from dogfooding the server APIs: field-by-field merging of nested `createActionClient` options, the audit outcome of handled errors, and the per-action rate-limit docs.
+`v1.0.0` is the first stable release (see [CHANGELOG.md](CHANGELOG.md) and [docs/ROADMAP.md](docs/ROADMAP.md)): the stable APIs and `PROTOCOL_VERSION` 1 are frozen under [docs/STABILITY.md](docs/STABILITY.md). The code is the code of 1.0.0-rc.12; `createActionClient` is marked experimental.
 
-All four packages move to 1.0.0-rc.12, and `devtools` and `testkit` require `mutaflow` `^1.0.0-rc.12` (which 1.0.0 and later 1.x versions satisfy too). The version has a hyphen, so the workflow publishes it under the `next` dist-tag and `latest` stays at 0.8.0. Create the GitHub release with `--prerelease`, so it is not shown as the latest release either.
+All four packages move to 1.0.0, and `devtools` and `testkit` require `mutaflow` `^1.0.0`. The version has no hyphen, so the workflow publishes it under the `latest` dist-tag, and `npm install mutaflow` installs it. Create the GitHub release without `--prerelease`, so it is shown as the latest release.
+
+After it is on npm, move `examples/published-next-app` to `^1.0.0` (package.json, the lockfile and its README): its CI job installs from npm, so it cannot move before.
 
 ## Before Publish
 
@@ -45,12 +47,12 @@ Releases are published by GitHub Actions ([.github/workflows/release.yml](.githu
 2. Create the release from `main`, with a tag matching the `mutaflow` version:
 
    ```powershell
-   gh release create v1.0.0-rc.12 --target main --title "v1.0.0-rc.12" --prerelease --notes-file <notes.md>
+   gh release create v1.0.0 --target main --title "v1.0.0" --notes-file <notes.md>
    ```
 
 3. The `Release` workflow first runs the `Security` workflow ([.github/workflows/security.yml](.github/workflows/security.yml)): the security tests ([tests/security.test.mjs](tests/security.test.mjs)), `npm audit` (moderate and above fails) with `npm audit signatures`, and CodeQL with the `security-extended` queries (a finding of medium severity or above fails, see [scripts/check-sarif.mjs](scripts/check-sarif.mjs)). Only when all of them pass does it check that the tag matches the version, run typecheck, build, tests and the security tests again, and publish `mutaflow`, `@mutaflow/devtools`, `@mutaflow/testkit` and `@mutaflow/eslint-plugin` in that order. A package whose version is already on npm is skipped, so bump only what changed.
 
-A prerelease version such as `0.3.0-beta.1` is published under the `next` dist-tag, so `npm install mutaflow` keeps installing the stable version.
+A prerelease version such as `1.1.0-rc.0` is published under the `next` dist-tag, so `npm install mutaflow` keeps installing the stable version. Create its GitHub release with `--prerelease`.
 
 To check a release without publishing, run the workflow by hand (Actions → Release → Run workflow) with "dry-run" checked, or locally:
 
