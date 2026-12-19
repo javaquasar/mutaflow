@@ -71,6 +71,9 @@ test("over the rate limit, the sixth todo waits on screen and is saved when the 
 
 test("a toggle on a todo deleted elsewhere shows the server's message", async ({ page, context }) => {
   const title = uniqueTitle("Gone");
+  // This page gets no realtime updates (its stream is down), so it still
+  // shows the todo after the other tab deletes it.
+  await page.route("**/api/invalidations", (route) => route.abort());
   await page.goto("/");
   await createTodo(page, title);
   await expect(savedRow(page, title)).toHaveCount(1);

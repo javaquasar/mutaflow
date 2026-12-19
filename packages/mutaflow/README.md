@@ -795,7 +795,7 @@ export const renameTodoAction = createMutationAction(renameTodo, handler, { reva
 });
 
 // app/api/invalidations/route.ts
-export const dynamic = "force-dynamic";
+export const dynamic = "force-dynamic"; // with cacheComponents: `await connection()` in GET instead
 export const GET = (request: Request) => hub.sseResponse(request, {
   // Optional: only what this user may know about.
   filter: (message) => message.invalidations.every((entry) => !entry.value.startsWith("admin:")),
@@ -822,7 +822,7 @@ export function LiveRefresh() {
 
 - `broadcast` is called once per mutation that succeeded and invalidated something: not for failures, and not again for a retry answered from the idempotency store. A broadcast that throws is logged; the answer does not change.
 - Each message carries `action`, `invalidations`, `mutationId` and `at`. `subscribeToInvalidations` skips messages whose mutation id is one of this browser's runs, and calls `onInvalidate(invalidations, message)` for the others, e.g. to refresh only when a tag on screen changed.
-- The stream sends an `id` with every message. A browser that reconnects sends `Last-Event-ID` and gets the messages it missed; when they are no longer kept (`replay`, default 100), it gets a `reset` event: refresh everything.
+- The stream starts with its position and sends an `id` with every message. A browser that reconnects sends `Last-Event-ID` and gets the messages it missed, also when it had received none before it dropped; when they are no longer kept (`replay`, default 100), it gets a `reset` event: refresh everything.
 - Several server instances: pass a transport that reaches all of them. `createRedisInvalidationTransport(client, subscribe)` from `mutaflow/redis` uses Redis pub/sub; give it a connection of its own for subscribing (see `RedisSubscribe` for ioredis and node-redis).
 
 ```ts

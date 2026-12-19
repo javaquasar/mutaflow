@@ -41,7 +41,7 @@ Some data leaves one process and is read by another, which may run a different v
 | Recordings | `{ format: "mutaflow.recording", version: 1, createdAt, events }` |
 | Outbox entries | `{ mutationId, flowName, flowId, input, attempts, createdAt, nextAttemptAt, notBefore, lastError }` |
 | Idempotency records | `{ state: "pending", fingerprint }` or `{ state: "done", fingerprint, result }` |
-| Realtime messages | Server-Sent Events `event: invalidate` with `{ id, action, invalidations, mutationId, at }` as JSON |
+| Realtime messages | Server-Sent Events `event: invalidate` with `{ id, action, invalidations, mutationId, at }` as JSON; a stream starts with an `id:` line without an event, its position for `Last-Event-ID` |
 | Realtime WebSocket frames (`hub.webSocket`) | `{ type: "invalidate", message }` or `{ type: "reset" }` as JSON |
 | Realtime polling (`hub.pollResponse`) | `{ messages, cursor, reset }`; the browser keeps `cursor` and sends it back as `?after=` |
 | Realtime between servers | Redis `PUBLISH` of the message as JSON; Postgres `NOTIFY` of the message as JSON, in parts with ids `<id>#<n>` when over 8000 bytes |

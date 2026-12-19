@@ -10,6 +10,7 @@ import { createActionClient, createMemoryRateLimiter, type RateLimiter } from "m
 
 import { recordAudit } from "./audit";
 import { idempotencyStore } from "./idempotency";
+import { hub } from "./realtime";
 import { currentUser } from "./session";
 
 export const action = createActionClient({
@@ -25,7 +26,11 @@ export const action = createActionClient({
   idempotency: { store: idempotencyStore, scope: (_input, { user }) => user.id },
   // One entry per call, with the user; see /api/audit.
   audit: { write: recordAudit, actor: ({ user }) => user.id },
-  // The audit write runs after the response is sent: the user does not wait for it.
+  // What each successful mutation invalidated goes to the other open pages
+  // (LiveRefresh); not for failures, and not again for a replayed retry.
+  broadcast: hub.publish,
+  // The audit write and the broadcast run after the response is sent: the
+  // user does not wait for them.
   after,
   // A bug or an outage, not an expected failure: log it, and answer with a
   // message the form can show. Next.js would hide the error's own message.

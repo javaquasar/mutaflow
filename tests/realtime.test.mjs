@@ -43,6 +43,24 @@ async function readEvents(response, count, type = "invalidate") {
   return events;
 }
 
+/** Reads the position a new stream starts at: the first `id` line without an event. */
+async function readPosition(response) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) throw new Error("the stream ended without a position");
+    buffer += decoder.decode(value, { stream: true });
+    const blocks = buffer.split("\n\n").slice(0, -1);
+    const position = blocks.find((block) => block.startsWith("id: ") && !block.includes("\nevent:"));
+    if (position) {
+      await reader.cancel();
+      return position.slice("id: ".length);
+    }
+  }
+}
+
 /** A fake EventSource that the test feeds. */
 function fakeEventSource() {
   const listeners = {};
@@ -151,12 +169,60 @@ test("a client that reconnects with Last-Event-ID gets what it missed, or a rese
   await hub.publish({ id: "e3", action: "c", invalidations: [{ kind: "tag", value: "3" }] });
 
   const caughtUp = await readEvents(hub.sseResponse(new Request("http://app.test/", { headers: { "last-event-id": "e2" } })), 1);
-  const reset = await readEvents(hub.sseResponse(new Request("http://app.test/", { headers: { "last-event-id": "e1" } })), 1, "reset");
+  // e1 was dropped from the buffer, but what came after it is all still kept.
+  const fromDropped = await readEvents(hub.sseResponse(new Request("http://app.test/", { headers: { "last-event-id": "e1" } })), 2);
+  const reset = await readEvents(hub.sseResponse(new Request("http://app.test/", { headers: { "last-event-id": "e0" } })), 1, "reset");
 
   assert.deepEqual(
     caughtUp.map((event) => event.id),
     ["e3"],
   );
+  assert.deepEqual(
+    fromDropped.map((event) => event.id),
+    ["e2", "e3"],
+  );
+  assert.equal(reset.at(-1).event, "reset");
+});
+
+test("a client that received nothing before it dropped gets what was published while it was down", async () => {
+  const hub = createInvalidationHub({ replay: 2 });
+  // A new stream starts with its position, though nothing was published yet.
+  const position = await readPosition(hub.sseResponse(new Request("http://app.test/")));
+  await hub.publish({ id: "e1", action: "a", invalidations: [{ kind: "tag", value: "1" }] });
+
+  const missed = await readEvents(hub.sseResponse(new Request("http://app.test/", { headers: { "last-event-id": position } })), 1);
+  assert.deepEqual(
+    missed.map((event) => event.id),
+    ["e1"],
+  );
+
+  // A stream that started after e1 starts at e1.
+  assert.equal(await readPosition(hub.sseResponse(new Request("http://app.test/"))), "e1");
+
+  // More was published than the buffer keeps: the old position gets a reset.
+  await hub.publish({ id: "e2", action: "b", invalidations: [{ kind: "tag", value: "2" }] });
+  await hub.publish({ id: "e3", action: "c", invalidations: [{ kind: "tag", value: "3" }] });
+  const reset = await readEvents(hub.sseResponse(new Request("http://app.test/", { headers: { "last-event-id": position } })), 1, "reset");
+  assert.equal(reset.at(-1).event, "reset");
+});
+
+test("a position from before a transport gap gets a reset", async () => {
+  let gap;
+  const local = createLocalInvalidationTransport();
+  const hub = createInvalidationHub({
+    transport: {
+      publish: local.publish,
+      subscribe: (listener, onGap) => {
+        gap = onGap;
+        return local.subscribe(listener);
+      },
+    },
+  });
+  const position = await readPosition(hub.sseResponse(new Request("http://app.test/")));
+  gap();
+  await hub.publish({ id: "e1", action: "a", invalidations: [{ kind: "tag", value: "1" }] });
+
+  const reset = await readEvents(hub.sseResponse(new Request("http://app.test/", { headers: { "last-event-id": position } })), 1, "reset");
   assert.equal(reset.at(-1).event, "reset");
 });
 
