@@ -2,7 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 1.0.0-rc.10
+
+The eleventh release candidate of 1.0, under the `next` dist-tag: `npm install mutaflow@next`. It exports `getFormErrors`, the mapping from a failed submission to field and form errors, for forms with their own library. The change is additive. All four packages are released at 1.0.0-rc.10; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0-rc.10`.
 
 ### Added
 

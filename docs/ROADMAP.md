@@ -12,7 +12,7 @@ Where Mutaflow goes next. Everything this page planned up to 0.7 has shipped (se
 - **Review the public API** ([API-REVIEW-1.0.md](API-REVIEW-1.0.md), all eight proposals accepted and done): internals exported by accident, two names for one thing, options that only mutaflow's own modules pass. Each accepted change is a deprecation in 0.8 (`@deprecated since 0.8: use ...`, checked by `npm run api:check`), so apps get one release to move, and a removal in 1.0.
 - **Node.js 24 or later** (`engines.node`): the active LTS line. Node 20 reached its end of life in April 2026, and Node 22 gets only maintenance fixes. After 1.0, raising the minimum Node version takes a major release.
 
-### 1.0.0-rc (1.0.0-rc.9 released)
+### 1.0.0-rc (1.0.0-rc.10 released)
 
 - Published under the `next` dist-tag, with the deprecated APIs removed.
 - Tried in real apps (the examples, and apps of early users) for a few weeks; 1.0.0 follows when nothing in the stable API needs to change.

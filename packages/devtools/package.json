@@ -1,6 +1,6 @@
 {
   "name": "@mutaflow/devtools",
-  "version": "1.0.0-rc.9",
+  "version": "1.0.0-rc.10",
   "description": "Devtools for Mutaflow: every mutation run on a timeline, fault injection, time travel through recordings and the offline outbox, in a floating panel for development",
   "keywords": [
     "mutaflow",
@@ -50,7 +50,7 @@
     "prepublishOnly": "npm run build && node ../../scripts/check-release.mjs"
   },
   "peerDependencies": {
-    "mutaflow": "^1.0.0-rc.9",
+    "mutaflow": "^1.0.0-rc.10",
     "react": "^19.0.0"
   },
   "devDependencies": {
