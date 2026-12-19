@@ -2,9 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 1.0.0-rc.12
 
-Fixes from using the rc.6–rc.11 server APIs in `examples/next-app`.
+The thirteenth release candidate of 1.0, under the `next` dist-tag: `npm install mutaflow@next`. It fixes what using the rc.6–rc.11 server APIs in `examples/next-app` found: `createActionClient` merges `idempotency`, `audit` and `rateLimit` field by field, and a handled unexpected error is audited as `error`. All four packages are released at 1.0.0-rc.12; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0-rc.12`.
 
 ### Changed
 
