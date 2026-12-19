@@ -24,6 +24,8 @@ type Authorize<TCtx> = NonNullable<FlowContractActionOptions<any, TCtx>["authori
  * `rateLimit: { limiter, key }` with each action giving its `limit` and
  * `windowMs`: an action whose merged options miss a required field throws
  * when it is created.
+ *
+ * @experimental
  */
 export type ActionClientOptions<TCtx> = Omit<
   FlowContractActionOptions<unknown, TCtx>,
@@ -46,6 +48,8 @@ export type ActionClientOptions<TCtx> = Omit<
  * client resolves. `idempotency`, `audit` and `rateLimit` are merged field by
  * field with the client's, so each may give only what differs, e.g.
  * `rateLimit: { limit: 5 }` with the client's limiter and key.
+ *
+ * @experimental
  */
 export type ActionClientMutationOptions<TInput, TCtx> = Omit<
   FlowContractActionOptions<TInput, TCtx>,
@@ -59,6 +63,12 @@ export type ActionClientMutationOptions<TInput, TCtx> = Omit<
 // A client may extend the context; without one (undefined) it may start any.
 type ContextOf<TCtx> = [TCtx] extends [undefined] ? unknown : TCtx;
 
+/**
+ * What `createActionClient` returns: `mutation` makes a server action,
+ * `extend` a client with more context or options.
+ *
+ * @experimental
+ */
 export type ActionClient<TCtx> = {
   /**
    * The server action of a `defineMutation` mutation, like `createMutationAction`,
@@ -174,7 +184,7 @@ function build<TCtx>(resolveCtx: ServerContextResolver<TCtx> | undefined, shared
 }
 
 /**
- * Experimental. Shares what the server actions of an app have in common: the
+ * Shares what the server actions of an app have in common: the
  * cache bindings, who calls (`ctx`), the audit log, tracing, rate limits.
  * Each action then names only its mutation, its handler and its own checks.
  *
@@ -194,6 +204,9 @@ function build<TCtx>(resolveCtx: ServerContextResolver<TCtx> | undefined, shared
  *   authorize: async (input, _call, { user }) => (await db.todoOwner(input.id)) === user.id,
  * });
  * ```
+ *
+ * @experimental Its options may still change in a 1.x minor release; it
+ * becomes stable once it has been used in real apps for a minor release.
  */
 export function createActionClient<TCtx = undefined>(
   options: ActionClientOptions<TCtx> & { ctx?: ServerContextResolver<TCtx> } = {},

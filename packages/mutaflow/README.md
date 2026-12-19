@@ -675,7 +675,7 @@ createMutationAction(createTodo, insertTodo, cache, {
 
 ### One client for the app's actions
 
-Most actions of an app share the cache bindings, who calls, the audit log and the rate limit. `createActionClient` declares them once, and `extend` adds to them, each `ctx` getting the one before:
+Most actions of an app share the cache bindings, who calls, the audit log and the rate limit. `createActionClient` declares them once, and `extend` adds to them, each `ctx` getting the one before. It is experimental: its options may still change in a 1.x minor release (see [STABILITY](https://github.com/javaquasar/mutaflow/blob/main/docs/STABILITY.md)); `createMutationAction` is the stable way to write the same action.
 
 ```ts
 // lib/actions.ts (server)
