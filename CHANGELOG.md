@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Added
+
+- `handleError` on `createMutationAction`, `withFlowContract`, `createMutationHandler` and `createActionClient`: called with an unexpected error and the call's details (`action`, `input`, `mutationId`, `ctx`). Return an `actionFailure` to answer with it instead of the error, whose message Next.js hides in production; return nothing to rethrow. Expected failures and Next.js control-flow errors (`redirect()`, `notFound()`) never reach it.
+
+### Fixed
+
+- A Sentry test could fail about once in a thousand runs, when an id or a time in the event happened to contain the test's card number.
+
 ## 1.0.0-rc.8
 
 The ninth release candidate of 1.0, under the `next` dist-tag: `npm install mutaflow@next`. It lets a flow wait out a server rate limit (`waitOnRateLimit`) and send the run again with the same mutation id. The change is additive. All four packages are released at 1.0.0-rc.8; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0-rc.8`.

@@ -759,6 +759,12 @@ type FlowContractActionOptions<TInput = any, TCtx = undefined> = ApplyFlowContra
         invalidations: InvalidateEntry[];
         mutationId?: string;
     }) => void | Promise<void>;
+    handleError?: (error: unknown, info: {
+        action: string;
+        input: TInput;
+        mutationId?: string;
+        ctx: TCtx | undefined;
+    }) => void | ActionFailure<any> | Promise<void | ActionFailure<any>>;
 };
 type FormAction<TInput, TResult> = (state: FlowFormState<TInput, TResult>, formData: FormData) => Promise<FlowFormState<TInput, TResult>>;
 type IdempotencyOptions<TInput = unknown, TCtx = undefined> = {

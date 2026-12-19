@@ -35,7 +35,8 @@ For idempotent retries, guards and one definition per mutation:
 | `returnValidationErrors(...)` | `return actionFailure({ fieldErrors })` |
 | `useAction(action)` | `useFlow(mutation.client(action))` or `useFlowForm` |
 | `useActionState(safeAction)` for a form that works without JavaScript | `useFlowForm(flow, { formAction: createFormAction(mutation, action) })` |
-| typed errors (`handleServerError`, `returnValidationErrors`) | `actionFailure({ code, fieldErrors })`, with the codes declared in `defineMutation<Input, Result, Codes>` and read with `isFlowActionError(error, mutation)` |
+| `handleServerError` to report a thrown error and send a safe message | `handleError: (error, info) => (report(error), actionFailure({ code: "internal", message }))` |
+| typed errors (`returnValidationErrors`) | `actionFailure({ code, fieldErrors })`, with the codes declared in `defineMutation<Input, Result, Codes>` and read with `isFlowActionError(error, mutation)` |
 | `useAction(action, { onSuccess, onError, onSettled })` | the same callbacks in `useFlow(flow, { ... })`, `useFlowForm` or `run(input, { ... })`; `onExecute` is `beforeRun` on the flow |
 | (none) | `idempotency`: a retry gets the saved answer |
 

@@ -651,6 +651,25 @@ export const deleteTodoAction = createMutationAction(deleteTodo, (input, _call, 
 - Audit entries: `{ action, mutationId, actor, outcome, code, at, durationMs, traceparent, input }`, where `outcome` is `success`, `replayed` (a retry answered from the idempotency store), `failure` (with its `code`, also `forbidden` and `rate_limited`) or `error` (the handler threw). `actor` is what `audit.actor` read from `ctx`; a call that `ctx` refused has none. A `write` or `actor` that throws is logged and does not change the answer.
 - Limiters: `createMemoryRateLimiter()` for tests and one server, `createRedisRateLimiter(client)` from `mutaflow/redis` (one atomic script per call), or your own `RateLimiter` (`hit(key, limit, windowMs)`). A limiter that throws (Redis down) makes the call throw, and the handler does not run.
 
+### Unexpected errors
+
+A thrown error that is not an expected failure (a bug, the database down) reaches the client as Next.js's generic error, its message hidden in production. `handleError` sees it first: report it, and return an `actionFailure` to answer with a message the user can read:
+
+```ts
+createMutationAction(createTodo, insertTodo, cache, {
+  ctx: async () => ({ userId: (await currentUser())?.id }),
+  handleError: (error, { action, mutationId, ctx }) => {
+    logger.error({ error, action, mutationId, user: ctx?.userId });
+    return actionFailure({ code: "internal", message: "Something went wrong. Try again." });
+  },
+});
+```
+
+- Return nothing to rethrow the error as before. A `handleError` that throws is logged, and the original error is rethrown.
+- `redirect()`, `notFound()` and Next.js's other control-flow errors never reach it, and neither do expected failures (`actionFailure`, a thrown `FlowActionError`).
+- `info.input` is the input as it was sent, not yet validated; `info.ctx` is what `ctx` resolved, if it did. The answer is audited as a `failure` with its code.
+- It works the same in `createMutationHandler` (`mutaflow/http`) and in `createActionClient`, where it is shared by every action.
+
 ### One client for the app's actions
 
 Most actions of an app share the cache bindings, who calls, the audit log and the rate limit. `createActionClient` declares them once, and `extend` adds to them, each `ctx` getting the one before:

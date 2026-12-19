@@ -59,12 +59,13 @@ test("Sentry: an expected failure is a breadcrumb only; an unexpected one is an 
       throw "a string, not an Error";
     },
   });
-  await runFlow(crashed, { card: "4242" }, { events });
+  // A value no id, time or duration in the event can contain by chance.
+  await runFlow(crashed, { card: "card-secret-4242" }, { events });
   assert.equal(sent.exceptions.length, 1);
   const [{ exception, context }] = sent.exceptions;
   assert.equal(exception, "a string, not an Error");
   assert.deepEqual(context.tags, { "mutaflow.flow": "pay", "mutaflow.stage": "error" });
-  assert.equal(JSON.stringify(context.extra).includes("4242"), false, "the input is not sent");
+  assert.equal(JSON.stringify(context.extra).includes("card-secret"), false, "the input is not sent");
   assert.equal(sent.breadcrumbs.at(-1).data.error, "a string, not an Error");
 });
 

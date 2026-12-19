@@ -73,3 +73,18 @@ createMutationAction(
     audit: { write: () => {}, actor: ({ account }) => account },
   },
 );
+
+// handleError gets the typed input and ctx, and may answer with a failure.
+createMutationAction(
+  rename,
+  async (input) => ({ id: input.id }),
+  {},
+  {
+    ctx: async () => ({ user: (await currentUser())! }),
+    handleError: (_error, { input, ctx, action }) => {
+      const title: string = input.title;
+      const user: string | undefined = ctx?.user.id;
+      return actionFailure({ code: "internal", message: `${action} ${title} ${user ?? ""}` });
+    },
+  },
+);
