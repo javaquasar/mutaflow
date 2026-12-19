@@ -323,6 +323,16 @@ export type FlowConfig<TInput, TResult, TMeta extends FlowMeta = FlowMeta, TStat
    */
   undo?: FlowUndo;
   /**
+   * Waits out a rate limit. When the server answers with code `"rate_limited"`
+   * and `retryAfterMs` (as `createMutationAction` with `rateLimit` does), the
+   * run keeps its optimistic update, waits that long, and calls the action
+   * again with the same mutation id. `true` waits at most 10 s at a time and
+   * twice per run; `maxWaitMs` and `maxWaits` change that. A longer wait ends
+   * the run with the failure, as without this option; cancelling during the
+   * wait cancels the run.
+   */
+  waitOnRateLimit?: boolean | { maxWaitMs?: number; maxWaits?: number };
+  /**
    * For a flow that creates an item with a temporary id (`createTempId()`):
    * where the temporary id is in the input, and the real id in the result.
    * Runs of other flows whose input holds the temporary id wait for the real
