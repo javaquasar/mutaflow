@@ -455,3 +455,77 @@ test("audit.actor reads who made the call from ctx; a call ctx refused has none,
   assert.ok(!("actor" in entries[1]), "no actor key when there is none");
   assert.match(errors[0], /audit actor failed/);
 });
+
+test("handleError gets an unexpected error with the call's details, and the failure it returns is the answer", async () => {
+  const seen = [];
+  const entries = [];
+  const action = createMutationAction(
+    deleteTodo,
+    async () => {
+      throw new Error("connection refused");
+    },
+    {},
+    {
+      ctx: () => ({ user: "u1" }),
+      audit: { write: (entry) => entries.push(entry) },
+      handleError: (error, info) => {
+        seen.push([error.message, info]);
+        return actionFailure({ code: "internal", message: "Something went wrong." });
+      },
+    },
+  );
+
+  const answer = await action({ id: " 1 " }, { mutationId: "m1" });
+
+  assert.equal(answer.code, "internal");
+  assert.equal(answer.message, "Something went wrong.");
+  // The input as it was sent: the error may come before validation.
+  assert.deepEqual(seen, [["connection refused", { action: "deleteTodo", input: { id: " 1 " }, mutationId: "m1", ctx: { user: "u1" } }]]);
+  assert.deepEqual(
+    entries.map((entry) => [entry.outcome, entry.code]),
+    [["failure", "internal"]],
+  );
+});
+
+test("handleError: nothing returned rethrows the error; a hook that throws is logged; expected failures and redirects never reach it", async () => {
+  const errors = [];
+  const originalError = console.error;
+  console.error = (...args) => errors.push(args.map(String).join(" "));
+  const calls = [];
+  const redirect = Object.assign(new Error("NEXT_REDIRECT"), { digest: "NEXT_REDIRECT;replace;/todos;307;" });
+  const outcomes = {
+    crash: () => {
+      throw new Error("crash");
+    },
+    redirect: () => {
+      throw redirect;
+    },
+    expected: () => {
+      throw new FlowActionError({ code: "not_found", message: "Gone" });
+    },
+  };
+  const make = (handleError) =>
+    createMutationAction(
+      deleteTodo,
+      async (input) => outcomes[input.id](),
+      {},
+      { handleError: (error, info) => (calls.push(info.input.id), handleError(error)) },
+    );
+
+  try {
+    await assert.rejects(make(() => undefined)({ id: "crash" }), /crash/);
+    await assert.rejects(
+      make(() => {
+        throw new Error("hook broke");
+      })({ id: "crash" }),
+      /^Error: crash$/,
+    );
+    await assert.rejects(make(() => actionFailure({ code: "internal" }))({ id: "redirect" }), (error) => error === redirect);
+    assert.equal((await make(() => actionFailure({ code: "internal" }))({ id: "expected" })).code, "not_found");
+  } finally {
+    console.error = originalError;
+  }
+
+  assert.deepEqual(calls, ["crash", "crash"], "only the unexpected errors");
+  assert.match(errors[0], /handleError threw/);
+});

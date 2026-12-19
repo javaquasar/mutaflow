@@ -34,6 +34,15 @@ export {
   type IdempotencyStore,
 } from "./idempotency.js";
 
+/** `redirect()`, `notFound()` and the like: Next.js control flow, not errors. */
+function isNextControlFlow(error: unknown): boolean {
+  const digest = error && typeof error === "object" ? (error as { digest?: unknown }).digest : undefined;
+  return (
+    typeof digest === "string" &&
+    (digest.startsWith("NEXT_") || digest === "DYNAMIC_SERVER_USAGE" || digest === "BAILOUT_TO_CLIENT_SIDE_RENDERING")
+  );
+}
+
 // The declared codes of a mutation, not inferred from what the handler returns.
 // (Local version of TS 5.4 NoInfer.)
 type DeclaredCode<T> = [T][T extends any ? 0 : never];
@@ -306,6 +315,20 @@ export type FlowContractActionOptions<TInput = any, TCtx = undefined> = ApplyFlo
    * throws is logged and does not change the answer.
    */
   broadcast?: (message: { action: string; invalidations: InvalidateEntry[]; mutationId?: string }) => void | Promise<void>;
+  /**
+   * Called when the call throws an error that is not an expected failure: a
+   * bug, the database down. Report it, and return an `ActionFailure` to answer
+   * with it instead of the error, whose message Next.js hides in production:
+   * `handleError: (error) => (report(error), actionFailure({ code: "internal", message: "Something went wrong." }))`.
+   * Return nothing to rethrow the error. `redirect()`, `notFound()` and
+   * Next.js's other control-flow errors are rethrown without calling it.
+   * `info.input` is the input as it was sent, not validated: the error may
+   * come before validation. `info.ctx` is undefined when `ctx` had not resolved.
+   */
+  handleError?: (
+    error: unknown,
+    info: { action: string; input: TInput; mutationId?: string; ctx: TCtx | undefined },
+  ) => void | ActionFailure<any> | Promise<void | ActionFailure<any>>;
 };
 
 export type MutationRateLimit<TInput, TCtx = undefined> = {
@@ -467,7 +490,9 @@ export function withFlowContract<TInput, TResult, TCtx = undefined>(
   options: FlowContractActionOptions<TInput, TCtx> = {},
 ): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>> {
   const name = options.name || action.name || "serverAction";
-  const { precondition, authorize, rateLimit, audit, ctx: resolveCtx } = options;
+  const { precondition, authorize, rateLimit, audit, handleError, ctx: resolveCtx } = options;
+  // What a call learns on the way, for the audit entry and handleError.
+  type CallState = { replayed: boolean; actor?: string; ctx?: TCtx };
   // Without `ctx`, the context is passed only when the call has one: `action(input)` stays a one-argument call.
   const call = (input: TInput, context: ServerActionContext | undefined, ctx: TCtx) =>
     resolveCtx
@@ -659,7 +684,7 @@ export function withFlowContract<TInput, TResult, TCtx = undefined>(
     span: OtelSpanLike | undefined,
     input: TInput,
     context: ServerActionContext | undefined,
-    callState: { replayed: boolean; actor?: string },
+    callState: CallState,
   ): Promise<TResult | ActionFailure<TInput>> {
     let ctx = undefined as TCtx;
 
@@ -671,6 +696,7 @@ export function withFlowContract<TInput, TResult, TCtx = undefined>(
       }
 
       ctx = resolved as TCtx;
+      callState.ctx = ctx;
 
       if (audit?.actor) {
         try {
@@ -706,17 +732,49 @@ export function withFlowContract<TInput, TResult, TCtx = undefined>(
     return (await execute(span, input, context, ctx)).value;
   }
 
+  // guardedCall, with an unexpected error handed to `handleError`.
+  async function answer(
+    span: OtelSpanLike | undefined,
+    input: TInput,
+    context: ServerActionContext | undefined,
+    callState: CallState,
+  ): Promise<TResult | ActionFailure<TInput>> {
+    try {
+      return await guardedCall(span, input, context, callState);
+    } catch (error) {
+      if (!handleError || isNextControlFlow(error)) {
+        throw error;
+      }
+
+      let handled: void | ActionFailure<any>;
+
+      try {
+        const mutationId = readMutationId(context);
+        handled = await handleError(error, { action: name, input, ...(mutationId ? { mutationId } : {}), ctx: callState.ctx });
+      } catch (hookError) {
+        console.error("[mutaflow] handleError threw", hookError);
+        throw error;
+      }
+
+      if (isActionFailure(handled)) {
+        return fail(span, handled);
+      }
+
+      throw error;
+    }
+  }
+
   return function flowContractAction(input: TInput, context?: ServerActionContext): Promise<TResult | ActionFailure<TInput>> {
     return traceServerAction(
       options.tracer,
       name,
       async (span) => {
         if (!audit) {
-          return guardedCall(span, input, context, { replayed: false });
+          return answer(span, input, context, { replayed: false });
         }
 
         const startedAt = Date.now();
-        const callState: { replayed: boolean; actor?: string } = { replayed: false };
+        const callState: CallState = { replayed: false };
         const base = {
           action: name,
           ...(readMutationId(context) ? { mutationId: readMutationId(context) } : {}),
@@ -726,7 +784,7 @@ export function withFlowContract<TInput, TResult, TCtx = undefined>(
         };
 
         try {
-          const result = await guardedCall(span, input, context, callState);
+          const result = await answer(span, input, context, callState);
           const failed = isActionFailure(result);
           await writeAudit({
             ...base,
