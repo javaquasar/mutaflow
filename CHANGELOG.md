@@ -2,7 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 1.0.0-rc.9
+
+The tenth release candidate of 1.0, under the `next` dist-tag: `npm install mutaflow@next`. It adds `handleError`, which reports an unexpected server error and can answer with an `actionFailure` the user can read instead of Next.js's hidden message. The change is additive. All four packages are released at 1.0.0-rc.9; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0-rc.9`.
 
 ### Added
 
