@@ -11,7 +11,8 @@ A full App Router example for Mutaflow.
   - the user, as a typed `ctx` read from a cookie that [proxy.ts](proxy.ts) gives each browser;
   - idempotency per user;
   - an audit entry per call with the user as `actor`, written after the response with Next's `after()` (see `/api/audit`);
-  - `handleError`, which logs an unexpected error and answers with a message the form shows. Try the title `simulate outage`.
+  - `handleError`, which logs an unexpected error and answers with a message the form shows. Try the title `simulate outage`;
+  - `broadcast`: what each successful mutation invalidated goes to the other open pages over Server-Sent Events (`mutaflow/realtime`, [lib/realtime.ts](lib/realtime.ts), [app/api/invalidations/route.ts](app/api/invalidations/route.ts)). [LiveRefresh](app/_components/LiveRefresh.tsx) refreshes the page for other users' changes and skips its own. Open the page in two browsers (or a private window: another user) and add a todo in one.
 - a rate limit of 5 new todos per 10 seconds per user. The client flow waits it out (`waitOnRateLimit`): a sixth todo stays on screen as pending and is saved when the window allows it.
 - one mutation definition in [lib/todos.mutation.ts](lib/todos.mutation.ts) with `defineMutation`: the name, a zod input schema and the cache contract. `action.mutation(createTodo, ...)` validates the input again on the server and applies the contract; `createTodo.client(...)` builds the flow that reports the same invalidations and validates the form with the same schema
 - a form submitted through `useFlowForm` in [app/_components/TodoExperience.tsx](app/_components/TodoExperience.tsx): `<form action>` with `useActionState`, field errors from the schema and from the server, and optimistic UI. The todo list comes from the Server Component, and the optimistic item is layered on top with React `useOptimistic`

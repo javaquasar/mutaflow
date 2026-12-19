@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import { DevtoolsPanel } from "./_components/DevtoolsPanel";
+import { LiveRefresh } from "./_components/LiveRefresh";
 import { TodoExperience } from "./_components/TodoExperience";
 import { listTodos } from "../lib/data";
 
@@ -33,6 +34,7 @@ export default async function Page() {
           <Link href="/notes/demo-note">Note editor</Link>: edits that survive going offline, show in every tab, and ask what to keep on a
           conflict.
         </p>
+        <LiveRefresh />
       </section>
 
       <section style={{ display: "grid", gridTemplateColumns: "1.1fr 0.9fr", gap: 24, alignItems: "start" }}>
