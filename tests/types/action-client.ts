@@ -55,3 +55,13 @@ userAction.extend({ ctx: () => ({ team: "a" }) });
 // An action does not resolve its own ctx: the client does.
 // @ts-expect-error no ctx per action
 userAction.mutation(deleteTodo, async (input) => ({ id: input.id }), { ctx: () => ({}) });
+
+// Nested options may be partial on the client and on an action; they are merged.
+declare const limiter: import("mutaflow/next/server").RateLimiter;
+const limited = createActionClient({
+  ctx: async () => ({ user: (await currentUser())! }),
+  rateLimit: { limiter, key: (_input, _call, { user }) => user.id },
+});
+limited.mutation(deleteTodo, async (input) => ({ id: input.id }), { rateLimit: { limit: 5, windowMs: 10_000 } });
+// @ts-expect-error not a field of the rate limit
+limited.mutation(deleteTodo, async (input) => ({ id: input.id }), { rateLimit: { max: 5 } });

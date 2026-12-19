@@ -712,12 +712,17 @@ type ActionClient<TCtx> = {
         ctx?: (ctx: TCtx, context: ServerActionContext | undefined) => TNext | ActionFailure<any> | Promise<TNext | ActionFailure<any>>;
     }): ActionClient<TNext>;
 };
-type ActionClientMutationOptions<TInput, TCtx> = Omit<FlowContractActionOptions<TInput, TCtx>, "ctx">;
-type ActionClientOptions<TCtx> = Omit<FlowContractActionOptions<unknown, TCtx>, "ctx" | "name" | "precondition" | "authorize" | "rateLimit" | "idempotency"> & {
+type ActionClientMutationOptions<TInput, TCtx> = Omit<FlowContractActionOptions<TInput, TCtx>, "ctx" | "idempotency" | "audit" | "rateLimit"> & {
+    idempotency?: Partial<IdempotencyOptions<TInput, TCtx>>;
+    audit?: Partial<NonNullable<FlowContractActionOptions<TInput, TCtx>["audit"]>>;
+    rateLimit?: Partial<MutationRateLimit<TInput, TCtx>>;
+};
+type ActionClientOptions<TCtx> = Omit<FlowContractActionOptions<unknown, TCtx>, "ctx" | "name" | "precondition" | "authorize" | "rateLimit" | "idempotency" | "audit"> & {
     cache?: NextCacheBindings;
     authorize?: (input: unknown, context: ServerActionContext | undefined, ctx: TCtx) => boolean | ActionFailure<any> | Promise<boolean | ActionFailure<any>>;
-    rateLimit?: MutationRateLimit<unknown, TCtx>;
-    idempotency?: IdempotencyOptions<unknown, TCtx>;
+    rateLimit?: Partial<MutationRateLimit<unknown, TCtx>>;
+    idempotency?: Partial<IdempotencyOptions<unknown, TCtx>>;
+    audit?: Partial<NonNullable<FlowContractActionOptions<unknown, TCtx>["audit"]>>;
 };
 type ApplyFlowContractOptions = {
     pathType?: NextPathType;

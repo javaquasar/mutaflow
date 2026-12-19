@@ -3,7 +3,6 @@
 import { actionFailure } from "mutaflow";
 
 import { action } from "../lib/action-client";
-import { idempotencyStore } from "../lib/idempotency";
 import { chargeCard, ensureDemoOrder, markPaid } from "../lib/payments";
 import { payOrder } from "../lib/payments.mutation";
 
@@ -33,9 +32,9 @@ export const payOrderAction = action.mutation(
     return { orderId: order.id, chargeId: charge.id };
   },
   {
-    // Replaces the action client's idempotency options as a whole, so the store is repeated.
+    // Merged with the action client's idempotency options: the same store,
+    // another scope and a longer wait.
     idempotency: {
-      store: idempotencyStore,
       // Keys belong to the user and the order.
       scope: (input, { user }) => `${user.id}:${input.orderId}`,
       // The card processor can be slow: a retry waits for the first call.

@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+Fixes from using the rc.6–rc.11 server APIs in `examples/next-app`.
+
+### Changed
+
+- `createActionClient`: `idempotency`, `audit` and `rateLimit` are merged field by field, between the client and an action and between a client and `extend`, instead of the action's object replacing the client's. The client can give the shared part (`rateLimit: { limiter, key }`) and each action only what differs (`rateLimit: { limit: 5, windowMs: 10_000 }`). An action whose merged options miss a required field throws when it is created. Before, an action had to repeat the client's `store` to change one field.
+
+### Fixed
+
+- A call whose unexpected error `handleError` answered with an `actionFailure` was audited as `outcome: "failure"`, so bugs looked like expected failures in the audit log. It is now `outcome: "error"`, with the code of the answer.
+- The docs of `rateLimit.key` now say that limits are counted per action (`mutaflow:rate:<action>:<key>`): the key needs no action name.
+
 ## 1.0.0-rc.11
 
 The twelfth release candidate of 1.0, under the `next` dist-tag: `npm install mutaflow@next`. It adds an `after` option: pass `after` from `next/server` and the audit write and the realtime broadcast run after the response is sent. The change is additive. All four packages are released at 1.0.0-rc.11; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0-rc.11`.
