@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Added
+
+- `getFormErrors(error, mutation?)` in `mutaflow`: the errors of a failed submission as `{ fieldErrors, formErrors }`, from a server failure (`actionFailure` or `FlowActionError`), a `FlowFormValidationError` or next-safe-action validation errors; `undefined` for anything else. The mapping `useFlowForm` and `createFormAction` use, exported for forms with their own library; the react-hook-form and TanStack Form recipes now use it. With the mutation, the field names are typed. New type `FormErrors`.
+
 ## 1.0.0-rc.9
 
 The tenth release candidate of 1.0, under the `next` dist-tag: `npm install mutaflow@next`. It adds `handleError`, which reports an unexpected server error and can answer with an `actionFailure` the user can read instead of Next.js's hidden message. The change is additive. All four packages are released at 1.0.0-rc.9; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0-rc.9`.

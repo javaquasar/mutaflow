@@ -42,6 +42,8 @@ export {
 } from "./core/faults.js";
 export type { CreateRecordingOptions, MutationRecording } from "./core/recording.js";
 export { FlowFormValidationError, formDataToObject, formParser, isFlowFormValidationError, issuesToFormErrors } from "./core/form.js";
+export { getFormErrors } from "./core/formErrors.js";
+export type { FormErrors } from "./core/formErrors.js";
 export type { FormFieldErrors, StandardSchemaIssue, StandardSchemaLike, StandardSchemaResult } from "./core/form.js";
 export type { SerializedError, SerializedMutationEvent, SerializeMutationEventOptions } from "./core/serialize.js";
 export { getFlowName, runFlow } from "./core/runFlow.js";

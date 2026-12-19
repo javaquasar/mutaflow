@@ -1,5 +1,6 @@
 import { actionFailure, isActionFailure, type ActionFailure } from "../../core/actionFailure.js";
 import { formTextValues, isFlowFormValidationError } from "../../core/form.js";
+import { getFormErrors } from "../../core/formErrors.js";
 import type { FlowFormState } from "../../types.js";
 import type { ServerActionContext } from "../adapters.js";
 import type { Mutation } from "../mutation.js";
@@ -39,14 +40,13 @@ export function createFormAction<TInput, TResult>(
   type State = FlowFormState<TInput, TResult>;
 
   function invalid(failure: ActionFailure<any>, values: Record<string, string>): State {
-    const hasFieldErrors = Object.values(failure.fieldErrors).some((messages) => Array.isArray(messages) && messages.length > 0);
-
+    // Like useFlowForm: a failure without field or form errors shows its message.
+    const { fieldErrors, formErrors } = getFormErrors(failure)!;
     return {
       status: "invalid",
       error: failure,
-      fieldErrors: failure.fieldErrors as State["fieldErrors"],
-      // Like useFlowForm: a failure without field or form errors shows its message.
-      formErrors: failure.formErrors.length > 0 || hasFieldErrors ? failure.formErrors : [failure.message],
+      fieldErrors: fieldErrors as State["fieldErrors"],
+      formErrors,
       values: values as State["values"],
     };
   }

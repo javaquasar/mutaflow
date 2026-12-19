@@ -191,6 +191,7 @@ const form = useFlowForm(createTodoFlow, { state: todos });
 - The form is validated with the schema before the flow runs. The server action validates the input again, because it is a public endpoint: issues come back as field errors and the handler does not run.
 - The contract is applied on the server after the handler succeeds, and the flow reports the same invalidations in its events and devtools. If applying it fails (the cache is down, or `consistency` throws), the error is logged and the caller gets the handler's result: the change was made, and an error would make the client roll it back and retry.
 - The flow brings the schema's `parse`, so `useFlowForm` needs only the server data.
+- A form with its own library reads a failed run with `getFormErrors(result.error, createTodo)`: `{ fieldErrors, formErrors }`, the same mapping `useFlowForm` uses. See the [form library recipes](https://github.com/javaquasar/mutaflow/blob/main/docs/recipes/form-libraries.md).
 - The server validates the parsed value, so schema transforms must give the same result twice (`trim()` does).
 
 ### Before JavaScript has loaded
@@ -1119,7 +1120,7 @@ The packages are ESM with `sideEffects: false`, and each feature is its own modu
 | `createMutationOutbox`, IndexedDB storage | 7.7 kB |
 | `createQueryCacheStore` (`mutaflow/query`) | 1.5 kB |
 | `MutaflowDevtools` overlay (`@mutaflow/devtools`) | 6.5 kB |
-| everything in `mutaflow` | 10.5 kB |
+| everything in `mutaflow` | 10.7 kB |
 <!-- size-table:end -->
 
 The table is generated (`npm run size -- --readme`), and CI fails when it is out of date. CI also fails when an import grows past its budget (`scripts/bundle-budget.json`), or pulls in a module it does not import, such as record and replay or three-way merge, with esbuild or with Rollup. Run `npm run size` to see the numbers.

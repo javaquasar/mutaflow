@@ -237,6 +237,7 @@ function NewTodo({ todos }: { todos: Todo[] }) {
 - `parse` turns `FormData` into the flow input. `formParser(schema)` builds it from any Standard Schema (zod, valibot, arktype), and the schema output must match the flow input. A plain function works too: throw `FlowFormValidationError` to reject the values.
 - When `parse` rejects the values, the flow does not run and `fieldErrors` / `formErrors` are set.
 - Validation errors from the action end up in the same fields. next-safe-action errors are mapped automatically in both the flattened and the formatted shape; `mapError` handles anything else.
+- The mapping is `getFormErrors(error)` from `mutaflow`, exported for forms that do not use `useFlowForm` (react-hook-form, TanStack Form, your own): it gives `{ fieldErrors, formErrors }` for a server failure, a `FlowFormValidationError` or next-safe-action validation errors, and `undefined` for anything else. `getFormErrors(error, mutation)` types the field names.
 - React resets the form after every submission. `values` holds the submitted text until the next success, so `defaultValue={form.values.title}` keeps what the user typed when it fails.
 - With `state`, optimistic updates work like `useOptimisticFlow`. The result also has everything `useFlow` returns (`stage`, `cancel`, `error` and so on), and `formState.status` is `idle`, `invalid`, `success`, `error` or `cancelled`.
 

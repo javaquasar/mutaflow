@@ -272,6 +272,12 @@ type FlowTempId<TInput, TResult> = {
 type FlowUndo = {
     delayMs: number;
 };
+type FormErrors<TInput = unknown> = {
+    fieldErrors: {
+        [K in FormFieldName<TInput>]?: string[];
+    };
+    formErrors: string[];
+};
 type FormFieldErrors = {
     [field: string]: string[] | undefined;
 };
@@ -541,6 +547,8 @@ function formParser<TOutput>(schema: StandardSchemaLike<TOutput>, options?: {
 }): (formData: FormData) => Promise<TOutput>;
 function getConflict<TCurrent = unknown>(error: unknown): MutationConflict<TCurrent> | undefined;
 function getFlowName<TInput, TResult, TMeta extends FlowMeta>(flow: FlowDefinition<TInput, TResult, TMeta>): string;
+function getFormErrors(error: unknown): FormErrors | undefined;
+function getFormErrors<TInput, TCode extends string>(error: unknown, mutation: FailureSource<TInput, TCode>): FormErrors<TInput> | undefined;
 function getMutationState<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(events: readonly MutationEvent[], flow: FlowDefinition<TInput, TResult, TMeta, any>, filter?: MutationStateFilter<TInput>, now?: number): MutationState<TInput, TResult>;
 function installFaultInjector(injector: FaultInjector): () => void;
 function isActionFailure(value: unknown): value is ActionFailure<any>;

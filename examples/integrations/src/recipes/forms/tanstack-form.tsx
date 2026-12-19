@@ -3,7 +3,7 @@
 // validator, so the server's field errors land on the fields like any other
 // validation error.
 import { useForm, type GlobalFormValidationError } from "@tanstack/react-form";
-import { isFlowActionError } from "mutaflow";
+import { getFormErrors } from "mutaflow";
 import { useOptimisticFlow } from "mutaflow/react";
 
 import { createTodoInput, type CreateTodoFlow, type CreateTodoInput, type Todo } from "./create-todo";
@@ -14,19 +14,18 @@ import { createTodoInput, type CreateTodoFlow, type CreateTodoInput, type Todo }
  * without field errors) on the form. `undefined` for any other error.
  */
 export function serverErrors<T>(error: unknown): GlobalFormValidationError<T> | undefined {
-  if (!isFlowActionError(error)) {
+  const errors = getFormErrors(error);
+  if (!errors) {
     return undefined;
   }
 
   const fields: Record<string, string> = {};
-  for (const [field, messages] of Object.entries(error.fieldErrors) as Array<[string, string[] | undefined]>) {
+  for (const [field, messages] of Object.entries(errors.fieldErrors) as Array<[string, string[] | undefined]>) {
     if (messages?.[0]) {
       fields[field] = messages[0];
     }
   }
-
-  const form = error.formErrors[0] ?? (Object.keys(fields).length === 0 ? error.message : undefined);
-  return { ...(form ? { form } : {}), fields } as GlobalFormValidationError<T>;
+  return { ...(errors.formErrors[0] ? { form: errors.formErrors[0] } : {}), fields } as GlobalFormValidationError<T>;
 }
 
 export function CreateTodoForm({ flow, todos }: { flow: CreateTodoFlow; todos: Todo[] }) {

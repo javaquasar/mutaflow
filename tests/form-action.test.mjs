@@ -104,3 +104,33 @@ test("with createMutationAction, the guards run: ctx refusing the call is a form
   assert.deepEqual(state.formErrors, ["Sign in first."]);
   assert.equal(state.error.code, "unauthorized");
 });
+
+test("getFormErrors reads every kind of failed submission, and nothing else", async () => {
+  const { FlowActionError, FlowFormValidationError, getFormErrors } = await import("../packages/mutaflow/dist/index.js");
+
+  assert.deepEqual(getFormErrors(new FlowActionError({ fieldErrors: { title: ["Taken"] } })), {
+    fieldErrors: { title: ["Taken"] },
+    formErrors: [],
+  });
+  assert.deepEqual(
+    getFormErrors(actionFailure({ code: "not_found", message: "Gone" })),
+    { fieldErrors: {}, formErrors: ["Gone"] },
+    "a plain failure, as the server returns it; its message as a form error",
+  );
+  assert.deepEqual(getFormErrors(new FlowFormValidationError({ formErrors: ["Check the form"] })), {
+    fieldErrors: {},
+    formErrors: ["Check the form"],
+  });
+  assert.deepEqual(
+    getFormErrors({ kind: "validation", details: { validationErrors: { _errors: ["Bad"], title: { _errors: ["Short"] } } } }),
+    { fieldErrors: { title: ["Short"] }, formErrors: ["Bad"] },
+    "next-safe-action, formatted",
+  );
+  assert.equal(getFormErrors(new Error("boom")), undefined);
+  assert.equal(getFormErrors(undefined), undefined);
+  assert.deepEqual(
+    getFormErrors(new FlowActionError({ message: "x" }), createTodo),
+    { fieldErrors: {}, formErrors: ["x"] },
+    "the mutation only types it",
+  );
+});
