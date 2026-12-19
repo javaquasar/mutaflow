@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## 1.0.0
 
-The first stable release: `npm install mutaflow`. The stable APIs and wire protocol version 1 are frozen under [STABILITY](docs/STABILITY.md): from now on a stable API breaks only in a major release, after a deprecation. The code is that of 1.0.0-rc.12, which thirteen release candidates over the `next` dist-tag tried in the examples and in apps; this section sums them up, and the sections below have the details. All four packages are released at 1.0.0; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0`.
+The first stable release: `npm install mutaflow`. The stable APIs and wire protocol version 1 are frozen under [STABILITY](docs/STABILITY.md): from now on a stable API breaks only in a major release, after a deprecation. Thirteen release candidates over the `next` dist-tag tried it in the examples and in apps; this section sums them up, and the sections below have the details. Since 1.0.0-rc.12, `createActionClient` is marked experimental and one realtime reconnect is fixed (below). All four packages are released at 1.0.0; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0`.
 
 ### Upgrading from 0.8
 
