@@ -2,7 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 1.0.0-rc.8
+
+The ninth release candidate of 1.0, under the `next` dist-tag: `npm install mutaflow@next`. It lets a flow wait out a server rate limit (`waitOnRateLimit`) and send the run again with the same mutation id. The change is additive. All four packages are released at 1.0.0-rc.8; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0-rc.8`.
 
 ### Added
 
