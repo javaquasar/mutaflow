@@ -1,10 +1,8 @@
 "use server";
 
-import { revalidatePath, revalidateTag, updateTag } from "next/cache";
-
 import { actionFailure } from "mutaflow";
-import { createMutationAction } from "mutaflow/next/server";
 
+import { action } from "../lib/action-client";
 import { idempotencyStore } from "../lib/idempotency";
 import { chargeCard, ensureDemoOrder, markPaid } from "../lib/payments";
 import { payOrder } from "../lib/payments.mutation";
@@ -20,7 +18,7 @@ import { payOrder } from "../lib/payments.mutation";
 //    instance (with REDIS_URL set) or arrives while the first call still runs.
 // 3. The order itself: a second payment with a new mutation id (another tab,
 //    a reload) finds the order paid and is refused.
-export const payOrderAction = createMutationAction(
+export const payOrderAction = action.mutation(
   payOrder,
   async ({ orderId }) => {
     const order = ensureDemoOrder(orderId);
@@ -34,13 +32,12 @@ export const payOrderAction = createMutationAction(
 
     return { orderId: order.id, chargeId: charge.id };
   },
-  { revalidateTag, updateTag, revalidatePath },
   {
+    // Replaces the action client's idempotency options as a whole, so the store is repeated.
     idempotency: {
       store: idempotencyStore,
-      // In a real app, scope keys to the signed-in user:
-      // scope: async () => (await auth()).userId,
-      scope: (input) => input.orderId,
+      // Keys belong to the user and the order.
+      scope: (input, { user }) => `${user.id}:${input.orderId}`,
       // The card processor can be slow: a retry waits for the first call.
       waitMs: 15_000,
     },
