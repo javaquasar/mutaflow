@@ -28,7 +28,7 @@ Start with **Try this** at the top of the demo: six short steps, each with what 
 
 The *Faults* tab sets any fault per flow: latency, a 5xx, a conflict, a chance ([Fault Injection](/features/fault-injection)).
 
-The demo runs in this page, with a pretend server. To try a real Next.js server action, open [the published example on StackBlitz](https://stackblitz.com/github/javaquasar/mutaflow/tree/main/examples/published-next-app).
+The demo runs in this page, with a pretend server. To try a real Next.js server action, open [the published example on CodeSandbox](https://codesandbox.io/p/devbox/github/javaquasar/mutaflow/tree/main/examples/published-next-app).
 
 ## How it is built
 

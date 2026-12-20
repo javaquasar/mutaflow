@@ -2,9 +2,9 @@
 
 This example consumes the published npm packages instead of the local workspace packages.
 
-[![Open in StackBlitz](https://developer.stackblitz.com/img/open_in_stackblitz.svg)](https://stackblitz.com/github/javaquasar/mutaflow/tree/main/examples/published-next-app)
+[![Open in CodeSandbox](https://codesandbox.io/static/img/play-codesandbox.svg)](https://codesandbox.io/p/devbox/github/javaquasar/mutaflow/tree/main/examples/published-next-app)
 
-On StackBlitz it installs from npm and starts with `npm run dev:webpack`: Turbopack needs native bindings, which the browser runtime does not have, so the dev server uses webpack there.
+On CodeSandbox it runs in a Devbox, a Linux VM: `.codesandbox/tasks.json` installs from npm and starts `npm run dev`, and the preview opens on port 3000. No account is needed to open it.
 
 ## What It Shows
 
