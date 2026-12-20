@@ -722,7 +722,7 @@ A checkout reserves stock, charges the card and confirms the order. If the confi
 import { createSagaRunner, defineSaga } from "mutaflow/saga";
 import { createRedisSagaStore } from "mutaflow/redis";
 
-const checkout = defineSaga<CheckoutInput, { orderId: string }>({
+const checkout = defineSaga<CheckoutInput, { orderId: string }, "out_of_stock" | "card_declined">({
   name: "checkout",
   steps: [
     { name: "reserve", run: ({ input }) => stock.reserve(input.items), compensate: ({ result }) => stock.release(result) },
@@ -737,16 +737,19 @@ export const runCheckout = createSagaRunner(checkout, { store: createRedisSagaSt
 // app/actions.ts
 "use server";
 export const checkoutAction = createMutationAction(checkoutMutation,
-  (input, context) => runCheckout(input, { mutationId: context?.mutationId }),
+  (input, context) => runCheckout(input, { mutationId: context?.mutationId, scope: input.userId }),
   { revalidateTag, updateTag, revalidatePath },
-  { idempotency: { store: idempotencyStore } },
+  { idempotency: { store: idempotencyStore, scope: (input) => input.userId } },
 );
 ```
 
 - When a step returns `actionFailure(...)` (card declined) or throws, the steps done before it are compensated in reverse order, and the saga returns the step's failure, or code `"saga_failed"` for a thrown error. Error messages stay on the server; see them in `onStep`.
 - The progress is saved after every step. A retry with the same mutation id skips the steps that are done and goes on from the one it stopped at; a retry of a saga that ended returns its result or failure.
 - A compensation that throws stops the compensating; the progress is kept, and a retry compensates the rest. Write compensations that are safe to run twice.
-- `runCheckout.status(mutationId)` returns each step's state (`pending`, `done`, `compensated`), e.g. for a status page that polls a server action.
+- Pass a `scope`, usually the user, as for `idempotency`. Mutation ids come from the client: without one, a call with another user's mutation id gets that user's result instead of running its own saga.
+- The third type argument lists the failure codes the steps return, as on the mutation (`defineMutation<Input, Result, "out_of_stock" | "card_declined">`); a thrown error is `"saga_failed"`.
+- `runCheckout.status(mutationId, { scope })` returns each step's state (`pending`, `done`, `compensated`), e.g. for a status page that polls a server action.
+- A failed saga changed data too: its compensations undid steps. The mutation's contract only invalidates after a success, so update the tags its reads use in the handler, e.g. `if (isActionFailure(result)) updateTag(...)`.
 - Stores: `createMemorySagaStore()` for tests and one server, `createRedisSagaStore(client)` from `mutaflow/redis`, or your own `SagaStore` (`get`, `set` with a TTL).
 - `createMutationAction` and `withFlowContract` handlers get the call's context as their second argument; pass its `mutationId` to the saga. With `idempotency`, a retry that arrives while the saga runs waits for it.
 
