@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## 1.0.0
 
-The first stable release: `npm install mutaflow`. The stable APIs and wire protocol version 1 are frozen under [STABILITY](docs/STABILITY.md): from now on a stable API breaks only in a major release, after a deprecation. Thirteen release candidates over the `next` dist-tag tried it in the examples and in apps; this section sums them up, and the sections below have the details. Since 1.0.0-rc.12, `createActionClient` is marked experimental and one realtime reconnect is fixed (below). All four packages are released at 1.0.0; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0`.
+The first stable release: `npm install mutaflow`. The stable APIs and wire protocol version 1 are frozen under [STABILITY](docs/STABILITY.md): from now on a stable API breaks only in a major release, after a deprecation. Thirteen release candidates over the `next` dist-tag tried it in the examples and in apps; this section sums them up, and the sections below have the details. Since 1.0.0-rc.12, `createActionClient` is marked experimental, `mutaflow/saga` keeps each user's progress apart and takes typed failure codes, and one realtime reconnect is fixed (below). All four packages are released at 1.0.0; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0`.
 
 ### Upgrading from 0.8
 
@@ -24,13 +24,13 @@ The first stable release: `npm install mutaflow`. The stable APIs and wire proto
 - `getFormErrors`, for forms with their own library (rc.10).
 - `after`, to run the audit write and the realtime broadcast after the response is sent (rc.11).
 
-### Changed
-
-- `createActionClient` and its types `ActionClient`, `ActionClientOptions` and `ActionClientMutationOptions` are marked `@experimental`: added in rc.7 and changed in rc.12, they have been used only in the examples so far. Their options may still change in a 1.x minor release; they become stable once used in real apps for a minor release, as [STABILITY](docs/STABILITY.md) describes. Nothing changes in the code; `createMutationAction` stays the stable way to write the same action.
-
 ### Added
 
 - `mutaflow/saga` takes the failure codes of the mutation: `defineSaga<Input, Result, "out_of_stock">`, so a saga fits the handler of a mutation with typed codes. Before, its failures had a plain string code, which such a handler refuses. Found by using sagas in `examples/next-app`.
+
+### Changed
+
+- `createActionClient` and its types `ActionClient`, `ActionClientOptions` and `ActionClientMutationOptions` are marked `@experimental`: added in rc.7 and changed in rc.12, they have been used only in the examples so far. Their options may still change in a 1.x minor release; they become stable once used in real apps for a minor release, as [STABILITY](docs/STABILITY.md) describes. Nothing changes in the code; `createMutationAction` stays the stable way to write the same action.
 
 ### Fixed
 

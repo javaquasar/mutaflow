@@ -12,7 +12,7 @@ A Mutaflow release is considered ready only when:
 
 ## v1.0.0 Scope
 
-`v1.0.0` is the first stable release (see [CHANGELOG.md](CHANGELOG.md) and [docs/ROADMAP.md](docs/ROADMAP.md)): the stable APIs and `PROTOCOL_VERSION` 1 are frozen under [docs/STABILITY.md](docs/STABILITY.md). Since 1.0.0-rc.12: `createActionClient` is marked experimental, and a `mutaflow/realtime` stream that dropped before its first message no longer misses what was published meanwhile.
+`v1.0.0` is the first stable release (see [CHANGELOG.md](CHANGELOG.md) and [docs/ROADMAP.md](docs/ROADMAP.md)): the stable APIs and `PROTOCOL_VERSION` 1 are frozen under [docs/STABILITY.md](docs/STABILITY.md). Since 1.0.0-rc.12: `createActionClient` is marked experimental, `mutaflow/saga` takes a `scope` so one user's mutation id cannot return another user's saga result, saga failures carry the mutation's typed codes, and a `mutaflow/realtime` stream that dropped before its first message no longer misses what was published meanwhile.
 
 All four packages move to 1.0.0, and `devtools` and `testkit` require `mutaflow` `^1.0.0`. The version has no hyphen, so the workflow publishes it under the `latest` dist-tag, and `npm install mutaflow` installs it. Create the GitHub release without `--prerelease`, so it is shown as the latest release.
 
