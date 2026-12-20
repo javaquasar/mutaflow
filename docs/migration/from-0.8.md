@@ -3,7 +3,7 @@
 1.0 removes what 0.8 deprecated, and nothing else you call changes. An app that builds on 0.8 without deprecation warnings builds on 1.0 as it is.
 
 ```sh
-npm install mutaflow@next @mutaflow/devtools@next @mutaflow/testkit@next @mutaflow/eslint-plugin@next
+npm install mutaflow@1 @mutaflow/devtools@1 @mutaflow/testkit@1 @mutaflow/eslint-plugin@1
 ```
 
 TypeScript reports every removed name: an import that is no longer exported, an option or a method that is not in the type. Replace each as the table says.

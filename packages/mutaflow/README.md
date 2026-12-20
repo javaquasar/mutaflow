@@ -1193,7 +1193,7 @@ The two libraries solve different halves of a mutation, and they work together.
 | Devtools, OpenTelemetry, Sentry | no | `@mutaflow/devtools`, `mutaflow/otel`, `mutaflow/sentry` |
 | One trace from the click to the server handler | no | the flow sends `traceparent`; `continueTrace` on the server action |
 | Test helpers | no | `@mutaflow/testkit` |
-| Maturity | v8, widely used | 1.0 release candidate: the stable API is frozen under semver |
+| Maturity | v8, widely used | 1.0: the stable API is frozen under semver |
 
 **Choose `next-safe-action` alone** when you mainly need safe, validated actions with auth middleware, and the client only calls them and shows the result.
 
@@ -1287,4 +1287,4 @@ TanStack Query and SWR cache reads, and run a mutation as a request with callbac
 
 ## Status
 
-`v0.8` is the current release line, and `1.0.0-rc.0` (`npm install mutaflow@next`) is the release candidate of 1.0, which freezes the stable APIs ([roadmap](https://github.com/javaquasar/mutaflow/blob/main/docs/ROADMAP.md)). The entry points listed in [docs/STABILITY.md](https://github.com/javaquasar/mutaflow/blob/main/docs/STABILITY.md) are experimental. See the [changelog](https://github.com/javaquasar/mutaflow/blob/main/CHANGELOG.md) for what changed in each release.
+`v1` is the current release line: the stable APIs and wire protocol version 1 are frozen, and break only in a major release ([roadmap](https://github.com/javaquasar/mutaflow/blob/main/docs/ROADMAP.md)). The entry points and exports listed in [docs/STABILITY.md](https://github.com/javaquasar/mutaflow/blob/main/docs/STABILITY.md) are experimental and may change in a minor release. See the [changelog](https://github.com/javaquasar/mutaflow/blob/main/CHANGELOG.md) for what changed in each release.

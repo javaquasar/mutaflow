@@ -52,6 +52,6 @@ Some data leaves one process and is read by another, which may run a different v
 
 Within one protocol version these formats only gain optional fields, and readers ignore fields they do not know. Anything else (a renamed or removed field, a new required field, a different meaning) needs a new protocol version, and the old one stays readable for at least one major release. [`tests/wire-formats.test.mjs`](../tests/wire-formats.test.mjs) pins each format, so a change to one fails a test. And each published version leaves what it wrote in [`tests/fixtures/wire/`](../tests/fixtures/wire) (`npm run wire:fixtures`, required to publish): [`tests/wire-compat.test.mjs`](../tests/wire-compat.test.mjs) reads all of them with the current code, as an upgraded app meets them: an outbox written before the upgrade, a retry whose first attempt an older server stored, a tab still on the old page, a cursor a browser holds, an old recording.
 
-## Toward 1.0
+## Since 1.0
 
-1.0 means the stable APIs and protocol version 1 above are frozen under these rules. Before it, the experimental entry points get their use in real apps or stay experimental after 1.0; nothing is held back for them.
+Since 1.0.0 the stable APIs and protocol version 1 above are frozen under these rules: a stable API breaks only in a major release, after a deprecation. The experimental entry points and exports become stable in minor releases, one by one, as they get used in real apps.

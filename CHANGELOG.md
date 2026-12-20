@@ -2,15 +2,35 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 1.0.0
 
-### Changed
+The first stable release: `npm install mutaflow`. The stable APIs and wire protocol version 1 are frozen under [STABILITY](docs/STABILITY.md): from now on a stable API breaks only in a major release, after a deprecation. Thirteen release candidates over the `next` dist-tag tried it in the examples and in apps; this section sums them up, and the sections below have the details. Since 1.0.0-rc.12, `createActionClient` is marked experimental, `mutaflow/saga` keeps each user's progress apart and takes typed failure codes, and one realtime reconnect is fixed (below). All four packages are released at 1.0.0; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0`.
 
-- `createActionClient` and its types `ActionClient`, `ActionClientOptions` and `ActionClientMutationOptions` are marked `@experimental`: added in rc.7 and changed in rc.12, they have been used only in the examples so far. Their options may still change in a 1.x minor release; they become stable once used in real apps for a minor release, as [STABILITY](docs/STABILITY.md) describes. Nothing changes in the code; `createMutationAction` stays the stable way to write the same action.
+### Upgrading from 0.8
+
+- The APIs 0.8 deprecated are removed (rc.0); [the upgrade guide](docs/migration/from-0.8.md) names the replacement of each. An app without deprecation warnings on 0.8 needs no change for them.
+- `FlowRunResult` is a union on `status`, so a successful result has its `data` (rc.2).
+- Over HTTP, a failure with code `"unauthorized"` is a 401, not a 400 (rc.5).
+- The peer dependencies have upper bounds (rc.0).
+
+### Added since 0.8
+
+- Run callbacks on the React hooks: `onSuccess`, `onError` and `onSettled` on the hook and on `run` (rc.4).
+- A typed server context, `ctx`, passed to `authorize`, `rateLimit`, `idempotency` and the handler, and forms that work before JavaScript has loaded (rc.5).
+- Failure codes declared with the mutation and typed on both sides, `actor` in audit entries, and recipes for react-hook-form and TanStack Form (rc.6).
+- `createActionClient`, experimental, for what an app's server actions share (rc.7, merged field by field since rc.12).
+- `waitOnRateLimit`, to wait out a server rate limit and send the run again with the same mutation id (rc.8).
+- `handleError`, to report an unexpected server error and answer with a message the user can read (rc.9).
+- `getFormErrors`, for forms with their own library (rc.10).
+- `after`, to run the audit write and the realtime broadcast after the response is sent (rc.11).
 
 ### Added
 
 - `mutaflow/saga` takes the failure codes of the mutation: `defineSaga<Input, Result, "out_of_stock">`, so a saga fits the handler of a mutation with typed codes. Before, its failures had a plain string code, which such a handler refuses. Found by using sagas in `examples/next-app`.
+
+### Changed
+
+- `createActionClient` and its types `ActionClient`, `ActionClientOptions` and `ActionClientMutationOptions` are marked `@experimental`: added in rc.7 and changed in rc.12, they have been used only in the examples so far. Their options may still change in a 1.x minor release; they become stable once used in real apps for a minor release, as [STABILITY](docs/STABILITY.md) describes. Nothing changes in the code; `createMutationAction` stays the stable way to write the same action.
 
 ### Fixed
 

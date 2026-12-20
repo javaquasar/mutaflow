@@ -1,6 +1,6 @@
 {
   "name": "mutaflow",
-  "version": "1.0.0-rc.12",
+  "version": "1.0.0",
   "description": "Mutations that survive real users: optimistic UI, retries, conflicts, offline queues and cache invalidation for React and Next.js",
   "keywords": [
     "react",
