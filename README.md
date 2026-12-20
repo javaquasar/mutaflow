@@ -5,7 +5,7 @@
 
 **Mutations that survive real users.** Optimistic UI, retries, conflicts, offline queues and cache invalidation for React and Next.js, declared once per mutation and tested like code.
 
-**Documentation:** https://javaquasar.github.io/mutaflow/ · **Live demo:** https://javaquasar.github.io/mutaflow/demo
+**Documentation:** https://javaquasar.github.io/mutaflow/ · **Live demo:** https://javaquasar.github.io/mutaflow/demo · **Next.js app in your browser:** [StackBlitz](https://stackblitz.com/github/javaquasar/mutaflow/tree/main/examples/published-next-app)
 
 Calling a Server Action takes one line. The rest of the work starts when users click twice, lose the connection halfway through a save, edit in two tabs, or change a record a colleague just changed. Mutaflow handles that part. You describe a mutation once: its input, its optimistic update, how concurrent runs behave, what may be retried and which caches it refreshes. The server action and the client both use that definition, devtools show it, and your tests can check it.
 

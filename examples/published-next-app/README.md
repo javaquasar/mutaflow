@@ -2,6 +2,10 @@
 
 This example consumes the published npm packages instead of the local workspace packages.
 
+[![Open in StackBlitz](https://developer.stackblitz.com/img/open_in_stackblitz.svg)](https://stackblitz.com/github/javaquasar/mutaflow/tree/main/examples/published-next-app)
+
+On StackBlitz it installs from npm and starts with `npm run dev:webpack`: Turbopack needs native bindings, which the browser runtime does not have, so the dev server uses webpack there.
+
 ## What It Shows
 
 - `mutaflow` and `@mutaflow/devtools` 1.0.0 installed from npm

@@ -28,6 +28,8 @@ Start with **Try this** at the top of the demo: six short steps, each with what 
 
 The *Faults* tab sets any fault per flow: latency, a 5xx, a conflict, a chance ([Fault Injection](/features/fault-injection)).
 
+The demo runs in this page, with a pretend server. To try a real Next.js server action, open [the published example on StackBlitz](https://stackblitz.com/github/javaquasar/mutaflow/tree/main/examples/published-next-app).
+
 ## How it is built
 
 The flows are the ones an app would write; only the server actions are replaced by the pretend server. The source is in [`website/.vitepress/demo`](https://github.com/javaquasar/mutaflow/tree/main/website/.vitepress/demo):

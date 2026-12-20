@@ -2,6 +2,8 @@
 
 This page builds one complete mutation in a Next.js app: renaming a todo. It covers the shared definition, the server action, the client flow and the component, and then adds what production needs.
 
+To see a finished app before building one, open [the published example on StackBlitz](https://stackblitz.com/github/javaquasar/mutaflow/tree/main/examples/published-next-app): a Next.js page and Server Action with mutaflow from npm, an optimistic insert, a rollback on a server failure, and the devtools panel. It runs in the browser, with nothing to install.
+
 ## Install
 
 ```bash
