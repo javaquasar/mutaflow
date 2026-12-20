@@ -46,7 +46,7 @@ Some data leaves one process and is read by another, which may run a different v
 | Realtime polling (`hub.pollResponse`) | `{ messages, cursor, reset }`; the browser keeps `cursor` and sends it back as `?after=` |
 | Realtime between servers | Redis `PUBLISH` of the message as JSON; Postgres `NOTIFY` of the message as JSON, in parts with ids `<id>#<n>` when over 8000 bytes |
 | Tab messages (`createTabSync`) | `{ type: "hello", tabId }`, `{ type: "event", tabId, event }` with a serialized event, `{ type: "bye", tabId }` on a `BroadcastChannel` named `mutaflow`; while a tab is open it holds the Web Lock `mutaflow:tab:<channel>:<tabId>`, and `tabs: true` uses `mutaflow:<flow name>:<key>` and the outbox `mutaflow:outbox:<name>` |
-| Idempotency keys | `mutaflow:<mutation name>:<scope:><mutation id>`, with the fingerprint of the input as JSON with sorted object keys |
+| Idempotency keys | `mutaflow:<mutation name>:<scope:><mutation id>`, with the fingerprint of the input as JSON with sorted object keys; saga progress under `mutaflow:saga:<saga name>:<scope:><mutation id>` |
 | Stored outbox | `localStorage` key `mutaflow:outbox` (a JSON array of entries); AsyncStorage and MMKV keys `mutaflow:outbox:<mutation id>` and `mutaflow:outbox:#index` |
 | Postgres tables | What `postgresSchema()` creates; `ensurePostgresSchema` on the tables of an earlier 1.x version leaves them working |
 

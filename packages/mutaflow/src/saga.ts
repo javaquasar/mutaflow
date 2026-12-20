@@ -1,4 +1,4 @@
-import { actionFailure, isActionFailure, isFlowActionError, type ActionFailure } from "./core/actionFailure.js";
+import { actionFailure, isActionFailure, isFlowActionError, type ActionFailure, type MutaflowFailureCode } from "./core/actionFailure.js";
 
 /**
  * Mutations of several steps that must all happen or be undone: reserve
@@ -23,8 +23,18 @@ export type SagaStep<TInput> = {
   compensate?: (context: SagaStepContext<TInput> & { result: unknown }) => Promise<void>;
 };
 
-export type SagaDefinition<TInput, TResult> = {
+/**
+ * `TCode` is the union of failure codes the steps return, as declared on the
+ * mutation (`defineMutation<Input, Result, "out_of_stock">`), so a saga fits
+ * the handler of a mutation with typed codes. A thrown error is `"saga_failed"`.
+ */
+export type SagaDefinition<TInput, TResult, TCode extends string = string> = {
   name: string;
+  /**
+   * The failure codes the steps return, for the types only: instead of the
+   * third type argument, `codes: ["out_of_stock", "card_declined"]`.
+   */
+  codes?: readonly TCode[];
   steps: SagaStep<TInput>[];
   /** The saga's result from the results of its steps. Default: the result of the last step. */
   result?: (results: Record<string, unknown>, input: TInput) => TResult;
@@ -58,17 +68,37 @@ export type SagaRunnerOptions = {
   onStep?: (event: { saga: string; step: string; phase: "done" | "failed" | "compensated" | "skipped"; mutationId?: string }) => void;
 };
 
-export type SagaRunner<TInput, TResult> = {
+/** Which run of a saga: its mutation id, and whose it is. */
+export type SagaRunContext = {
+  mutationId?: string;
+  /**
+   * Part of the key next to the saga name and the mutation id, usually the
+   * user, as `idempotency.scope`: `{ mutationId, scope: user.id }`. Mutation
+   * ids come from the client: without a scope, a call with another user's id
+   * gets that user's progress and result instead of running.
+   */
+  scope?: string;
+};
+
+export type SagaRunner<TInput, TResult, TCode extends string = string> = {
   /** Runs the saga; a failure comes back as an `ActionFailure`, after the compensations. */
-  (input: TInput, context?: { mutationId?: string }): Promise<TResult | ActionFailure<TInput>>;
-  /** The progress of a run, e.g. for a status page that polls: each step and its state. */
-  status(mutationId: string): Promise<{ status: SagaState["status"] | "unknown"; steps: Array<{ name: string; state: SagaStepState }> }>;
+  (input: TInput, context?: SagaRunContext): Promise<TResult | ActionFailure<TInput, TCode | MutaflowFailureCode>>;
+  /**
+   * The progress of a run, e.g. for a status page that polls: each step and
+   * its state. Pass the same `scope` the run had.
+   */
+  status(
+    mutationId: string,
+    options?: { scope?: string },
+  ): Promise<{ status: SagaState["status"] | "unknown"; steps: Array<{ name: string; state: SagaStepState }> }>;
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Defines a saga; run it with `createSagaRunner`. */
-export function defineSaga<TInput, TResult>(definition: SagaDefinition<TInput, TResult>): SagaDefinition<TInput, TResult> {
+export function defineSaga<TInput, TResult, TCode extends string = string>(
+  definition: SagaDefinition<TInput, TResult, TCode>,
+): SagaDefinition<TInput, TResult, TCode> {
   const names = new Set<string>();
 
   for (const step of definition.steps) {
@@ -132,7 +162,8 @@ function failureOf(error: unknown, step: string): ActionFailure<any> {
  * });
  *
  * const runCheckout = createSagaRunner(checkout, { store: createRedisSagaStore(redis) });
- * export const checkoutAction = createMutationAction(checkoutMutation, (input) => runCheckout(input, context), ...);
+ * // The mutation id comes from the client: scope it to the user, as idempotency.
+ * export const checkoutAction = createMutationAction(checkoutMutation, (input, context) => runCheckout(input, { mutationId: context?.mutationId, scope: input.userId }), ...);
  * ```
  *
  * When a step fails (returns `actionFailure` or throws), the steps done
@@ -141,22 +172,33 @@ function failureOf(error: unknown, step: string): ActionFailure<any> {
  * (its message stays on the server, in `onStep`). A compensation that throws
  * stops there; the progress is kept, and a retry compensates the rest.
  */
-export function createSagaRunner<TInput, TResult>(
-  saga: SagaDefinition<TInput, TResult>,
+export function createSagaRunner<TInput, TResult, TCode extends string = string>(
+  saga: SagaDefinition<TInput, TResult, TCode>,
   options: SagaRunnerOptions = {},
-): SagaRunner<TInput, TResult> {
+): SagaRunner<TInput, TResult, TCode> {
   const ttlMs = options.ttlMs ?? DAY_MS;
-  const keyOf = (mutationId: string) => `mutaflow:saga:${saga.name}:${mutationId}`;
+  const keyOf = (mutationId: string, scope: string | undefined) =>
+    `mutaflow:saga:${saga.name}:${scope !== undefined ? `${scope}:` : ""}${mutationId}`;
 
-  async function save(mutationId: string | undefined, state: SagaState) {
-    state.updatedAt = Date.now();
+  const run = async function runSaga(
+    input: TInput,
+    context: SagaRunContext = {},
+  ): Promise<TResult | ActionFailure<TInput, TCode | MutaflowFailureCode>> {
+    const { mutationId } = context;
+    const key = mutationId ? keyOf(mutationId, context.scope) : undefined;
 
-    if (mutationId && options.store) {
-      await options.store.set(keyOf(mutationId), state, ttlMs);
+    async function save(state: SagaState) {
+      state.updatedAt = Date.now();
+
+      if (key && options.store) {
+        await options.store.set(key, state, ttlMs);
+      }
     }
-  }
 
-  async function compensate(input: TInput, state: SagaState, mutationId: string | undefined) {
+    return runWith(input, mutationId, key, save);
+  } as SagaRunner<TInput, TResult, TCode>;
+
+  async function compensate(input: TInput, state: SagaState, mutationId: string | undefined, save: (state: SagaState) => Promise<void>) {
     const done = saga.steps.filter((step) => step.name in state.results).reverse();
 
     for (const step of done) {
@@ -166,14 +208,18 @@ export function createSagaRunner<TInput, TResult>(
 
       await step.compensate?.({ input, results: state.results, result: state.results[step.name], ...(mutationId ? { mutationId } : {}) });
       state.compensated.push(step.name);
-      await save(mutationId, state);
+      await save(state);
       options.onStep?.({ saga: saga.name, step: step.name, phase: "compensated", ...(mutationId ? { mutationId } : {}) });
     }
   }
 
-  const run = async function runSaga(input: TInput, context: { mutationId?: string } = {}): Promise<TResult | ActionFailure<TInput>> {
-    const { mutationId } = context;
-    const stored = mutationId && options.store ? await options.store.get(keyOf(mutationId)) : undefined;
+  async function runWith(
+    input: TInput,
+    mutationId: string | undefined,
+    key: string | undefined,
+    save: (state: SagaState) => Promise<void>,
+  ): Promise<TResult | ActionFailure<TInput, TCode | MutaflowFailureCode>> {
+    const stored = key && options.store ? await options.store.get(key) : undefined;
     const state: SagaState = stored ?? { status: "running", results: {}, compensated: [], updatedAt: Date.now() };
 
     if (state.status === "done") {
@@ -182,8 +228,8 @@ export function createSagaRunner<TInput, TResult>(
 
     if (state.status === "failed" && state.failure) {
       // Compensations a crash interrupted are finished first.
-      await compensate(input, state, mutationId);
-      return state.failure as ActionFailure<TInput>;
+      await compensate(input, state, mutationId, save);
+      return state.failure as ActionFailure<TInput, TCode | MutaflowFailureCode>;
     }
 
     for (const step of saga.steps) {
@@ -209,13 +255,13 @@ export function createSagaRunner<TInput, TResult>(
         options.onStep?.({ saga: saga.name, step: step.name, phase: "failed", ...(mutationId ? { mutationId } : {}) });
         state.status = "failed";
         state.failure = failureOf(failed, step.name);
-        await save(mutationId, state);
-        await compensate(input, state, mutationId);
-        return state.failure as ActionFailure<TInput>;
+        await save(state);
+        await compensate(input, state, mutationId, save);
+        return state.failure as ActionFailure<TInput, TCode | MutaflowFailureCode>;
       }
 
       state.results[step.name] = outcome;
-      await save(mutationId, state);
+      await save(state);
       options.onStep?.({ saga: saga.name, step: step.name, phase: "done", ...(mutationId ? { mutationId } : {}) });
     }
 
@@ -223,12 +269,12 @@ export function createSagaRunner<TInput, TResult>(
     const result = saga.result ? saga.result(state.results, input) : ((lastStep ? state.results[lastStep.name] : undefined) as TResult);
     state.status = "done";
     state.result = result;
-    await save(mutationId, state);
+    await save(state);
     return result;
-  } as SagaRunner<TInput, TResult>;
+  }
 
-  run.status = async (mutationId) => {
-    const state = options.store ? await options.store.get(keyOf(mutationId)) : undefined;
+  run.status = async (mutationId, statusOptions = {}) => {
+    const state = options.store ? await options.store.get(keyOf(mutationId, statusOptions.scope)) : undefined;
 
     return {
       status: state?.status ?? "unknown",

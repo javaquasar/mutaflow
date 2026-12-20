@@ -34,6 +34,9 @@ export default async function Page() {
           <Link href="/notes/demo-note">Note editor</Link>: edits that survive going offline, show in every tab, and ask what to keep on a
           conflict.
         </p>
+        <p style={{ margin: 0 }}>
+          <Link href="/checkout/demo">Checkout</Link>: a saga that reserves, charges and confirms, and undoes the steps done when one fails.
+        </p>
         <LiveRefresh />
       </section>
 
