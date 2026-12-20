@@ -1199,16 +1199,21 @@ function createMutationHandler<TInput, TResult, TCtx = undefined, TCode extends 
 ## mutaflow/saga (experimental)
 
 ```ts
-type SagaDefinition<TInput, TResult> = {
+type SagaDefinition<TInput, TResult, TCode extends string = string> = {
     name: string;
+    codes?: readonly TCode[];
     steps: SagaStep<TInput>[];
     result?: (results: Record<string, unknown>, input: TInput) => TResult;
 };
-type SagaRunner<TInput, TResult> = {
-    (input: TInput, context?: {
-        mutationId?: string;
-    }): Promise<TResult | ActionFailure<TInput>>;
-    status(mutationId: string): Promise<{
+type SagaRunContext = {
+    mutationId?: string;
+    scope?: string;
+};
+type SagaRunner<TInput, TResult, TCode extends string = string> = {
+    (input: TInput, context?: SagaRunContext): Promise<TResult | ActionFailure<TInput, TCode | MutaflowFailureCode>>;
+    status(mutationId: string, options?: {
+        scope?: string;
+    }): Promise<{
         status: SagaState["status"] | "unknown";
         steps: Array<{
             name: string;
@@ -1254,8 +1259,8 @@ type SagaStore = {
 function createMemorySagaStore(): SagaStore & {
     size(): number;
 };
-function createSagaRunner<TInput, TResult>(saga: SagaDefinition<TInput, TResult>, options?: SagaRunnerOptions): SagaRunner<TInput, TResult>;
-function defineSaga<TInput, TResult>(definition: SagaDefinition<TInput, TResult>): SagaDefinition<TInput, TResult>;
+function createSagaRunner<TInput, TResult, TCode extends string = string>(saga: SagaDefinition<TInput, TResult, TCode>, options?: SagaRunnerOptions): SagaRunner<TInput, TResult, TCode>;
+function defineSaga<TInput, TResult, TCode extends string = string>(definition: SagaDefinition<TInput, TResult, TCode>): SagaDefinition<TInput, TResult, TCode>;
 ```
 
 ## mutaflow/realtime (experimental)

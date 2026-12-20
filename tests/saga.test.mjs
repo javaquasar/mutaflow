@@ -234,6 +234,31 @@ test("a saga behind a mutation action: concurrent retries charge once", async ()
   assert.equal(shop.charges, 1);
 });
 
+test("with a scope, two users with the same mutation id run their own sagas", async () => {
+  const store = createMemorySagaStore();
+  const charged = [];
+  const saga = defineSaga({
+    name: "checkout",
+    steps: [{ name: "charge", run: async ({ input }) => (charged.push(input.user), { order: `order-of-${input.user}` }) }],
+  });
+  const checkout = createSagaRunner(saga, { store });
+  const checkoutMutation = defineMutation({ name: "checkout" });
+  const action = createMutationAction(
+    checkoutMutation,
+    (body, context) => checkout(body, { mutationId: context?.mutationId, scope: body.user }),
+    {},
+    { idempotency: { store: createMemoryIdempotencyStore(), scope: (body) => body.user } },
+  );
+
+  // Mutation ids come from the client: Bob sends the id of Ann's run.
+  assert.deepEqual(await action({ user: "ann" }, { mutationId: "same-id" }), { order: "order-of-ann" });
+  assert.deepEqual(await action({ user: "bob" }, { mutationId: "same-id" }), { order: "order-of-bob" });
+  assert.deepEqual(charged, ["ann", "bob"]);
+
+  assert.equal((await checkout.status("same-id", { scope: "ann" })).status, "done");
+  assert.equal((await checkout.status("same-id")).status, "unknown");
+});
+
 test("the Redis saga store keeps progress with a TTL", async () => {
   const data = new Map();
   const commands = [];

@@ -28,8 +28,13 @@ The first stable release: `npm install mutaflow`. The stable APIs and wire proto
 
 - `createActionClient` and its types `ActionClient`, `ActionClientOptions` and `ActionClientMutationOptions` are marked `@experimental`: added in rc.7 and changed in rc.12, they have been used only in the examples so far. Their options may still change in a 1.x minor release; they become stable once used in real apps for a minor release, as [STABILITY](docs/STABILITY.md) describes. Nothing changes in the code; `createMutationAction` stays the stable way to write the same action.
 
+### Added
+
+- `mutaflow/saga` takes the failure codes of the mutation: `defineSaga<Input, Result, "out_of_stock">`, so a saga fits the handler of a mutation with typed codes. Before, its failures had a plain string code, which such a handler refuses. Found by using sagas in `examples/next-app`.
+
 ### Fixed
 
+- `mutaflow/saga`: the progress of a saga was kept under its mutation id alone. Mutation ids come from the client, so a call with another user's id got that user's result, and its own saga did not run, even with a scoped idempotency key. The runner and `status` now take a `scope`, usually the user, as `idempotency.scope` does: `runCheckout(input, { mutationId, scope: user.id })`. Without one, keys are the same as before. Found by using sagas in `examples/next-app`.
 - `mutaflow/realtime`: a page whose stream dropped before it had received a message missed what was published while it was down. EventSource sends `Last-Event-ID` only after a message with an id, so the reconnect looked like a new page. A stream now starts with its position, an `id:` line without an event, and the browser reconnects from there. A page that reconnects from a message the buffer no longer keeps, but after which every message is kept, now gets those messages instead of a reset. Found by using realtime in `examples/next-app`.
 
 ## 1.0.0-rc.12
