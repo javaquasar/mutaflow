@@ -217,6 +217,8 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
   const { optimistic, reconcile } = flow.config;
   const flowId = options.flowId ?? createFlowId();
   const mutationId = options.mutationId ?? createMutationId();
+  // The id the server receives: another run's when this one joins it (`coalesce`).
+  let sentMutationId = mutationId;
   const optimisticTarget = optimistic?.target;
   const reconcileTarget = reconcile?.target;
   const controller = new AbortController();
@@ -300,10 +302,11 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
   }
 
   function buildResult(
-    fields: OmitEach<FlowRunResult<TResult, TMeta>, "flowId" | "meta" | "optimisticTarget" | "hookErrors">,
+    fields: OmitEach<FlowRunResult<TResult, TMeta>, "flowId" | "mutationId" | "meta" | "optimisticTarget" | "hookErrors">,
   ): FlowRunResult<TResult, TMeta> {
     return {
       flowId,
+      mutationId: sentMutationId,
       ...fields,
       optimisticTarget,
       meta,
@@ -635,6 +638,7 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
         guest = join;
         // This run's change travels in the other run's entry from now on.
         const { entry } = join;
+        sentMutationId = entry?.mutationId ?? mutationId;
         if (outbox && entry) {
           await journal(() => outbox.begin({ ...entry, input: join.input }));
           await journal(() => outbox.finish(mutationId));

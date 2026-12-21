@@ -377,6 +377,22 @@ export type FlowConfig<TInput, TResult, TMeta extends FlowMeta = FlowMeta, TStat
 export type FlowContract<TInput, TResult> = {
   invalidate?: FlowConfig<TInput, TResult>["invalidate"];
   consistency?: FlowConfig<TInput, TResult>["consistency"];
+  /**
+   * What to invalidate when the handler of the server action fails, for a
+   * mutation whose failure changes data too: a saga that undid its steps, a
+   * write that got half done. Applied on the server only, with `updateTag`
+   * when it is bound (read-your-own-writes), else `revalidateTag`. Not applied
+   * when the call was refused before the handler ran (`ctx`, `authorize`,
+   * `rateLimit`, `precondition`, input validation) or when the handler threw
+   * an error other than `FlowActionError`.
+   */
+  invalidateOnFailure?: InvalidateEntry[] | ((ctx: FailureContext<TInput>) => InvalidateEntry[]);
+};
+
+/** What `invalidateOnFailure` gets: the input and the failure the handler returned. */
+export type FailureContext<TInput> = {
+  input: TInput;
+  failure: ActionFailure<TInput>;
 };
 
 export type ResolvedFlowContract = {
@@ -527,6 +543,12 @@ export type FlowRunResult<TResult, TMeta extends FlowMeta = FlowMeta> =
 /** The fields of `FlowRunResult` that do not depend on `status`. */
 export type FlowRunResultFields<TMeta extends FlowMeta = FlowMeta> = {
   flowId: string;
+  /**
+   * The mutation id the server received for this run (`context.mutationId`
+   * in the server action): the key of `idempotency` and of a saga's progress.
+   * A run that `coalesce` merged into another one has that run's id.
+   */
+  mutationId: string;
   /** Number of times the action itself was invoked (0 if `beforeRun` or `optimistic.apply` failed). */
   attempts: number;
   cancelled: boolean;

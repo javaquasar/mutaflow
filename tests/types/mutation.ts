@@ -29,6 +29,18 @@ defineMutation<CreateTodoInput, Todo>({
   invalidate: ({ result }) => [tags.todos.byId(result.missing)],
 });
 
+// invalidateOnFailure gets the input and the failure; there is no result.
+defineMutation<CreateTodoInput, Todo>({
+  name: "createTodo",
+  invalidateOnFailure: ({ input, failure }) => [tags.todos.byId(`${input.title}:${failure.code ?? ""}`)],
+});
+
+defineMutation<CreateTodoInput, Todo>({
+  name: "createTodo",
+  // @ts-expect-error a failure has no result
+  invalidateOnFailure: ({ result }) => [tags.todos.byId(result.id)],
+});
+
 // Server: the handler gets the input and may return a failure keyed by input fields.
 const createTodoAction = createMutationAction(
   createTodo,

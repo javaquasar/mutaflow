@@ -32,4 +32,8 @@ export const placeOrder = defineMutation<PlaceOrderInput, PlacedOrder, "out_of_s
   name: "placeOrderAction",
   input: placeOrderInput,
   consistency: ({ input }) => consistency.immediate({ tags: [checkoutInvalidation.tags.checkouts.byId(input.checkoutId)] }),
+  // A failed saga changed data too: its undone steps put the mug back and
+  // refunded the charge. Refused calls (bad input, signed out) change nothing
+  // and invalidate nothing.
+  invalidateOnFailure: ({ input }) => [checkoutInvalidation.tags.checkouts.byId(input.checkoutId)],
 });

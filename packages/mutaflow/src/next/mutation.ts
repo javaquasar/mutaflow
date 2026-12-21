@@ -123,8 +123,8 @@ export type Mutation<TInput, TResult, TCode extends string = string> = {
 export function defineMutation<TInput, TResult, TCode extends string = string>(
   definition: MutationDefinition<TInput, TResult>,
 ): Mutation<TInput, TResult, TCode> {
-  const { name, input: schema, invalidate, consistency, version } = definition;
-  const contract: FlowContract<TInput, TResult> = { invalidate, consistency };
+  const { name, input: schema, invalidate, consistency, invalidateOnFailure, version } = definition;
+  const contract: FlowContract<TInput, TResult> = { invalidate, consistency, ...(invalidateOnFailure ? { invalidateOnFailure } : {}) };
   const parseWithSchema = schema ? formParser(schema) : undefined;
 
   async function parse(formData: FormData): Promise<TInput> {
@@ -188,7 +188,10 @@ export function defineMutation<TInput, TResult, TCode extends string = string>(
     client(serverAction, options) {
       const flow = createFlow({
         ...options,
-        ...contract,
+        // `invalidateOnFailure` is the server's: the client cannot tell a
+        // failure of the handler from a refusal before it.
+        invalidate,
+        consistency,
         name,
         // The context carries the mutation id for `idempotency` on the server.
         action: createServerActionAdapter(serverAction, { name, forwardContext: true }),

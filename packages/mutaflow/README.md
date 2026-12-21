@@ -147,6 +147,7 @@ createPost.run({ title: "Hello" }, { onSuccess: (post) => router.push(`/posts/${
 - `onSuccess(data, input, result)` after a success; `onError(error, input, result)` after a failure, also when an outbox queued the run (`result.queued`); `onSettled(result, input)` after either, and after a cancelled run.
 - A run that ends after a re-render calls the callbacks of the latest render. None is called after the component unmounted or `reset()`.
 - A callback that throws is logged and does not change the result.
+- `result.mutationId` is the id the server action got as `context.mutationId`, the same for every retry: use it to ask the server about this run, e.g. the steps of a saga.
 - These are for the UI. The `onSuccess` / `onError` / `onSettled` of `createFlow` are part of the run: they run outside React too, and an error thrown in its `onSuccess` fails the run.
 
 ## One Definition per Mutation
@@ -190,6 +191,7 @@ const form = useFlowForm(createTodoFlow, { state: todos });
 
 - The form is validated with the schema before the flow runs. The server action validates the input again, because it is a public endpoint: issues come back as field errors and the handler does not run.
 - The contract is applied on the server after the handler succeeds, and the flow reports the same invalidations in its events and devtools. If applying it fails (the cache is down, or `consistency` throws), the error is logged and the caller gets the handler's result: the change was made, and an error would make the client roll it back and retry.
+- For a mutation whose failure changes data too, such as a saga that undid its steps, add `invalidateOnFailure` (a list, or a function of `{ input, failure }`). It is applied on the server when the handler returns a failure or throws a `FlowActionError`, with `updateTag` when it is bound, so the user sees the data as the failure left it. A call refused before the handler ran (`ctx`, `authorize`, `rateLimit`, `precondition`, input validation) changed nothing and invalidates nothing. The client flow does not report these invalidations.
 - The flow brings the schema's `parse`, so `useFlowForm` needs only the server data.
 - A form with its own library reads a failed run with `getFormErrors(result.error, createTodo)`: `{ fieldErrors, formErrors }`, the same mapping `useFlowForm` uses. See the [form library recipes](https://github.com/javaquasar/mutaflow/blob/main/docs/recipes/form-libraries.md).
 - The server validates the parsed value, so schema transforms must give the same result twice (`trim()` does).
@@ -748,8 +750,8 @@ export const checkoutAction = createMutationAction(checkoutMutation,
 - A compensation that throws stops the compensating; the progress is kept, and a retry compensates the rest. Write compensations that are safe to run twice.
 - Pass a `scope`, usually the user, as for `idempotency`. Mutation ids come from the client: without one, a call with another user's mutation id gets that user's result instead of running its own saga.
 - The third type argument lists the failure codes the steps return, as on the mutation (`defineMutation<Input, Result, "out_of_stock" | "card_declined">`); a thrown error is `"saga_failed"`.
-- `runCheckout.status(mutationId, { scope })` returns each step's state (`pending`, `done`, `compensated`), e.g. for a status page that polls a server action.
-- A failed saga changed data too: its compensations undid steps. The mutation's contract only invalidates after a success, so update the tags its reads use in the handler, e.g. `if (isActionFailure(result)) updateTag(...)`.
+- `runCheckout.status(mutationId, { scope })` returns each step's state (`pending`, `done`, `compensated`), e.g. for a status page that polls a server action. On the client, the run's id is `result.mutationId`.
+- A failed saga changed data too: its compensations undid steps. Give the mutation `invalidateOnFailure` with the tags its reads use (see [One Definition per Mutation](#one-definition-per-mutation)).
 - Stores: `createMemorySagaStore()` for tests and one server, `createRedisSagaStore(client)` from `mutaflow/redis`, or your own `SagaStore` (`get`, `set` with a TTL).
 - `createMutationAction` and `withFlowContract` handlers get the call's context as their second argument; pass its `mutationId` to the saga. With `idempotency`, a retry that arrives while the saga runs waits for it.
 

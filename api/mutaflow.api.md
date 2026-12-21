@@ -49,6 +49,10 @@ type ErrorContext<TInput> = {
     input: TInput;
     error: unknown;
 };
+type FailureContext<TInput> = {
+    input: TInput;
+    failure: ActionFailure<TInput>;
+};
 type FailureSource<TInput, TCode extends string> = {
     readonly "~failure"?: ActionFailure<TInput, TCode>;
 };
@@ -155,6 +159,7 @@ type FlowConfig<TInput, TResult, TMeta extends FlowMeta = FlowMeta, TState = any
 type FlowContract<TInput, TResult> = {
     invalidate?: FlowConfig<TInput, TResult>["invalidate"];
     consistency?: FlowConfig<TInput, TResult>["consistency"];
+    invalidateOnFailure?: InvalidateEntry[] | ((ctx: FailureContext<TInput>) => InvalidateEntry[]);
 };
 type FlowDefinition<in out TInput, in out TResult, in out TMeta extends FlowMeta = FlowMeta, in out TState = any> = {
     kind: "mutaflow.flow";
@@ -237,6 +242,7 @@ type FlowRunResult<TResult, TMeta extends FlowMeta = FlowMeta> = (FlowRunResultF
 });
 type FlowRunResultFields<TMeta extends FlowMeta = FlowMeta> = {
     flowId: string;
+    mutationId: string;
     attempts: number;
     cancelled: boolean;
     rolledBack: boolean;

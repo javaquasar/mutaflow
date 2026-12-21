@@ -37,9 +37,8 @@ export function CheckoutForm({ checkoutId, price }: { checkoutId: string; price:
       setMessage({ ok: false, text: getFormErrors(result.error)?.formErrors[0] ?? "The order did not go through. Try again." });
     }
 
-    // The run result has no mutation id; the events of the run do.
-    const mutationId = events.getEvents().find((event) => event.flowId === result.flowId)?.mutationId;
-    if (mutationId) setSteps((await checkoutStatusAction(mutationId))?.steps ?? null);
+    // The saga keeps its progress under the run's mutation id.
+    setSteps((await checkoutStatusAction(result.mutationId))?.steps ?? null);
   }
 
   return (

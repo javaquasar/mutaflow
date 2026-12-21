@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.1.0
+
+Two additions for mutations whose failure changes data too, found while building the checkout saga of `examples/next-app`. All four packages are released at 1.1.0, as they move together; only `mutaflow` changed.
+
+### Added
+
+- `result.mutationId` on every run result: the id the server action got as `context.mutationId`, the same for every retry, and for a run that `coalesce` merged into another, that run's id. A page can ask the server about the run, such as the steps of a saga, without reading the event store.
+- `invalidateOnFailure` in a flow contract and in `defineMutation`: what to invalidate when the handler of the server action returns a failure or throws a `FlowActionError`, such as a saga that undid its steps. It is applied on the server, with `updateTag` when it is bound. A call refused before the handler ran (`ctx`, `authorize`, `rateLimit`, `precondition`, input validation) invalidates nothing, and a cache error while applying it is logged without replacing the failure. The client flow does not report these invalidations. The type of its argument is exported as `FailureContext`.
+
+### Changed
+
+- The checkout of `examples/next-app` uses both instead of reading the mutation id from the events and calling `updateTag` in the handler.
+
 ## 1.0.0
 
 The first stable release: `npm install mutaflow`. The stable APIs and wire protocol version 1 are frozen under [STABILITY](docs/STABILITY.md): from now on a stable API breaks only in a major release, after a deprecation. Thirteen release candidates over the `next` dist-tag tried it in the examples and in apps; this section sums them up, and the sections below have the details. Since 1.0.0-rc.12, `createActionClient` is marked experimental, `mutaflow/saga` keeps each user's progress apart and takes typed failure codes, and one realtime reconnect is fixed (below). All four packages are released at 1.0.0; `@mutaflow/devtools` and `@mutaflow/testkit` require `mutaflow` `^1.0.0`.

@@ -40,3 +40,9 @@ export function readsWithoutNarrowing(result: FlowRunResult<Todo>) {
 
 // @ts-expect-error a success needs its data
 export const noData: FlowRunResult<Todo> = { flowId: "f", status: "success", attempts: 1, cancelled: false, rolledBack: false, meta: {} };
+
+// 1.1: every result carries the mutation id the server got.
+export function readsTheMutationId(result: FlowRunResult<Todo>) {
+  const id: string = result.mutationId;
+  return id;
+}
