@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## 1.1.0
 
-Two additions for mutations whose failure changes data too, found while building the checkout saga of `examples/next-app`. Only `mutaflow` is released; the other packages stay at 1.0.0.
+Two additions for mutations whose failure changes data too, found while building the checkout saga of `examples/next-app`. All four packages are released at 1.1.0, as they move together; only `mutaflow` changed.
 
 ### Added
 
