@@ -66,6 +66,7 @@ export type {
   FlowConcurrencyMode,
   FlowUndo,
   FlowConfig,
+  FailureContext,
   FlowContract,
   FlowDefinition,
   FormFlowDefinition,

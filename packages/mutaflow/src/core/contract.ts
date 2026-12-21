@@ -1,4 +1,5 @@
 import type { ConsistencyPreset, FlowContract, InvalidateEntry, ResolvedFlowContract } from "../types.js";
+import type { ActionFailure } from "./actionFailure.js";
 
 /**
  * Declares the cache effects of a mutation once, in a module that both the
@@ -49,4 +50,15 @@ export function resolveFlowContract<TInput, TResult>(
     invalidations: mergeInvalidations(directInvalidations, consistency),
     consistency,
   };
+}
+
+/** Resolves `invalidateOnFailure` for a failure of the handler into a deduplicated list. */
+export function resolveFailureInvalidations<TInput, TResult>(
+  contract: FlowContract<TInput, TResult>,
+  input: TInput,
+  failure: ActionFailure<TInput>,
+): InvalidateEntry[] {
+  const { invalidateOnFailure } = contract;
+  const entries = typeof invalidateOnFailure === "function" ? invalidateOnFailure({ input, failure }) : (invalidateOnFailure ?? []);
+  return mergeInvalidations(entries, undefined);
 }

@@ -8,7 +8,7 @@ import {
   type MutaflowFailureCode,
   type MutationVersion,
 } from "../../core/actionFailure.js";
-import { resolveFlowContract } from "../../core/contract.js";
+import { resolveFailureInvalidations, resolveFlowContract } from "../../core/contract.js";
 import { issuesToFormErrors } from "../../core/form.js";
 import {
   parseTraceparent,
@@ -184,6 +184,17 @@ export type MutationPrecondition<TInput, TCtx = undefined> = {
   required?: boolean;
 };
 
+// Failures returned before the handler ran (authorize, precondition, input
+// validation): nothing changed, so `invalidateOnFailure` is not applied.
+const refusals = new WeakSet<object>();
+
+function refuse<T extends ActionFailure<any> | undefined>(failure: T): T {
+  if (failure) {
+    refusals.add(failure);
+  }
+  return failure;
+}
+
 /**
  * Checks a precondition: a failure to return, or `undefined` to go on. The
  * check is a fast path for the user; the handler's own write must still be
@@ -200,24 +211,28 @@ export async function checkPrecondition<TInput, TCtx = undefined>(
   if (expected === undefined) {
     return precondition.required === false
       ? undefined
-      : actionFailure<TInput>({
-          code: "precondition_required",
-          message: "This change does not say which version of the record it was made on.",
-        });
+      : refuse(
+          actionFailure<TInput>({
+            code: "precondition_required",
+            message: "This change does not say which version of the record it was made on.",
+          }),
+        );
   }
 
   const current = await precondition.current(input, ctx as TCtx);
 
   if (!current) {
-    return conflictFailure<TInput>({ expectedVersion: expected, currentVersion: null });
+    return refuse(conflictFailure<TInput>({ expectedVersion: expected, currentVersion: null }));
   }
 
   if (current.version !== expected) {
-    return conflictFailure<TInput>({
-      expectedVersion: expected,
-      currentVersion: current.version,
-      ...(current.value !== undefined ? { current: current.value } : {}),
-    });
+    return refuse(
+      conflictFailure<TInput>({
+        expectedVersion: expected,
+        currentVersion: current.version,
+        ...(current.value !== undefined ? { current: current.value } : {}),
+      }),
+    );
   }
 
   return undefined;
@@ -364,9 +379,11 @@ async function checkAuthorization<TInput, TCtx>(
     return undefined;
   }
 
-  return isActionFailure(verdict)
-    ? (verdict as ActionFailure<TInput>)
-    : actionFailure<TInput>({ code: "forbidden", message: "You are not allowed to do this." });
+  return refuse(
+    isActionFailure(verdict)
+      ? (verdict as ActionFailure<TInput>)
+      : actionFailure<TInput>({ code: "forbidden", message: "You are not allowed to do this." }),
+  );
 }
 
 const DEFAULT_IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
@@ -489,7 +506,8 @@ export async function applyFlowContract<TInput, TResult>(
  *
  * The client flow spreads the same contract into `createFlow`, so the tags and
  * paths are declared once and both sides report identical invalidations.
- * Nothing is invalidated when the action throws or returns `actionFailure(...)`.
+ * Nothing is invalidated when the action throws or returns `actionFailure(...)`,
+ * except the contract's `invalidateOnFailure`, for a failure that changed data.
  * When applying the contract fails after the action succeeded, the error is
  * logged and the action's result is returned: the change was made.
  * A thrown `FlowActionError` is returned as an `ActionFailure`, because Next.js
@@ -578,6 +596,34 @@ export function withFlowContract<TInput, TResult, TCtx = undefined>(
     return failure as ActionFailure<TInput>;
   }
 
+  /** A failure of the handler: applies `invalidateOnFailure`, if any. */
+  async function failHandler(span: OtelSpanLike | undefined, input: TInput, failure: ActionFailure<any>) {
+    if (contract.invalidateOnFailure && !refusals.has(failure)) {
+      try {
+        const invalidations = resolveFailureInvalidations(contract, input, failure as ActionFailure<TInput>);
+        const summary = await applyNextInvalidations(invalidations, bindings, {
+          pathType: options.pathType,
+          revalidateProfile: options.revalidateProfile,
+          strategy: "immediate",
+        });
+        span?.setAttributes(
+          compactAttributes({
+            "mutaflow.invalidations": summary.invalidations.map((entry) => `${entry.kind}:${entry.value}`),
+            "mutaflow.updated_tags": summary.updatedTags,
+            "mutaflow.revalidated_tags": summary.revalidatedTags,
+            "mutaflow.revalidated_paths": summary.revalidatedPaths,
+          }),
+        );
+      } catch (error) {
+        // The failure is the answer; a cache error must not replace it.
+        console.error(`[mutaflow] ${name}: could not apply invalidateOnFailure`, error);
+        span?.setAttributes({ "mutaflow.cache_error": true });
+      }
+    }
+
+    return fail(span, failure);
+  }
+
   /** Runs the action; `ok` tells whether the mutation happened. */
   async function execute(span: OtelSpanLike | undefined, input: TInput, context: ServerActionContext | undefined, ctx: TCtx) {
     let result: TResult | ActionFailure<any>;
@@ -587,15 +633,16 @@ export function withFlowContract<TInput, TResult, TCtx = undefined>(
     } catch (error) {
       // Returned, not thrown: Next.js hides the message of thrown errors in production.
       if (isFlowActionError(error)) {
-        return { ok: false as const, value: fail(span, error.toFailure()) };
+        return { ok: false as const, value: await failHandler(span, input, error.toFailure()) };
       }
 
       throw error;
     }
 
-    // The mutation did not happen, so there is nothing to invalidate.
+    // The contract is for a change that was made; `invalidateOnFailure` is for
+    // what a failed handler changed anyway.
     if (isActionFailure(result)) {
-      return { ok: false as const, value: fail(span, result) };
+      return { ok: false as const, value: await failHandler(span, input, result) };
     }
 
     return { ok: true as const, value: await succeed(span, input, result as TResult, { mutationId: readMutationId(context) }) };
@@ -895,12 +942,14 @@ export function createMutationAction<TInput, TResult, TCtx = undefined, TCode ex
     if (result.issues) {
       const { fieldErrors, formErrors } = issuesToFormErrors(result.issues);
 
-      return actionFailure<TInput>({
-        code: "invalid_input",
-        // Issue paths come from the schema of TInput, so they are input fields.
-        fieldErrors: fieldErrors as ActionFailureInit<TInput>["fieldErrors"],
-        formErrors,
-      });
+      return refuse(
+        actionFailure<TInput>({
+          code: "invalid_input",
+          // Issue paths come from the schema of TInput, so they are input fields.
+          fieldErrors: fieldErrors as ActionFailureInit<TInput>["fieldErrors"],
+          formErrors,
+        }),
+      );
     }
 
     return guardedHandler(result.value, context, ctx);
