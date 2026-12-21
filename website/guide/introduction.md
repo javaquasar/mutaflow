@@ -68,4 +68,4 @@ A Server Action is easy to call. A mutation that behaves well under real conditi
 | `@mutaflow/testkit` | Test helpers, contract coverage, replay, race fuzzing and the `mutaflow-contracts` CLI |
 | `@mutaflow/eslint-plugin` | Lint rules for contracts, idempotent writes, registry tags and stable flow names |
 
-Continue with [Getting Started](./getting-started), or read [How a Run Works](./lifecycle) to see what happens between the click and the refreshed page.
+Continue with [the tutorial](./tutorial), a working form in 10 minutes, or [Getting Started](./getting-started), or read [How a Run Works](./lifecycle) to see what happens between the click and the refreshed page.
