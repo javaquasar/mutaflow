@@ -5,6 +5,8 @@
 **/next-env.d.ts
 examples/react-router-app/build/
 examples/react-router-app/.react-router/
+examples/tanstack-start-app/dist/
+examples/tanstack-start-app/src/routeTree.gen.ts
 website/.vitepress/dist/
 website/.vitepress/cache/
 website/features/

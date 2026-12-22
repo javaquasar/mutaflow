@@ -127,9 +127,9 @@ async function readInput(request: Request): Promise<{ input: unknown } | { failu
  * });
  * export const action = (args: Route.ActionArgs) => handle(args);
  *
- * // TanStack Start: a server route
- * export const ServerRoute = createServerFileRoute("/api/todos/rename").methods({
- *   POST: ({ request }) => handle(request),
+ * // TanStack Start: src/routes/api/todos/rename.ts
+ * export const Route = createFileRoute("/api/todos/rename")({
+ *   server: { handlers: { POST: ({ request }) => handle(request) } },
  * });
  * ```
  *

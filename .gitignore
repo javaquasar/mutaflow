@@ -11,6 +11,8 @@ coverage/
 **/.next/
 examples/react-router-app/build/
 examples/react-router-app/.react-router/
+examples/tanstack-start-app/dist/
+examples/tanstack-start-app/.tanstack/
 **/test-results/
 **/playwright-report/
 

@@ -1057,7 +1057,10 @@ const handle = createMutationHandler(renameTodo, (input) => db.renameTodo(input)
 });
 export const action = (args: Route.ActionArgs) => handle(args);
 
-// TanStack Start: POST: ({ request }) => handle(request)
+// or src/routes/api/todos/rename.ts (TanStack Start)
+export const Route = createFileRoute("/api/todos/rename")({
+  server: { handlers: { POST: ({ request }) => handle(request) } },
+});
 
 // client
 import { createHttpAction } from "mutaflow/http";
@@ -1068,7 +1071,7 @@ export const renameTodoFlow = renameTodo.client(createHttpAction("/api/todos/ren
 - Answers: 200 `{ ok: true, result }`; a failure as 4xx `{ ok: false, failure }` (422 invalid input, 409 conflict, 428 precondition required), which the flow gets as a `FlowActionError` and does not retry; 500 without details when the handler throws (log it in `onError`).
 - A network error or a 5xx throws `MutationHttpError`: the flow retries it, and an outbox queues it.
 - Pass `cache` to purge a CDN or a server cache with the invalidations.
-- A complete app: [`examples/react-router-app`](https://github.com/javaquasar/mutaflow/tree/main/examples/react-router-app).
+- Complete apps: [`examples/react-router-app`](https://github.com/javaquasar/mutaflow/tree/main/examples/react-router-app) and [`examples/tanstack-start-app`](https://github.com/javaquasar/mutaflow/tree/main/examples/tanstack-start-app).
 
 **Load the page's data again with `refresh`.** The flow posts with `fetch`, which the router does not see, so its loaders do not run again on their own. Without `refresh`, a saved item disappears when its run ends:
 
@@ -1079,10 +1082,12 @@ const rename = useOptimisticFlow(renameTodoFlow, loaderData.todos, { refresh: re
 
 // TanStack Router
 const router = useRouter();
-const rename = useOptimisticFlow(renameTodoFlow, todos, { refresh: () => router.invalidate() });
+const rename = useOptimisticFlow(renameTodoFlow, todos, { refresh: () => router.invalidate({ sync: true }) });
 ```
 
 - `useOptimisticFlow` and `useFlowForm` take it. It is called after each successful run, and after an outbox sent a queued one. The optimistic update stays, and the run is `pending`, until its promise resolves.
+- TanStack Router needs `sync: true`: without it, `invalidate()` resolves before the loaders have run, and the page shows the old data in between.
+- TanStack Router also shows new loader data at once, a moment before React drops the optimistic update. An `apply` that adds an item should skip it when the data already has it, or the item shows twice for that moment.
 - Calling `revalidate()` in `onSuccess` is not the same: the run has ended by then, so the page shows the old data until the new data is there.
 - A failed run does not call it. When a failure means that the data is stale (a record that was deleted), call `revalidate()` in `onError`.
 
@@ -1097,7 +1102,7 @@ export async function action(args: Route.ActionArgs) {
 }
 ```
 
-Until the page is hydrated, give the form `method="post"` and the URL of the page, and `form.action` of `useFlowForm` after that.
+In TanStack Start, the page's `POST` handler hands the failure to its loader with `next({ context: { failure } })`; the example does it. Until the page is hydrated, give the form `method="post"` and the URL of the page, and `form.action` of `useFlowForm` after that.
 
 - **In a Next.js app, prefer a Server Action** (`createMutationAction`): Next.js refreshes the page after it and sends the fresh data with the answer (`updateTag`). A route handler does neither. If you use one, pass the `next/cache` functions as `cache`: `updateTag` is left out, because Next.js allows it only in Server Actions, and the tags are revalidated with `{ expire: 0 }` instead. Then call `router.refresh()` after a run succeeds. After several quick runs, a refresh may still get the data of an earlier one.
 
@@ -1313,6 +1318,7 @@ TanStack Query and SWR cache reads, and run a mutation as a request with callbac
 
 - consumer demo: [examples/published-next-app/README.md](https://github.com/javaquasar/mutaflow/blob/main/examples/published-next-app/README.md)
 - React Router: [examples/react-router-app](https://github.com/javaquasar/mutaflow/tree/main/examples/react-router-app)
+- TanStack Start: [examples/tanstack-start-app](https://github.com/javaquasar/mutaflow/tree/main/examples/tanstack-start-app)
 - concepts guide: [docs/CONCEPTS.md](https://github.com/javaquasar/mutaflow/blob/main/docs/CONCEPTS.md)
 - recipes: [file upload, infinite list, autosave, payment, react-hook-form and TanStack Form](https://github.com/javaquasar/mutaflow/tree/main/docs/recipes)
 - [upgrading from 0.8](https://github.com/javaquasar/mutaflow/blob/main/docs/migration/from-0.8.md): what replaces each name 1.0 removed
