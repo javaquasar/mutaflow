@@ -333,12 +333,18 @@ jobs:
           path: examples/next-app/playwright-report/
           retention-days: 7
 
-  react-router-example:
-    name: Build and test the React Router example
+  router-examples:
+    name: Build and test the ${{ matrix.name }} example
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: React Router, app: react-router-app }
+          - { name: TanStack Start, app: tanstack-start-app }
     defaults:
       run:
-        working-directory: examples/react-router-app
+        working-directory: examples/${{ matrix.app }}
     steps:
       - uses: actions/checkout@v7
 
@@ -348,7 +354,7 @@ jobs:
           cache: npm
           cache-dependency-path: |
             package-lock.json
-            examples/react-router-app/package-lock.json
+            examples/${{ matrix.app }}/package-lock.json
 
       # The example depends on mutaflow through a file: link, so build it first.
       - name: Build the package
@@ -359,11 +365,11 @@ jobs:
 
       - run: npm ci
 
-      - name: Typecheck the example
-        run: npm run typecheck
-
       - name: Build the example
         run: npm run build
+
+      - name: Typecheck the example
+        run: npm run typecheck
 
       - name: Install the Playwright browser
         run: npx playwright install --with-deps chromium
@@ -377,8 +383,8 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: react-router-playwright-report
-          path: examples/react-router-app/playwright-report/
+          name: ${{ matrix.app }}-playwright-report
+          path: examples/${{ matrix.app }}/playwright-report/
           retention-days: 7
 
   browser:

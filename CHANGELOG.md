@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.2.1
+
+Corrects the documentation of 1.2.0 for TanStack Router and TanStack Start, found by building the first TanStack Start app with the library, `examples/tanstack-start-app`. No code changed. All four packages are released at 1.2.1, as they move together.
+
+### Added
+
+- `examples/tanstack-start-app`: the app of `examples/react-router-app` on TanStack Start, with the same end-to-end tests in CI.
+
+### Fixed
+
+- The documentation of `refresh` in 1.2.0 showed `router.invalidate()` for TanStack Router. It resolves before the loaders have run, so the page still showed the old data for a moment; it is `router.invalidate({ sync: true })`.
+- The TanStack Start example of `mutaflow/http` used `createServerFileRoute`, which TanStack Start no longer has.
+
 ## 1.2.0
 
 Mutations over HTTP next to a router with loaders, found by building the first React Router app with the library, `examples/react-router-app`. All four packages are released at 1.2.0, as they move together; only `mutaflow` changed.

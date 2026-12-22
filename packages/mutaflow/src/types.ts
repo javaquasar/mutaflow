@@ -625,6 +625,7 @@ export type UseOptimisticFlowOptions<TMeta extends FlowMeta = FlowMeta> = Omit<U
    * ```ts
    * const { revalidate } = useRevalidator(); // React Router
    * useOptimisticFlow(toggleTodoFlow, todos, { refresh: revalidate });
+   * // TanStack Router: () => router.invalidate({ sync: true })
    * ```
    *
    * An error it throws is logged; the run has succeeded anyway. A failed run

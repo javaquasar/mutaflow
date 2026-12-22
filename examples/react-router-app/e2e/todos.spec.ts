@@ -27,8 +27,13 @@ async function recordRow(page: Page, title: string) {
     const looks: string[] = [];
     (window as any).looks = looks;
     const record = () => {
-      const item = [...document.querySelectorAll("li")].find((li) => li.textContent?.includes(text));
-      const look = !item ? "missing" : `${item.dataset.pending ? "pending " : ""}${item.querySelector("input")!.checked ? "done" : "open"}`;
+      const items = [...document.querySelectorAll("li")].filter((li) => li.textContent?.includes(text));
+      const [item] = items;
+      const look = !item
+        ? "missing"
+        : items.length > 1
+          ? "twice"
+          : `${item.dataset.pending ? "pending " : ""}${item.querySelector("input")!.checked ? "done" : "open"}`;
       if (looks.at(-1) !== look) looks.push(look);
       requestAnimationFrame(record);
     };
@@ -48,7 +53,8 @@ test("a new todo shows at once and never leaves the screen until the loaded one 
   await add(page, title);
   await expect(checkbox(page, title)).toBeEnabled();
 
-  expect(await looks()).toEqual(["missing", "pending open", "open"]);
+  // Polled: the last look is recorded a frame after the assertion above can see it.
+  await expect.poll(looks).toEqual(["missing", "pending open", "open"]);
   await page.reload();
   await expect(row(page, title)).toHaveCount(1);
 });
