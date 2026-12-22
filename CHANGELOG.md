@@ -2,9 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 1.2.0
 
-Found by building the first React Router app with the library, `examples/react-router-app`.
+Mutations over HTTP next to a router with loaders, found by building the first React Router app with the library, `examples/react-router-app`. All four packages are released at 1.2.0, as they move together; only `mutaflow` changed.
 
 ### Added
 
