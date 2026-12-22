@@ -23,7 +23,7 @@ A mutation is described once: its input, its optimistic update, how concurrent r
 | **Optimistic UI that never lies** | optimistic layers per run, temporary ids, `useOptimisticFlow` on Server Component data, `mutaflow/query` and `mutaflow/swr` |
 | **Cache refresh you can check** | the typed tag and path registry, `cacheTags` for reads, cache coverage tests, `mutaflow/realtime` |
 | **Every run, visible and replayable** | the event log, `@mutaflow/devtools`, `mutaflow/otel`, `mutaflow/sentry`, record and replay, `fuzzRaces`, fault injection |
-| **Fits the stack you have** | Server Actions, next-safe-action, `mutaflow/http` (React Router 7, TanStack Start), `mutaflow/react-native`; adopted one flow at a time; 5.7 kB gzip for `createFlow` and `runFlow` |
+| **Fits the stack you have** | Server Actions, next-safe-action, `mutaflow/http` (React Router 7, TanStack Start), `mutaflow/react-native`; adopted one flow at a time; 6.1 kB gzip for `createFlow` and `runFlow` |
 | **Built to be relied on** | 1.0 with a written stability and deprecation policy ([docs/STABILITY.md](docs/STABILITY.md)), a versioned wire protocol, npm provenance, security tests and CodeQL before every release |
 
 A claim goes on this list only when shipped code backs it. If you cannot point at the code, leave the claim out.

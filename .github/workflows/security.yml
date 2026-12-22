@@ -71,6 +71,10 @@ jobs:
         run: npm audit --audit-level=high
         working-directory: examples/next-app
 
+      - name: Audit the React Router example
+        run: npm audit --audit-level=high
+        working-directory: examples/react-router-app
+
       - name: Audit the published-packages example
         run: npm audit --audit-level=high
         working-directory: examples/published-next-app

@@ -145,6 +145,7 @@ createPost.run({ title: "Hello" }, { onSuccess: (post) => router.push(`/posts/${
 
 - `useFlow`, `useOptimisticFlow` and `useFlowForm` take them. The hook's are called first, then the run's, and each is awaited before `run` resolves.
 - `onSuccess(data, input, result)` after a success; `onError(error, input, result)` after a failure, also when an outbox queued the run (`result.queued`); `onSettled(result, input)` after either, and after a cancelled run.
+- They are called after the optimistic update is gone. To load new data under it, use [`refresh`](#other-frameworks-http).
 - A run that ends after a re-render calls the callbacks of the latest render. None is called after the component unmounted or `reset()`.
 - A callback that throws is logged and does not change the result.
 - `result.mutationId` is the id the server action got as `context.mutationId`, the same for every retry: use it to ask the server about this run, e.g. the steps of a saga.
@@ -523,7 +524,7 @@ const { pending, flush } = useOutbox(outbox); // "3 changes not saved yet. Retry
 ```
 
 - With `store`, a queued run keeps its optimistic update on screen until the outbox sends it: the list shows the change made offline, under a "not saved yet" badge if you like (`store.pendingLayers(target)`). After a reload the outbox shows the updates of its entries again. The update goes away only when the server answers with a failure, or the entry is discarded or dropped. Runs must use the outbox's `store`; `keepOptimistic: false` rolls queued runs back instead.
-- With `useOptimisticFlow(flow, state, { outbox })`, or `useFlowForm` with `state` and `outbox`, a queued run keeps its update too: the hook shows the outbox entries of the flow over `state`, also after a reload. When an entry is sent, the revalidated `state` has the change.
+- With `useOptimisticFlow(flow, state, { outbox })`, or `useFlowForm` with `state` and `outbox`, a queued run keeps its update too: the hook shows the outbox entries of the flow over `state`, also after a reload. When an entry is sent, the revalidated `state` has the change; if the action does not revalidate it, pass [`refresh`](#other-frameworks-http).
 - Only errors without an answer are queued. An answer, such as `actionFailure(...)`, invalid input or a conflict, ends the run as before: sending it again would fail the same way.
 - One tab sends the entries at a time (a Web Lock), so two open tabs do not send the same change twice. A run that a tab is still waiting on is not sent by another tab either, until it fails without an answer, or for 30 s when that page is gone.
 - With an undo window, the entry is recorded when the window opens and sent after it: a change the user did not take back is saved even if the page was closed within the window.
@@ -1043,7 +1044,7 @@ Offline, 5xx and lost answers fail with `InjectedFaultError` (retried, and queue
 
 ## Other Frameworks: HTTP
 
-`mutaflow/http` runs a mutation behind any route that answers a Web `Request` with a `Response`: React Router 7 actions and resource routes, TanStack Start server routes, Remix, Hono, or a Next.js route handler. The server half validates the input, checks the precondition, runs the handler once per mutation id and applies the contract, as `createMutationAction` does:
+`mutaflow/http` runs a mutation behind any route that answers a Web `Request` with a `Response`: React Router actions and resource routes (7 and 8), TanStack Start server routes, Remix, Hono, or a Next.js route handler. The server half validates the input, checks the precondition, runs the handler once per mutation id and applies the contract, as `createMutationAction` does:
 
 ```ts
 // app/routes/api.todos.rename.ts (React Router 7)
@@ -1066,8 +1067,38 @@ export const renameTodoFlow = renameTodo.client(createHttpAction("/api/todos/ren
 - The client sends `{ "input": ... }` as JSON with the run's mutation id (`x-mutaflow-mutation-id`) and `traceparent`, so retries and the outbox stay idempotent and traces connect.
 - Answers: 200 `{ ok: true, result }`; a failure as 4xx `{ ok: false, failure }` (422 invalid input, 409 conflict, 428 precondition required), which the flow gets as a `FlowActionError` and does not retry; 500 without details when the handler throws (log it in `onError`).
 - A network error or a 5xx throws `MutationHttpError`: the flow retries it, and an outbox queues it.
-- The handler also reads form posts, so a `<Form method="post">` works before JavaScript loads.
-- Pass `cache` to purge a CDN or a server cache with the invalidations. React Router and TanStack Router reload their loaders after an action on their own.
+- Pass `cache` to purge a CDN or a server cache with the invalidations.
+- A complete app: [`examples/react-router-app`](https://github.com/javaquasar/mutaflow/tree/main/examples/react-router-app).
+
+**Load the page's data again with `refresh`.** The flow posts with `fetch`, which the router does not see, so its loaders do not run again on their own. Without `refresh`, a saved item disappears when its run ends:
+
+```tsx
+// React Router
+const { revalidate } = useRevalidator();
+const rename = useOptimisticFlow(renameTodoFlow, loaderData.todos, { refresh: revalidate });
+
+// TanStack Router
+const router = useRouter();
+const rename = useOptimisticFlow(renameTodoFlow, todos, { refresh: () => router.invalidate() });
+```
+
+- `useOptimisticFlow` and `useFlowForm` take it. It is called after each successful run, and after an outbox sent a queued one. The optimistic update stays, and the run is `pending`, until its promise resolves.
+- Calling `revalidate()` in `onSuccess` is not the same: the run has ended by then, so the page shows the old data until the new data is there.
+- A failed run does not call it. When a failure means that the data is stale (a record that was deleted), call `revalidate()` in `onError`.
+
+**A form that works before JavaScript loads.** The handler reads form posts too, but it answers with JSON, which a browser would show as text. Let the form post to the page, whose action reads that answer:
+
+```tsx
+// app/routes/home.tsx (React Router)
+export async function action(args: Route.ActionArgs) {
+  const response = await handleCreateTodo(args); // createMutationHandler(createTodo, ...)
+  const body = (await response.json()) as MutationResponseBody<Todo>;
+  return body.ok ? redirect("/") : { failure: body.failure }; // actionData
+}
+```
+
+Until the page is hydrated, give the form `method="post"` and the URL of the page, and `form.action` of `useFlowForm` after that.
+
 - **In a Next.js app, prefer a Server Action** (`createMutationAction`): Next.js refreshes the page after it and sends the fresh data with the answer (`updateTag`). A route handler does neither. If you use one, pass the `next/cache` functions as `cache`: `updateTag` is left out, because Next.js allows it only in Server Actions, and the tags are revalidated with `{ expire: 0 }` instead. Then call `router.refresh()` after a run succeeds. After several quick runs, a refresh may still get the data of an earlier one.
 
 ## TanStack Query and SWR
@@ -1124,7 +1155,7 @@ The packages are ESM with `sideEffects: false`, and each feature is its own modu
 |---|---|
 | `createFlow`, `runFlow` | 6.1 kB |
 | `useFlow`, `createResourceStore`, `useResource` | 7.5 kB |
-| `useOptimisticFlow` | 7.3 kB |
+| `useOptimisticFlow` | 7.4 kB |
 | `defineMutation`, `createServerActionAdapter` (`mutaflow/next`) | 1.7 kB |
 | `createMutationOutbox`, IndexedDB storage | 7.7 kB |
 | `createQueryCacheStore` (`mutaflow/query`) | 1.5 kB |
@@ -1281,6 +1312,7 @@ TanStack Query and SWR cache reads, and run a mutation as a request with callbac
 ## Examples
 
 - consumer demo: [examples/published-next-app/README.md](https://github.com/javaquasar/mutaflow/blob/main/examples/published-next-app/README.md)
+- React Router: [examples/react-router-app](https://github.com/javaquasar/mutaflow/tree/main/examples/react-router-app)
 - concepts guide: [docs/CONCEPTS.md](https://github.com/javaquasar/mutaflow/blob/main/docs/CONCEPTS.md)
 - recipes: [file upload, infinite list, autosave, payment, react-hook-form and TanStack Form](https://github.com/javaquasar/mutaflow/tree/main/docs/recipes)
 - [upgrading from 0.8](https://github.com/javaquasar/mutaflow/blob/main/docs/migration/from-0.8.md): what replaces each name 1.0 removed

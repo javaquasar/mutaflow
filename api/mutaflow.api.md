@@ -532,7 +532,9 @@ type UseFlowRunOptions<TMeta extends FlowMeta = FlowMeta> = {
     retries?: number;
     meta?: Partial<TMeta> & FlowMeta;
 };
-type UseOptimisticFlowOptions<TMeta extends FlowMeta = FlowMeta> = Omit<UseFlowOptions<TMeta>, "store">;
+type UseOptimisticFlowOptions<TMeta extends FlowMeta = FlowMeta> = Omit<UseFlowOptions<TMeta>, "store"> & {
+    refresh?: () => unknown;
+};
 type UseOptimisticFlowResult<TInput, TResult, TState, TMeta extends FlowMeta = FlowMeta> = UseFlowResult<TInput, TResult, TMeta> & {
     state: TState;
 };

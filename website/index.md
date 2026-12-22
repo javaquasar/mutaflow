@@ -33,7 +33,7 @@ features:
     details: An event log feeds devtools, OpenTelemetry and Sentry. Record a race in the browser and replay it as a test, or let fuzzRaces try hundreds of orderings.
     link: /features/record-replay
   - title: Fits the stack you have
-    details: Server Actions, next-safe-action, React Router 7, TanStack Start, React Native. Adopt it one mutation at a time; createFlow and runFlow are 5.7 kB gzip.
+    details: Server Actions, next-safe-action, React Router 7, TanStack Start, React Native. Adopt it one mutation at a time; createFlow and runFlow are 6.1 kB gzip.
     link: /features/comparison
 ---
 

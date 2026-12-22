@@ -3,6 +3,8 @@
 **/node_modules/
 **/.next/
 **/next-env.d.ts
+examples/react-router-app/build/
+examples/react-router-app/.react-router/
 website/.vitepress/dist/
 website/.vitepress/cache/
 website/features/

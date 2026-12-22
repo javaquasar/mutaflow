@@ -614,7 +614,24 @@ export type UseFlowOptions<TMeta extends FlowMeta = FlowMeta> = {
 };
 
 /** Options for `useOptimisticFlow`: the optimistic state lives in React, so there is no `store`. */
-export type UseOptimisticFlowOptions<TMeta extends FlowMeta = FlowMeta> = Omit<UseFlowOptions<TMeta>, "store">;
+export type UseOptimisticFlowOptions<TMeta extends FlowMeta = FlowMeta> = Omit<UseFlowOptions<TMeta>, "store"> & {
+  /**
+   * Loads the data `state` comes from again, when the action does not do it
+   * itself (a Next.js Server Action does; an action over HTTP does not).
+   * Called after each successful run, and after the outbox sent an entry of
+   * the flow. The optimistic update stays, and the run is pending, until the
+   * promise it returns resolves, so the saved item does not flicker:
+   *
+   * ```ts
+   * const { revalidate } = useRevalidator(); // React Router
+   * useOptimisticFlow(toggleTodoFlow, todos, { refresh: revalidate });
+   * ```
+   *
+   * An error it throws is logged; the run has succeeded anyway. A failed run
+   * does not call it: use `onError` when a failure means the data is stale.
+   */
+  refresh?: () => unknown;
+};
 
 export type UseFlowResult<TInput, TResult, TMeta extends FlowMeta = FlowMeta> = {
   run: (

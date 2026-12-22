@@ -16,7 +16,7 @@ Calling a Server Action takes one line. The rest of the work starts when users c
 - **Optimistic UI that never lies.** Each run's optimistic update is a layer over the confirmed data. Fresh data from the server keeps the runs still in flight on top, and a failed run removes only its own layer. Temporary ids turn into real ids in links and in later requests. This works over Server Component data (`useOptimistic`), a store of its own, or the TanStack Query and SWR caches.
 - **Cache refresh you can check.** Tags and paths come from a typed registry, reads use the same registry (`cacheTags`), and a coverage test fails when a read is never refreshed or an invalidation is never read. Other users' screens refresh too (`mutaflow/realtime`).
 - **Every run, visible and replayable.** Each run writes an event log. It feeds the devtools overlay, OpenTelemetry and Sentry, with one trace from the click to the server handler. You can record a race in the browser and replay it as a test, let `fuzzRaces` try hundreds of orderings, and inject faults in development.
-- **Fits the stack you have.** It works with plain Server Actions, next-safe-action, React Router 7 and TanStack Start (`mutaflow/http`), and React Native. Adopt it one mutation at a time. It is tree-shaken: `createFlow` and `runFlow` are 5.7 kB gzip, and the whole runtime is 10.1 kB.
+- **Fits the stack you have.** It works with plain Server Actions, next-safe-action, React Router 7 and TanStack Start (`mutaflow/http`), and React Native. Adopt it one mutation at a time. It is tree-shaken: `createFlow` and `runFlow` are 6.1 kB gzip, and the whole runtime is 10.7 kB.
 - **Built to be relied on.** 1.0 freezes the stable API under semantic versioning and a written deprecation policy ([STABILITY.md](docs/STABILITY.md)). The wire protocol is versioned. Every package is published from CI with npm provenance, after security tests and CodeQL.
 
 ### When to use it
@@ -210,6 +210,7 @@ Handwritten glue is flexible, but it usually scatters mutation behavior across:
 - [examples/basic/README.md](examples/basic/README.md)
 - [examples/next-app/README.md](examples/next-app/README.md)
 - [examples/published-next-app/README.md](examples/published-next-app/README.md)
+- [examples/react-router-app/README.md](examples/react-router-app/README.md)
 
 ## Release Readiness
 

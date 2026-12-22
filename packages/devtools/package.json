@@ -1,6 +1,6 @@
 {
   "name": "@mutaflow/devtools",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Devtools for Mutaflow: every mutation run on a timeline, fault injection, time travel through recordings and the offline outbox, in a floating panel for development",
   "keywords": [
     "mutaflow",

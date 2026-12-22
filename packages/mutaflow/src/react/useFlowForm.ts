@@ -78,7 +78,7 @@ export function useFlowForm<TInput, TResult, TState = undefined, TMeta extends F
 
   const apply = flow.config.optimistic?.apply;
   const optimistic = Boolean(apply) && options.state !== undefined;
-  const [optimisticState, execute] = useOptimisticWithOutbox(flow, options.state as TState, options.outbox, optimistic);
+  const [optimisticState, execute] = useOptimisticWithOutbox(flow, options.state as TState, options.outbox, optimistic, options.refresh);
 
   const mutation = useFlowController(flow, options, {
     optimistic,
