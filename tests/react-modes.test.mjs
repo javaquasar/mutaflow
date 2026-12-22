@@ -430,6 +430,134 @@ test("StrictMode: useOptimisticFlow with an outbox keeps a change queued offline
   }
 });
 
+// An action over HTTP: nothing loads the page's data again but `refresh`.
+function createHttpLikePage(t, { useList, outbox: withOutbox = false } = {}) {
+  const page = { online: true, saved: serverTodos, seen: [], loads: [] };
+  page.toggle = createFlow({
+    name: "toggle",
+    action: async (input) => {
+      if (!page.online) throw new TypeError("Failed to fetch");
+      if (input.fail) throw new Error("no");
+      page.saved = page.saved.map((todo) => (todo.id === input.id ? { ...todo, done: input.done } : todo));
+      return input;
+    },
+    optimistic: { target: todosKey, apply: (todos, input) => todos.map((todo) => ({ ...todo, done: input.done })) },
+  });
+  page.outbox = createMutationOutbox({ storage: createMemoryOutboxStorage(), flows: [page.toggle], retryDelayMs: () => 0 });
+
+  function List() {
+    const [todos, setTodos] = React.useState(serverTodos);
+    // As a router does: the promise ends once the loader answered, and the data is set in a transition.
+    const refresh = React.useCallback(
+      () =>
+        new Promise((resolve, reject) => {
+          page.loads.push({
+            answer: () => {
+              React.startTransition(() => setTodos(page.saved));
+              resolve();
+            },
+            fail: reject,
+          });
+        }),
+      [],
+    );
+    page.api = useList(page, todos, { refresh, ...(withOutbox ? { outbox: page.outbox } : {}) });
+    const text = page.api.state.map((todo) => `${todo.title}:${todo.done}`).join(",");
+    page.seen.push(text);
+    return h("p", null, text);
+  }
+
+  page.mount = async () => {
+    page.dom = await renderStrict(h(List));
+    t.after(() => page.dom.unmount());
+    page.seen.length = 0;
+  };
+  return page;
+}
+
+const useToggleList = (page, todos, options) => useOptimisticFlow(page.toggle, todos, options);
+const useToggleForm = (page, todos, options) =>
+  useFlowForm(page.toggle, { ...options, state: todos, parse: () => ({ id: "1", done: true }) });
+
+for (const [name, useList] of [
+  ["useOptimisticFlow", useToggleList],
+  ["useFlowForm", useToggleForm],
+]) {
+  test(`StrictMode: ${name} keeps the optimistic update until refresh has the new data`, async (t) => {
+    const page = createHttpLikePage(t, { useList });
+    await page.mount();
+    const successes = [];
+
+    let run;
+    await act(async () => {
+      run = page.api.run({ id: "1", done: true }, { onSuccess: () => successes.push(page.loads.length) });
+    });
+    assert.equal(page.loads.length, 1, "refreshed once");
+    assert.equal(page.dom.container.textContent, "Milk:true", "still optimistic while the data loads");
+    assert.equal(page.api.pending, true);
+
+    await act(async () => page.loads[0].answer());
+    assert.equal((await run).status, "success");
+    assert.equal(page.dom.container.textContent, "Milk:true");
+    assert.ok(!page.seen.slice(page.seen.indexOf("Milk:true")).includes("Milk:false"), "never flickered back");
+    assert.equal(page.api.pending, false);
+    assert.deepEqual(successes, [1], "onSuccess runs once the data is there");
+  });
+}
+
+test("StrictMode: a failed run does not refresh, and a refresh that throws does not fail the run", async (t) => {
+  const page = createHttpLikePage(t, { useList: useToggleList });
+  await page.mount();
+  const logged = t.mock.method(console, "error", () => {});
+
+  await act(async () => {
+    assert.equal((await page.api.run({ id: "1", done: true, fail: true })).status, "error");
+  });
+  assert.equal(page.loads.length, 0);
+  assert.equal(page.dom.container.textContent, "Milk:false");
+
+  let run;
+  await act(async () => {
+    run = page.api.run({ id: "1", done: true });
+  });
+  await act(async () => page.loads[0].fail(new Error("loader down")));
+  assert.equal((await run).status, "success");
+  assert.match(logged.mock.calls.at(-1).arguments[0], /toggle: refresh threw/);
+});
+
+test("StrictMode: a change the outbox sends later stays on screen until refresh has it", async (t) => {
+  const page = createHttpLikePage(t, { useList: useToggleList, outbox: true });
+  await page.mount();
+
+  page.online = false;
+  await act(async () => {
+    assert.equal((await page.api.run({ id: "1", done: true })).queued, true);
+  });
+  assert.equal(page.dom.container.textContent, "Milk:true");
+  assert.equal(page.loads.length, 0, "nothing to load yet");
+
+  page.online = true;
+  page.seen.length = 0;
+  await act(async () => {
+    await page.outbox.flush({ force: true });
+  });
+  assert.equal(page.outbox.getSnapshot().length, 0);
+  assert.equal(page.loads.length, 1, "refreshed once, StrictMode included");
+  assert.equal(page.dom.container.textContent, "Milk:true");
+
+  await act(async () => page.loads[0].answer());
+  assert.equal(page.dom.container.textContent, "Milk:true");
+
+  // A run of the hook itself with the outbox refreshes once too, not once more for its entry.
+  await act(async () => {
+    void page.api.run({ id: "1", done: false });
+  });
+  assert.equal(page.loads.length, 2);
+  await act(async () => page.loads[1].answer());
+  assert.equal(page.loads.length, 2);
+  assert.equal(page.dom.container.textContent, "Milk:false");
+});
+
 test("StrictMode: useFlowForm stops showing the last submission's errors while the next one runs", async () => {
   const { actionFailure } = mutaflow;
   const answers = [];

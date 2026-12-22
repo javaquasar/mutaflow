@@ -1,4 +1,4 @@
-import { startTransition, useMemo, useOptimistic, useSyncExternalStore } from "react";
+import { startTransition, useLayoutEffect, useMemo, useOptimistic, useRef, useSyncExternalStore } from "react";
 
 import { getFlowName, runFlow } from "../core/runFlow.js";
 import type { FlowJournalEntry } from "../types.js";
@@ -18,6 +18,17 @@ import { useFlowController, type FlowExecutor } from "./useFlow.js";
 // over `Todo[]` rejects state of another type. (Local version of TS 5.4 NoInfer.)
 type NoInferState<T> = [T][T extends any ? 0 : never];
 
+type Refresh = () => unknown;
+
+/** Loads the data again. The change is saved by now: an error here must not fail the run. */
+async function refreshQuietly(refresh: Refresh, flowName: string) {
+  try {
+    await refresh();
+  } catch (error) {
+    console.error(`[mutaflow] ${flowName}: refresh threw`, error);
+  }
+}
+
 /**
  * Runs a flow inside one async transition, so React keeps optimistic state until
  * the action and the revalidated server data have settled. Shared with `useFlowForm`.
@@ -26,6 +37,7 @@ export function createTransitionExecutor<TInput, TResult, TMeta extends FlowMeta
   flow: FlowDefinition<TInput, TResult, TMeta, any>,
   addOptimistic: ((input: TInput) => void) | undefined,
   markRunning?: (flowId: string) => void,
+  refresh?: Refresh,
 ): FlowExecutor<TInput, TResult, TMeta> {
   return (input, runOptions) =>
     new Promise<FlowRunResult<TResult, TMeta>>((resolve, reject) => {
@@ -43,7 +55,14 @@ export function createTransitionExecutor<TInput, TResult, TMeta extends FlowMeta
                 (value) => startTransition(() => addOptimistic(value as TInput))
               : undefined,
           };
-          resolve(await runFlow(flow, input, options));
+          const result = await runFlow(flow, input, options);
+
+          if (refresh && result.status === "success") {
+            // Within the transition: the update and the new data change places in one render.
+            await refreshQuietly(refresh, getFlowName(flow));
+          }
+
+          resolve(result);
         } catch (error) {
           reject(error);
         }
@@ -79,6 +98,7 @@ export function useOptimisticWithOutbox<TInput, TResult, TState, TMeta extends F
   state: TState,
   outbox: unknown,
   enabled: boolean,
+  refresh?: Refresh,
 ): [TState, FlowExecutor<TInput, TResult, TMeta>] {
   const apply = flow.config.optimistic?.apply as ((current: TState, input: TInput) => TState) | undefined;
   const source = enabled && apply && isOutboxSource(outbox) ? outbox : undefined;
@@ -113,7 +133,32 @@ export function useOptimisticWithOutbox<TInput, TResult, TState, TMeta extends F
     apply ? apply(current, input) : current,
   );
 
-  const execute = createTransitionExecutor(flow, enabled && apply ? addOptimistic : undefined, source ? markRunning : undefined);
+  // An entry that left the outbox without a run of this hook was sent by the
+  // outbox: keep its update until the new data is here, as for a run.
+  const shownEntries = useRef(entries);
+
+  useLayoutEffect(() => {
+    const previous = shownEntries.current;
+    shownEntries.current = entries;
+
+    if (!refresh || previous === entries) {
+      return;
+    }
+
+    const waiting = new Set(entries.map((entry) => entry.mutationId));
+    const sent = previous.filter((entry) => entry.flowName === flowName && !waiting.has(entry.mutationId) && !running.has(entry.flowId));
+
+    if (sent.length > 0) {
+      startTransition(async () => {
+        for (const entry of sent) {
+          addOptimistic(entry.input as TInput);
+        }
+        await refreshQuietly(refresh, flowName);
+      });
+    }
+  }, [entries, refresh, flowName, running, addOptimistic]);
+
+  const execute = createTransitionExecutor(flow, enabled && apply ? addOptimistic : undefined, source ? markRunning : undefined, refresh);
   return [optimisticState, execute];
 }
 
@@ -135,8 +180,10 @@ export function useOptimisticWithOutbox<TInput, TResult, TState, TMeta extends F
  * revalidated `state` has the change.
  *
  * There is no store to hydrate, no `rollback`, and no `reconcile` step.
- * If the action does not revalidate the data `state` comes from, the optimistic item
- * disappears after success as well: refresh the data (e.g. `router.refresh()`) in that case.
+ * If the action does not revalidate the data `state` comes from (an action over HTTP,
+ * a client-side loader), the optimistic item disappears after success as well. Pass
+ * `refresh` in that case, e.g. `refresh: revalidate` from React Router's `useRevalidator()`:
+ * the update stays until the promise it returns resolves.
  *
  * ```tsx
  * function Todos({ todos }: { todos: Todo[] }) {
@@ -156,7 +203,7 @@ export function useOptimisticFlow<TInput, TResult, TState, TMeta extends FlowMet
   options: UseOptimisticFlowOptions<TMeta> & FlowRunCallbacks<TInput, TResult, TMeta> = {},
 ): UseOptimisticFlowResult<TInput, TResult, TState, TMeta> {
   const apply = flow.config.optimistic?.apply;
-  const [optimisticState, execute] = useOptimisticWithOutbox(flow, state, options.outbox, true);
+  const [optimisticState, execute] = useOptimisticWithOutbox(flow, state, options.outbox, true, options.refresh);
 
   const mutation = useFlowController(flow, options, {
     optimistic: Boolean(apply),

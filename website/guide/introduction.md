@@ -36,7 +36,7 @@ A Server Action is easy to call. A mutation that behaves well under real conditi
 - **Fits the stack you have.**
   - Mutaflow works with Server Actions, next-safe-action, React Router 7, TanStack Start and React Native, and next to TanStack Query or SWR.
   - You can adopt it one mutation at a time.
-  - `createFlow` and `runFlow` are 5.7 kB gzip.
+  - `createFlow` and `runFlow` are 6.1 kB gzip.
 - **Built to be relied on.** From 1.0 the stable API follows semantic versioning and a [deprecation policy](/migration/stability), and packages are published from CI with npm provenance.
 
 ## When to use it

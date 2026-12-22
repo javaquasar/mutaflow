@@ -54,7 +54,7 @@ export const createTodoFlow = createFlow({ name: "createTodo", action: createTod
 
 Mutaflow can keep optimistic state in one of two places.
 
-**React `useOptimistic` (recommended for Next.js App Router).** `useOptimisticFlow(flow, serverData)` layers `optimistic.apply` on top of data that comes from a Server Component. React drops the optimistic state when the run ends. On success, the revalidated server data already contains the real item. On failure, the data is unchanged. There is no store to hydrate and no `rollback` or `reconcile` to write. This relies on the Server Action revalidating that data, which a flow contract (`withFlowContract`) does.
+**React `useOptimistic` (recommended for Next.js App Router).** `useOptimisticFlow(flow, serverData)` layers `optimistic.apply` on top of data that comes from a Server Component. React drops the optimistic state when the run ends. On success, the revalidated server data already contains the real item. On failure, the data is unchanged. There is no store to hydrate and no `rollback` or `reconcile` to write. This relies on the Server Action revalidating that data, which a flow contract (`withFlowContract`) does. An action over HTTP does not: there, the `refresh` option of the hook loads the data again before the optimistic state goes.
 
 **Resource store.** `createResourceStore` plus `useFlow(flow, { store })` keeps optimistic state in a Mutaflow-owned client store with explicit `rollback` and `reconcile`. Use it when the data does not come from Server Components, for example in client-only state or outside React.
 

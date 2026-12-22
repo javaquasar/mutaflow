@@ -333,6 +333,54 @@ jobs:
           path: examples/next-app/playwright-report/
           retention-days: 7
 
+  react-router-example:
+    name: Build and test the React Router example
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: examples/react-router-app
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            examples/react-router-app/package-lock.json
+
+      # The example depends on mutaflow through a file: link, so build it first.
+      - name: Build the package
+        working-directory: .
+        run: |
+          npm ci
+          npm run build --workspace mutaflow
+
+      - run: npm ci
+
+      - name: Typecheck the example
+        run: npm run typecheck
+
+      - name: Build the example
+        run: npm run build
+
+      - name: Install the Playwright browser
+        run: npx playwright install --with-deps chromium
+
+      # Mutations over HTTP next to loaders: nothing flickers while the loaders
+      # run again, offline renames, conflicts, and the form without JavaScript.
+      - name: End-to-end tests
+        run: npm run test:e2e
+
+      - name: Upload the Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: react-router-playwright-report
+          path: examples/react-router-app/playwright-report/
+          retention-days: 7
+
   browser:
     name: Browser tests (Chromium, Firefox, WebKit)
     runs-on: ubuntu-latest

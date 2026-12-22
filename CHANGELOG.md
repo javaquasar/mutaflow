@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+Found by building the first React Router app with the library, `examples/react-router-app`.
+
+### Added
+
+- `refresh` on `useOptimisticFlow` and `useFlowForm`: loads the page's data again when the action does not do it itself, such as `revalidate` from React Router's `useRevalidator()` for an action over HTTP. It is called after each successful run, and after an outbox sent a queued one, and the optimistic update stays until its promise resolves. Calling `revalidate()` in `onSuccess` instead shows the old data for as long as the loaders take.
+- `examples/react-router-app`: a form that works without JavaScript, checkboxes, renames with conflicts and an offline outbox over `mutaflow/http`, with end-to-end tests in CI.
+
+### Fixed
+
+- The documentation of `mutaflow/http` said that React Router and TanStack Router reload their loaders after an action on their own. They do not after a `fetch`, so a saved item disappeared from the page until the next navigation; `refresh` is the way to load them.
+- It also said that a form posted to a `createMutationHandler` route works before JavaScript loads. The browser would show the JSON answer; the documentation now has the page action that reads it.
+
 ## 1.1.0
 
 Two additions for mutations whose failure changes data too, found while building the checkout saga of `examples/next-app`. All four packages are released at 1.1.0, as they move together; only `mutaflow` changed.

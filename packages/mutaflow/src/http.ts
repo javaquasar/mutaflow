@@ -46,8 +46,8 @@ export type MutationHandlerOptions<TInput, TCtx = undefined> = Omit<FlowContract
   ctx?: (request: Request, context: MutationHandlerContext) => TCtx | ActionFailure<any> | Promise<TCtx | ActionFailure<any>>;
   /**
    * Called with the invalidations of a mutation that succeeded, e.g. to purge
-   * a CDN or a server cache. Default: nothing (React Router and TanStack
-   * Router reload their loaders after an action on their own).
+   * a CDN or a server cache. Default: nothing. The page loads its data again
+   * through the `refresh` option of `useOptimisticFlow` and `useFlowForm`.
    *
    * In a Next.js route handler, pass the functions from `next/cache`.
    * `updateTag` is not called: Next.js allows it only in Server Actions. For
