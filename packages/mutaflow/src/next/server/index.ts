@@ -9,7 +9,7 @@ import {
   type MutationVersion,
 } from "../../core/actionFailure.js";
 import { resolveFailureInvalidations, resolveFlowContract } from "../../core/contract.js";
-import { issuesToFormErrors } from "../../core/form.js";
+import { issuesToFormErrors, type StandardSchemaLike } from "../../core/form.js";
 import {
   parseTraceparent,
   type OtelAttributes,
@@ -544,6 +544,17 @@ export function withFlowContract<TInput, TResult, TCtx = undefined>(
   bindings: NextCacheBindings,
   options: FlowContractActionOptions<TInput, TCtx> = {},
 ): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>> {
+  return contractAction(contract, action, bindings, options);
+}
+
+/** `withFlowContract`, with the schema of the result for `createMutationAction`. */
+function contractAction<TInput, TResult, TCtx>(
+  contract: FlowContract<TInput, TResult>,
+  action: (input: TInput, context: ServerActionContext | undefined, ctx: TCtx) => Promise<TResult | ActionFailure<any>>,
+  bindings: NextCacheBindings,
+  options: FlowContractActionOptions<TInput, TCtx>,
+  output?: StandardSchemaLike<TResult>,
+): (input: TInput, context?: ServerActionContext) => Promise<TResult | ActionFailure<TInput>> {
   const name = options.name || action.name || "serverAction";
   const { precondition, authorize, rateLimit, audit, handleError, ctx: resolveCtx } = options;
   // After the response with `options.after`, else now. The task logs its own errors.
@@ -555,7 +566,8 @@ export function withFlowContract<TInput, TResult, TCtx = undefined>(
     await task();
   }
   // What a call learns on the way, for the audit entry and handleError.
-  type CallState = { replayed: boolean; actor?: string; ctx?: TCtx; handledError?: boolean };
+  // `unsent`: the change was made, but its result did not match `output`.
+  type CallState = { replayed: boolean; unsent?: boolean; actor?: string; ctx?: TCtx; handledError?: boolean };
   // Without `ctx`, the context is passed only when the call has one: `action(input)` stays a one-argument call.
   const call = (input: TInput, context: ServerActionContext | undefined, ctx: TCtx) =>
     resolveCtx
@@ -647,8 +659,49 @@ export function withFlowContract<TInput, TResult, TCtx = undefined>(
     return fail(span, failure);
   }
 
+  /**
+   * The result as `output` lets it out, or undefined when it does not match.
+   * The log has the paths and messages of the issues, not the result.
+   */
+  async function checkOutput(schema: StandardSchemaLike<TResult>, result: TResult): Promise<{ value: TResult } | undefined> {
+    const problem = `[mutaflow] ${name}: the result does not match \`output\` and was not sent; the change was made`;
+
+    try {
+      const checked = await schema["~standard"].validate(result);
+
+      if (!checked.issues) {
+        return { value: checked.value };
+      }
+
+      console.error(
+        problem,
+        checked.issues.map(({ path = [], message }) => {
+          const keys = path.map((segment) => String(typeof segment === "object" ? segment.key : segment));
+          return keys.length > 0 ? `${keys.join(".")}: ${message}` : message;
+        }),
+      );
+    } catch (error) {
+      console.error(problem, error);
+    }
+
+    return undefined;
+  }
+
+  /** Answers a call whose change was made with a result that may not be sent. */
+  function unsent(span: OtelSpanLike | undefined, callState: CallState, failure: ActionFailure<any>) {
+    callState.unsent = true;
+    span?.setAttributes({ "mutaflow.status": "success", "mutaflow.output_error": true });
+    return failure as ActionFailure<TInput>;
+  }
+
   /** Runs the action; `ok` tells whether the mutation happened. */
-  async function execute(span: OtelSpanLike | undefined, input: TInput, context: ServerActionContext | undefined, ctx: TCtx) {
+  async function execute(
+    span: OtelSpanLike | undefined,
+    input: TInput,
+    context: ServerActionContext | undefined,
+    ctx: TCtx,
+    callState: CallState,
+  ) {
     let result: TResult | ActionFailure<any>;
 
     try {
@@ -668,7 +721,20 @@ export function withFlowContract<TInput, TResult, TCtx = undefined>(
       return { ok: false as const, value: await failHandler(span, input, result) };
     }
 
-    return { ok: true as const, value: await succeed(span, input, result as TResult, { mutationId: readMutationId(context) }) };
+    const fresh = { mutationId: readMutationId(context) };
+    const checked = output ? await checkOutput(output, result as TResult) : { value: result as TResult };
+
+    if (!checked) {
+      // The caches are refreshed from what the handler returned, on the server only.
+      await succeed(span, input, result as TResult, fresh);
+      const failure = actionFailure({
+        code: "invalid_output",
+        message: "The change was saved, but its result could not be shown. Reload the page.",
+      });
+      return { ok: true as const, value: unsent(span, callState, failure) };
+    }
+
+    return { ok: true as const, value: await succeed(span, input, checked.value, fresh) };
   }
 
   async function executeOnce(
@@ -678,7 +744,7 @@ export function withFlowContract<TInput, TResult, TCtx = undefined>(
     idempotency: IdempotencyOptions<TInput, TCtx>,
     context: ServerActionContext | undefined,
     ctx: TCtx,
-    callState: { replayed: boolean },
+    callState: CallState,
   ): Promise<TResult | ActionFailure<TInput>> {
     const { store } = idempotency;
     const ttlMs = idempotency.ttlMs ?? DEFAULT_IDEMPOTENCY_TTL_MS;
@@ -726,6 +792,11 @@ export function withFlowContract<TInput, TResult, TCtx = undefined>(
         );
       }
 
+      // The first call made the change and had no result to send; neither has this one.
+      if (isActionFailure(record.result)) {
+        return unsent(span, callState, record.result);
+      }
+
       // Applied again: the response that carried the first invalidation was
       // lost, and read-your-own-writes needs it in this response.
       return succeed(span, input, record.result as TResult);
@@ -747,7 +818,7 @@ export function withFlowContract<TInput, TResult, TCtx = undefined>(
     };
 
     try {
-      outcome = await execute(span, input, context, ctx);
+      outcome = await execute(span, input, context, ctx, callState);
     } catch (error) {
       await release();
       throw error;
@@ -825,7 +896,7 @@ export function withFlowContract<TInput, TResult, TCtx = undefined>(
       return executeOnce(span, input, mutationId, options.idempotency, context, ctx, callState);
     }
 
-    return (await execute(span, input, context, ctx)).value;
+    return (await execute(span, input, context, ctx, callState)).value;
   }
 
   // guardedCall, with an unexpected error handed to `handleError`.
@@ -887,7 +958,13 @@ export function withFlowContract<TInput, TResult, TCtx = undefined>(
           await writeAudit({
             ...base,
             ...(callState.actor !== undefined ? { actor: callState.actor } : {}),
-            outcome: callState.handledError ? "error" : failed ? "failure" : callState.replayed ? "replayed" : "success",
+            outcome: callState.handledError
+              ? "error"
+              : failed && !callState.unsent
+                ? "failure"
+                : callState.replayed
+                  ? "replayed"
+                  : "success",
             ...(failed && result.code ? { code: result.code } : {}),
             durationMs: Date.now() - startedAt,
           });
@@ -914,7 +991,8 @@ export function withFlowContract<TInput, TResult, TCtx = undefined>(
  * a public endpoint, and the form's validation can be skipped. Issues are
  * returned as an `ActionFailure` (code `"invalid_input"`) with field errors,
  * and the handler does not run. After the handler succeeds, the mutation's
- * contract is applied like `withFlowContract` does.
+ * contract is applied like `withFlowContract` does. With `output` in the
+ * mutation, the client gets the schema's value, not what the handler returned.
  *
  * ```ts
  * "use server";
@@ -977,7 +1055,7 @@ export function createMutationAction<TInput, TResult, TCtx = undefined, TCode ex
     return guardedHandler(result.value, context, ctx);
   }
 
-  return withFlowContract(mutation.contract, validated, bindings, { name: mutation.name, ...contractOptions }) as (
+  return contractAction(mutation.contract, validated, bindings, { name: mutation.name, ...contractOptions }, mutation.output) as (
     input: TInput,
     context?: ServerActionContext,
   ) => Promise<TResult | ActionFailure<TInput, TCode | MutaflowFailureCode>>;

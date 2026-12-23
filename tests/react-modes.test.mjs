@@ -439,6 +439,7 @@ function createHttpLikePage(t, { useList, outbox: withOutbox = false } = {}) {
       if (!page.online) throw new TypeError("Failed to fetch");
       if (input.fail) throw new Error("no");
       page.saved = page.saved.map((todo) => (todo.id === input.id ? { ...todo, done: input.done } : todo));
+      if (input.unsent) return mutaflow.actionFailure({ code: "invalid_output" });
       return input;
     },
     optimistic: { target: todosKey, apply: (todos, input) => todos.map((todo) => ({ ...todo, done: input.done })) },
@@ -523,6 +524,21 @@ test("StrictMode: a failed run does not refresh, and a refresh that throws does 
   await act(async () => page.loads[0].fail(new Error("loader down")));
   assert.equal((await run).status, "success");
   assert.match(logged.mock.calls.at(-1).arguments[0], /toggle: refresh threw/);
+});
+
+test("StrictMode: a run whose result could not be sent refreshes, because the change was made", async (t) => {
+  const page = createHttpLikePage(t, { useList: useToggleList });
+  await page.mount();
+
+  let run;
+  await act(async () => {
+    run = page.api.run({ id: "1", done: true, unsent: true });
+  });
+  assert.equal(page.loads.length, 1);
+  await act(async () => page.loads[0].answer());
+  assert.equal((await run).error.code, "invalid_output");
+  assert.equal(page.dom.container.textContent, "Milk:true");
+  assert.ok(!page.seen.slice(page.seen.indexOf("Milk:true")).includes("Milk:false"), "never flickered back");
 });
 
 test("StrictMode: a change the outbox sends later stays on screen until refresh has it", async (t) => {

@@ -74,6 +74,8 @@ const FAILURE_STATUS: Record<string, number> = {
   unauthorized: 401,
   forbidden: 403,
   rate_limited: 429,
+  // The server's fault, but a 5xx would be retried or queued, and the change was made.
+  invalid_output: 400,
 };
 
 function json(body: unknown, status: number, headers: Record<string, string> = {}) {

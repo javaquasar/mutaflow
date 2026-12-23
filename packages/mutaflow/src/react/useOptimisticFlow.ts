@@ -57,7 +57,8 @@ export function createTransitionExecutor<TInput, TResult, TMeta extends FlowMeta
           };
           const result = await runFlow(flow, input, options);
 
-          if (refresh && result.status === "success") {
+          // `invalid_output`: saved as well, only its result could not be sent.
+          if (refresh && (result.status === "success" || (result.error as { code?: unknown } | undefined)?.code === "invalid_output")) {
             // Within the transition: the update and the new data change places in one render.
             await refreshQuietly(refresh, getFlowName(flow));
           }

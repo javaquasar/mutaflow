@@ -1,6 +1,7 @@
 /**
  * A record of one mutation id. `pending` while the first call runs, `done`
- * once it succeeded. `fingerprint` is the input of the call that claimed the
+ * once it succeeded; its `result` is the `invalid_output` failure when the
+ * change was made but the result could not be sent. `fingerprint` is the input of the call that claimed the
  * id, so a reused id with another input is not answered with a wrong result.
  */
 export type IdempotencyRecord = { state: "pending"; fingerprint: string } | { state: "done"; fingerprint: string; result: unknown };

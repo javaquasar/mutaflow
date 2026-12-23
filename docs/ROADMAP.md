@@ -20,5 +20,6 @@ Where Mutaflow goes next. 1.0 is out, and everything planned up to it has shippe
 | 1.0 | The deprecated APIs removed; run callbacks, typed server context, forms before JavaScript, typed failure codes, `handleError`, `getFormErrors`, `waitOnRateLimit`, `after`, the action client; the stable APIs and protocol version 1 frozen |
 | 1.1 | `mutationId` in the run result, `invalidateOnFailure` |
 | 1.2 | `refresh`, for frameworks whose page data comes from loaders; example apps for React Router and TanStack Start |
+| 1.3 | `output`, the schema of what a server action may send back; a new app in one command |
 
 The [changelog](../CHANGELOG.md) has the details of each release.

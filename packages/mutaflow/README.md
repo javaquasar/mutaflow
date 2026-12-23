@@ -228,6 +228,32 @@ const form = useFlowForm(createTodoFlow, { state: todos, formAction: createTodoF
 - A submission without JavaScript has no mutation id, so `idempotency` does not apply to it, and there is no optimistic update.
 - For a form that can land on another page before hydration, pass that page's URL as `permalink`.
 
+### What the server sends back
+
+Whatever the handler returns goes to the browser, extra fields included: TypeScript lets a database row with a `passwordHash` pass as a `User`. Give the mutation an `output` schema, and the client gets the schema's value instead:
+
+```ts
+// lib/users.mutation.ts
+const User = z.object({ id: z.string(), name: z.string() });
+
+export const renameUser = defineMutation<RenameUserInput, z.infer<typeof User>>({
+  name: "renameUser",
+  input: renameUserInput,
+  output: User,
+  consistency: ({ result }) => consistency.immediate({ tags: [tags.users.byId(result.id)] }),
+});
+```
+
+```ts
+// app/actions.ts: the row has more columns than the client should see
+export const renameUserAction = createMutationAction(renameUser, (input) => db.users.rename(input), cache);
+```
+
+- Any Standard Schema. A zod object drops the fields it does not name; `z.looseObject` keeps them. A transform applies, and the contract gets the schema's value as `result`.
+- `idempotency` stores what was sent, so the extra fields do not reach Redis or Postgres either.
+- **A result that does not match is not sent.** The change was made by then, so the call does not count as failed: its caches are refreshed, the mutation id is kept so a retry does not run the handler again, and the audit entry is a `success` with the code `invalid_output`. The client gets a failure with the code `"invalid_output"` and a message that the change was saved; it does not retry or queue it, and `refresh` runs. The server log says which fields did not match, without the result.
+- Failures of the handler are not checked. `withFlowContract` has no `output`; `createMutationHandler` (`mutaflow/http`) and `createActionClient` apply it.
+
 ### Failure codes
 
 A failure's `code` is a `string` by default. Declare the codes a mutation can fail with as the third type argument, and both sides are checked:
@@ -261,7 +287,7 @@ if (isFlowActionError(error, createTodo)) {
 ```
 
 - The codes are types only: nothing changes at runtime, and without the third type argument any code goes, as before.
-- Mutaflow's own codes (`MutaflowFailureCode`) are always allowed: `invalid_input`, `unauthorized`, `forbidden`, `rate_limited`, `conflict`, `precondition_required`, `idempotency_key_reused`, `mutation_in_progress`, `invalid_request`, `method_not_allowed`, `unknown_action` and `saga_failed`.
+- Mutaflow's own codes (`MutaflowFailureCode`) are always allowed: `invalid_input`, `unauthorized`, `forbidden`, `rate_limited`, `conflict`, `precondition_required`, `idempotency_key_reused`, `mutation_in_progress`, `invalid_output`, `invalid_request`, `method_not_allowed`, `unknown_action` and `saga_failed`.
 - Give `actionFailure` no type argument, or both (`actionFailure<CreateTodoInput, "title_taken">`): with only the input, the code is a plain `string` and the handler is refused.
 - `createMutationHandler` (`mutaflow/http`) checks the codes the same way.
 
@@ -660,7 +686,7 @@ export const deleteTodoAction = createMutationAction(deleteTodo, (input, _call, 
 - `ctx` resolves what every check needs once per call, so `auth()` is not called in each of them. Its type follows from what it returns: the handler, `authorize`, `rateLimit.key`, `precondition.current` (each after the call's context) and `idempotency.scope` (after the input) get it typed. An `ActionFailure` from it ends the call before anything else runs. For HTTP, `createMutationHandler` passes it the `Request`: `ctx: async (request) => ({ user: await userFrom(request) })`.
 - Order: `ctx` first; then the rate limit, on the raw input; then validation; then `authorize`, the precondition and the handler, on the validated input.
 - A call over the limit is answered with code `"rate_limited"` and `retryAfterMs`; the flow fails without retrying, and `error.retryAfterMs` says when to try again. With `waitOnRateLimit: true` on the flow (or `mutation.client(action, { waitOnRateLimit: true })`), the run waits that long instead, keeps its optimistic update, and is sent again with the same mutation id: at most 10 s at a time and twice per run, or what `{ maxWaitMs, maxWaits }` say. Over HTTP it is a 429 with `Retry-After`, `"forbidden"` is a 403 and `"unauthorized"` a 401.
-- Audit entries: `{ action, mutationId, actor, outcome, code, at, durationMs, traceparent, input }`, where `outcome` is `success`, `replayed` (a retry answered from the idempotency store), `failure` (with its `code`, also `forbidden` and `rate_limited`) or `error` (the handler threw). `actor` is what `audit.actor` read from `ctx`; a call that `ctx` refused has none. A `write` or `actor` that throws is logged and does not change the answer.
+- Audit entries: `{ action, mutationId, actor, outcome, code, at, durationMs, traceparent, input }`, where `outcome` is `success` (with the code `invalid_output` when its result could not be sent), `replayed` (a retry answered from the idempotency store), `failure` (with its `code`, also `forbidden` and `rate_limited`) or `error` (the handler threw). `actor` is what `audit.actor` read from `ctx`; a call that `ctx` refused has none. A `write` or `actor` that throws is logged and does not change the answer.
 - To keep the audit write (and the `broadcast` of `mutaflow/realtime`) out of the response time, pass `after` from `next/server`: `createMutationAction(deleteTodo, handler, cache, { after, audit })`. They then run after the response is sent, with the same entry; without it the action waits for them. In `createActionClient({ after, audit })` it is set once for every action.
 - A limit is counted per action: two actions with the same limiter and key do not share their count, so the key needs no action name.
 - Limiters: `createMemoryRateLimiter()` for tests and one server, `createRedisRateLimiter(client)` from `mutaflow/redis` (one atomic script per call), or your own `RateLimiter` (`hit(key, limit, windowMs)`). A limiter that throws (Redis down) makes the call throw, and the handler does not run.
@@ -1168,7 +1194,7 @@ The packages are ESM with `sideEffects: false`, and each feature is its own modu
 |---|---|
 | `createFlow`, `runFlow` | 6.1 kB |
 | `useFlow`, `createResourceStore`, `useResource` | 7.5 kB |
-| `useOptimisticFlow` | 7.4 kB |
+| `useOptimisticFlow` | 7.5 kB |
 | `defineMutation`, `createServerActionAdapter` (`mutaflow/next`) | 1.7 kB |
 | `createMutationOutbox`, IndexedDB storage | 7.7 kB |
 | `createQueryCacheStore` (`mutaflow/query`) | 1.5 kB |
@@ -1222,7 +1248,8 @@ The two libraries solve different halves of a mutation, and they work together.
 |---|---|---|
 | Input validation on the server | yes, any Standard Schema (`inputSchema`) | yes, with `createMutationAction` or by hand |
 | Server middleware and typed context (auth, metadata) | yes (`use`, `metadata`) | typed context (`ctx`, resolved once and passed to `authorize`, `rateLimit`, `idempotency` and the handler); `createActionClient` with `extend` for a chain of contexts shared by the app's actions |
-| Output validation, bind args | yes | no |
+| Output validation | yes (`outputSchema`); a result that does not match is an error | yes (`output`); a result that does not match is not sent, and the change still counts as made |
+| Bind args | yes | no |
 | Error handling | `serverError`, `validationErrors`, `returnValidationErrors`, `handleServerError` | `actionFailure` / `FlowActionError`: field errors and messages survive production builds; failure codes declared with the mutation, checked in the handler and typed on the client |
 | Client hooks | `useAction`, `useOptimisticAction` | `useFlow`, `useOptimisticFlow`, `useFlowForm` |
 | Optimistic updates | `useOptimisticAction` with an `updateFn` | `useOptimisticFlow` on server data, or a resource store with rollback and reconcile |

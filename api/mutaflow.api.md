@@ -332,7 +332,7 @@ type MergeStrategy = (values: {
     theirs: unknown;
     path: string;
 }) => unknown;
-type MutaflowFailureCode = "invalid_input" | "unauthorized" | "forbidden" | "rate_limited" | "conflict" | "precondition_required" | "idempotency_key_reused" | "mutation_in_progress" | "invalid_request" | "method_not_allowed" | "unknown_action" | "saga_failed";
+type MutaflowFailureCode = "invalid_input" | "unauthorized" | "forbidden" | "rate_limited" | "conflict" | "precondition_required" | "idempotency_key_reused" | "mutation_in_progress" | "invalid_output" | "invalid_request" | "method_not_allowed" | "unknown_action" | "saga_failed";
 type MutationConflict<TCurrent = unknown> = {
     expectedVersion: MutationVersion | null;
     currentVersion: MutationVersion | null;
@@ -654,6 +654,7 @@ type Mutation<TInput, TResult, TCode extends string = string> = {
     readonly name: string;
     readonly contract: FlowContract<TInput, TResult>;
     readonly input?: StandardSchemaLike<TInput>;
+    readonly output?: StandardSchemaLike<TResult>;
     readonly version?: MutationVersionField<TInput>;
     rebase(input: TInput, conflict: MutationConflict): TInput;
     merge(input: TInput, conflict: MutationConflict, base: Partial<TInput>, options?: MergeOptions): MutationMergeResult<TInput>;
@@ -664,6 +665,7 @@ type MutationClientOptions<TInput, TResult, TMeta extends FlowMeta, TState> = Om
 type MutationDefinition<TInput, TResult> = FlowContract<TInput, TResult> & {
     name: string;
     input?: StandardSchemaLike<TInput>;
+    output?: StandardSchemaLike<TResult>;
     version?: MutationVersionField<TInput>;
 };
 type MutationMergeResult<TInput> = {

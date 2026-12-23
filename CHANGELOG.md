@@ -2,10 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 1.3.0
+
+The server decides what the client sees of a result. All four packages are released at 1.3.0, as they move together; only `mutaflow` changed.
 
 ### Added
 
+- `output` in `defineMutation`: a schema of what the server action may send back. The client gets the schema's value instead of whatever the handler returned, so a database row does not carry a `passwordHash` to the browser; `idempotency` stores that value too. A result that does not match is not sent, and the change still counts as made: the caches are refreshed, a retry does not repeat it, and the client gets the new failure code `"invalid_output"`. A `switch` over `MutaflowFailureCode` that TypeScript checks for completeness needs a case for it.
 - A working Next.js app in one command: `npx create-next-app@latest my-app -e https://github.com/javaquasar/mutaflow/tree/main/examples/published-next-app`. It is in the README, the tutorial and Getting Started.
 
 ### Changed
