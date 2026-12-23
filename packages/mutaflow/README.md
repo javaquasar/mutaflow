@@ -13,6 +13,12 @@ You describe a mutation once: its input, its optimistic update, how concurrent r
 npm install mutaflow
 ```
 
+Or start from a working Next.js app, a todo list with an optimistic form, rollback and the devtools panel:
+
+```bash
+npx create-next-app@latest my-app -e https://github.com/javaquasar/mutaflow/tree/main/examples/published-next-app
+```
+
 On the server it needs Node.js 24 or later, or an edge runtime: the server entry points (`mutaflow/next/server`, `http`, `realtime`, `redis`, `saga`) use only web APIs, and CI runs them in Cloudflare's workerd and Vercel's Edge Runtime. In the browser and in React Native it needs nothing beyond what React 19 needs.
 
 ## Quick Start

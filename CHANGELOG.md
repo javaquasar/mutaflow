@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Added
+
+- A working Next.js app in one command: `npx create-next-app@latest my-app -e https://github.com/javaquasar/mutaflow/tree/main/examples/published-next-app`. It is in the README, the tutorial and Getting Started.
+
+### Changed
+
+- `examples/published-next-app` is written to be started from: it uses `defineMutation` with a zod schema and tags from the registry instead of a separate contract and tag strings, its README says what each file is for and what to remove, and it is on 1.2.2.
+
+### Fixed
+
+- `examples/published-next-app` on a narrow screen: the devtools panel covered the form. They are now one under the other.
+
 ## 1.2.2
 
 One fix, and an easier start for new users. All four packages are released at 1.2.2, as they move together; only `mutaflow` changed.

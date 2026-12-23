@@ -1,16 +1,18 @@
 import { unstable_cache } from "next/cache";
 
+import { cacheTags, tags } from "mutaflow/next";
+
 export type TodoRecord = {
   id: string;
   title: string;
   createdAt: string;
 };
 
-// Kept on globalThis so the page and the server action share one in-memory
+// Replace this with your database. Kept on globalThis so the page and the server action share one in-memory
 // list: Next.js may load this module separately for each of them.
-const globalStore = globalThis as typeof globalThis & { __mutaflowPublishedDemoTodos?: TodoRecord[] };
+const globalStore = globalThis as typeof globalThis & { __mutaflowDemoTodos?: TodoRecord[] };
 
-const todos: TodoRecord[] = (globalStore.__mutaflowPublishedDemoTodos ??= [
+const todos: TodoRecord[] = (globalStore.__mutaflowDemoTodos ??= [
   {
     id: "todo-vision",
     title: "See optimistic UI appear instantly",
@@ -23,9 +25,11 @@ const todos: TodoRecord[] = (globalStore.__mutaflowPublishedDemoTodos ??= [
   },
 ]);
 
-// Tagged with the tag the create-todo contract invalidates, so the page shows
-// the new todo as soon as the server action finishes.
-export const listTodos = unstable_cache(async (): Promise<TodoRecord[]> => [...todos], ["todos.list"], { tags: ["todos.list"] });
+// Tagged from the registry the createTodo mutation uses, so the page shows the
+// new todo as soon as the server action finishes.
+export const listTodos = unstable_cache(async (): Promise<TodoRecord[]> => [...todos], ["todos.list"], {
+  tags: cacheTags(tags.todos.list()),
+});
 
 export async function insertTodo(title: string): Promise<TodoRecord> {
   const todo = {

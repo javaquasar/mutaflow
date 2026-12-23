@@ -35,14 +35,13 @@ export function DemoShell({ todos }: { todos: ClientTodo[] }) {
           backdropFilter: "blur(20px)",
         }}
       >
-        <span style={{ fontSize: 12, letterSpacing: 1.6, textTransform: "uppercase", color: "var(--accent)" }}>Published npm demo</span>
+        <span style={{ fontSize: 12, letterSpacing: 1.6, textTransform: "uppercase", color: "var(--accent)" }}>Mutaflow example</span>
         <h1 style={{ margin: 0, fontSize: "clamp(2.4rem, 5vw, 4.6rem)", lineHeight: 1.02 }}>
-          Mutaflow running from published packages, not local workspace links
+          A todo list that shows changes before the server answers
         </h1>
         <p style={{ margin: 0, maxWidth: 860, color: "var(--muted)", fontSize: 18, lineHeight: 1.6 }}>
-          This page is meant to make the library legible. You can trigger a successful mutation, a slower mutation for inspection, or a
-          server failure that rolls back optimistic state. The devtools panel shows the event timeline, grouped flows, metadata, consistency
-          policy, and invalidations.
+          Add a todo and see it at once, slow the server down, or make it refuse and watch the change roll back. The devtools panel shows
+          every step. The code is short: start with lib/todos.mutation.ts, then app/actions.ts and lib/flows.ts.
         </p>
         <div
           style={{
@@ -73,7 +72,8 @@ export function DemoShell({ todos }: { todos: ClientTodo[] }) {
           display: "grid",
           gap: 24,
           alignItems: "start",
-          gridTemplateColumns: "minmax(0, 1.05fr) minmax(340px, 0.95fr)",
+          // Side by side when there is room, one under the other on a phone.
+          gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 420px), 1fr))",
         }}
       >
         <TodoShowcase todos={todos} />

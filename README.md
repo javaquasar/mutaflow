@@ -9,6 +9,16 @@
 
 Calling a Server Action takes one line. The rest of the work starts when users click twice, lose the connection halfway through a save, edit in two tabs, or change a record a colleague just changed. Mutaflow handles that part. You describe a mutation once: its input, its optimistic update, how concurrent runs behave, what may be retried and which caches it refreshes. The server action and the client both use that definition, devtools show it, and your tests can check it.
 
+## Start
+
+A new Next.js app with an optimistic form, rollback and the devtools panel, no database needed:
+
+```bash
+npx create-next-app@latest my-app -e https://github.com/javaquasar/mutaflow/tree/main/examples/published-next-app
+```
+
+In an app you already have: `npm install mutaflow`, then the [Quick Start](packages/mutaflow/README.md#quick-start).
+
 ## Why Mutaflow
 
 - **One definition, both sides.** `defineMutation` holds a mutation's name, input schema and cache contract. The server action validates and invalidates with it, and the client flow reports exactly what the server refreshed. Nothing is kept as a string in two places, and the ESLint plugin and the `mutaflow-contracts` CLI catch drift in CI.

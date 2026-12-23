@@ -91,7 +91,7 @@ npm publish --workspace @mutaflow/eslint-plugin --access public
 
 1. Verify the npm package pages, including the provenance badge
 2. Verify install from a clean sample app: follow the Quick Start of the README in a new `create-next-app`, word for word
-3. Run `npm install` in `examples/published-next-app` to point its lockfile at the published version, then commit it
+3. Run `npm install mutaflow@latest @mutaflow/devtools@latest` in `examples/published-next-app` to move it to the published version, then commit it: new users start from it with `create-next-app -e`
 4. Verify README images render correctly on GitHub and npm
 
 ## Discipline

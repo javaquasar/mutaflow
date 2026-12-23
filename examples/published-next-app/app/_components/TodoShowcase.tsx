@@ -2,12 +2,11 @@
 
 import { useState } from "react";
 
-import { FlowFormValidationError } from "mutaflow";
 import { useFlowForm, useFlowState, useMutationEvents } from "mutaflow/react";
 
 import { events, type ClientTodo } from "../../lib/client-store";
 import { createTodoFlow } from "../../lib/flows";
-import type { CreateTodoInput, DemoMode } from "../../lib/todo-contract";
+import type { DemoMode } from "../../lib/todos.mutation";
 
 const scenarioCopy = {
   fast: "Fast success: the optimistic item appears and the revalidated server list replaces it almost immediately.",
@@ -19,32 +18,18 @@ function isDemoMode(value: unknown): value is DemoMode {
   return typeof value === "string" && value in scenarioCopy;
 }
 
-// Client-side validation runs before the flow, so an empty title never reaches the server.
-// With zod or another Standard Schema library, use `formParser(schema)` instead.
-function parseTodo(formData: FormData): CreateTodoInput {
-  const title = String(formData.get("title") ?? "").trim();
-  const mode = formData.get("mode");
-
-  if (!title) {
-    throw new FlowFormValidationError({ fieldErrors: { title: ["Title is required"] } });
-  }
-
-  return { title, mode: isDemoMode(mode) ? mode : "fast" };
-}
-
 export function TodoShowcase({ todos: serverTodos }: { todos: ClientTodo[] }) {
   const [mode, setMode] = useState<DemoMode>("fast");
-  // serverTodos comes from the Server Component and is refreshed by the
-  // contract revalidation; form.state adds the in-flight optimistic items.
+  // serverTodos comes from the Server Component and is refreshed after a
+  // success; form.state adds the optimistic items in flight. The form is read
+  // with the mutation's schema, so an empty title never reaches the server.
   const form = useFlowForm(createTodoFlow, {
-    parse: parseTodo,
     state: serverTodos,
     events,
     retries: 1,
-    meta: { source: "published-next-app" },
   });
   const todos = form.state;
-  const flowState = useFlowState(events, "createTodoAction");
+  const flowState = useFlowState(events, "createTodo");
   const mutationEvents = useMutationEvents(events);
   const latestEvent = mutationEvents[mutationEvents.length - 1];
   const titleError = form.fieldErrors.title?.[0];
@@ -108,7 +93,7 @@ export function TodoShowcase({ todos: serverTodos }: { todos: ClientTodo[] }) {
             defaultValue={form.values.title ?? ""}
             aria-invalid={Boolean(titleError)}
             aria-describedby={titleError ? "todo-title-error" : undefined}
-            placeholder="Ship publish-ready consumer example"
+            placeholder="What needs doing?"
             style={{
               padding: "14px 16px",
               borderRadius: 14,
