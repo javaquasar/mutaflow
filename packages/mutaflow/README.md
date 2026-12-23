@@ -5,7 +5,7 @@
 
 **Mutations that survive real users.** Optimistic UI, retries, conflicts, offline queues and cache invalidation for React and Next.js, declared once per mutation and tested like code.
 
-You describe a mutation once: its input, its optimistic update, how concurrent runs behave, what may be retried and which caches it refreshes. The server action and the client both use that definition, devtools show every run, and tests can replay it. It works with Server Actions, next-safe-action, React Router 7, TanStack Start and React Native. [Why Mutaflow](#why-mutaflow) · [Documentation](https://javaquasar.github.io/mutaflow/) · [Live demo](https://javaquasar.github.io/mutaflow/demo)
+You describe a mutation once: its input, its optimistic update, how concurrent runs behave, what may be retried and which caches it refreshes. The server action and the client both use that definition, devtools show every run, and tests can replay it. It works with Server Actions, next-safe-action, React Router 7, TanStack Start and React Native. [Why Mutaflow](#why-mutaflow) · [Tutorial: an optimistic form in 10 minutes](https://javaquasar.github.io/mutaflow/guide/tutorial) · [Try it in the browser](https://codesandbox.io/p/devbox/github/javaquasar/mutaflow/tree/main/examples/published-next-app) · [Documentation](https://javaquasar.github.io/mutaflow/) · [Live demo](https://javaquasar.github.io/mutaflow/demo)
 
 ## Install
 
@@ -16,6 +16,8 @@ npm install mutaflow
 On the server it needs Node.js 24 or later, or an edge runtime: the server entry points (`mutaflow/next/server`, `http`, `realtime`, `redis`, `saga`) use only web APIs, and CI runs them in Cloudflare's workerd and Vercel's Edge Runtime. In the browser and in React Native it needs nothing beyond what React 19 needs.
 
 ## Quick Start
+
+New here? [The tutorial](https://javaquasar.github.io/mutaflow/guide/tutorial) builds a smaller app one step at a time, with no database.
 
 A Next.js page that creates posts. `Post` and `CreatePostInput` are your types, and `db` is your data layer:
 
