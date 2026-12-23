@@ -222,6 +222,7 @@ Handwritten glue is flexible, but it usually scatters mutation behavior across:
 - [examples/published-next-app/README.md](examples/published-next-app/README.md)
 - [examples/react-router-app/README.md](examples/react-router-app/README.md)
 - [examples/tanstack-start-app/README.md](examples/tanstack-start-app/README.md)
+- [examples/postgres-app/README.md](examples/postgres-app/README.md)
 
 ## Release Readiness
 

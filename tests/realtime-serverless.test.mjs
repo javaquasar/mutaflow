@@ -350,9 +350,9 @@ test("a dropped LISTEN connection is replaced, and the hub tells its clients to 
     clients[0].notify("mutaflow_invalidations", JSON.stringify({ id: "1", action: "renameTodo", invalidations: todos, at: 1 }));
     failNext = true; // the first reconnect fails too
     clients[0].drop();
-    assert.equal(resets, 1, "a gap as soon as it drops");
+    assert.equal(resets, 2, "one when it began to listen, and one as soon as it drops");
     await until(() => clients.length === 2 && clients[1].statements.length === 1, "a new connection");
-    assert.equal(resets, 2, "and again when it is back: messages sent meanwhile are lost");
+    assert.equal(resets, 3, "and again when it is back: messages sent meanwhile are lost");
 
     clients[1].notify("mutaflow_invalidations", JSON.stringify({ id: "2", action: "deleteTodo", invalidations: todos, at: 2 }));
     assert.deepEqual(seen, ["renameTodo", "deleteTodo"]);
@@ -385,8 +385,9 @@ test("a dropped pg Client that was passed in reports the gap and says how to rec
       },
     );
     await sleep(5);
+    assert.equal(gaps, 1, "when it began to listen");
     listener.drop();
-    assert.equal(gaps, 1);
+    assert.equal(gaps, 2);
     assert.match(errors.join(" "), /Pass a function that connects/);
   } finally {
     console.error = error;

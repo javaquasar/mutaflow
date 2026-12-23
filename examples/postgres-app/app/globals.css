@@ -1,0 +1,27 @@
+body {
+  margin: 0 auto;
+  max-width: 40rem;
+  padding: 2rem 1.25rem;
+  font: 16px/1.5 system-ui, sans-serif;
+  color: #1b2140;
+}
+
+button,
+select {
+  font: inherit;
+  padding: 0.5rem 0.9rem;
+}
+
+.shop {
+  display: grid;
+  gap: 1rem;
+  justify-items: start;
+}
+
+[role="alert"] {
+  color: #b3261e;
+}
+
+li {
+  overflow-wrap: anywhere;
+}

@@ -325,7 +325,8 @@ export type FlowContractActionOptions<TInput = any, TCtx = undefined> = ApplyFlo
   };
   /**
    * Sends the invalidations of each successful call to other users' browsers,
-   * e.g. `hub.publish` of `createInvalidationHub` from `mutaflow/realtime`.
+   * e.g. `hub.publish` of `createInvalidationHub` from `mutaflow/realtime`;
+   * those of `invalidateOnFailure` after a failed one.
    * Called once per mutation: not again for a replayed retry. A broadcast that
    * throws is logged and does not change the answer.
    */
@@ -607,23 +608,27 @@ function contractAction<TInput, TResult, TCtx>(
       await options.onApplied?.(summary);
     }
 
-    const broadcast = options.broadcast;
-    if (fresh && broadcast && summary.invalidations.length > 0) {
-      const message = {
-        action: name,
-        invalidations: summary.invalidations,
-        ...(fresh.mutationId ? { mutationId: fresh.mutationId } : {}),
-      };
-      await runLater(async () => {
-        try {
-          await broadcast(message);
-        } catch (error) {
-          console.error("[mutaflow] broadcast failed", error);
-        }
-      });
+    if (fresh) {
+      await sendBroadcast(summary.invalidations, fresh.mutationId);
     }
 
     return result;
+  }
+
+  async function sendBroadcast(invalidations: InvalidateEntry[], mutationId: string | undefined) {
+    const broadcast = options.broadcast;
+    if (!broadcast || invalidations.length === 0) {
+      return;
+    }
+
+    const message = { action: name, invalidations, ...(mutationId ? { mutationId } : {}) };
+    await runLater(async () => {
+      try {
+        await broadcast(message);
+      } catch (error) {
+        console.error("[mutaflow] broadcast failed", error);
+      }
+    });
   }
 
   function fail(span: OtelSpanLike | undefined, failure: ActionFailure<any>) {
@@ -632,7 +637,12 @@ function contractAction<TInput, TResult, TCtx>(
   }
 
   /** A failure of the handler: applies `invalidateOnFailure`, if any. */
-  async function failHandler(span: OtelSpanLike | undefined, input: TInput, failure: ActionFailure<any>) {
+  async function failHandler(
+    span: OtelSpanLike | undefined,
+    input: TInput,
+    failure: ActionFailure<any>,
+    context: ServerActionContext | undefined,
+  ) {
     if (contract.invalidateOnFailure && !refusals.has(failure)) {
       try {
         const invalidations = resolveFailureInvalidations(contract, input, failure as ActionFailure<TInput>);
@@ -649,6 +659,8 @@ function contractAction<TInput, TResult, TCtx>(
             "mutaflow.revalidated_paths": summary.revalidatedPaths,
           }),
         );
+        // Other users may have seen what the handler changed, or undid.
+        await sendBroadcast(summary.invalidations, readMutationId(context));
       } catch (error) {
         // The failure is the answer; a cache error must not replace it.
         console.error(`[mutaflow] ${name}: could not apply invalidateOnFailure`, error);
@@ -709,7 +721,7 @@ function contractAction<TInput, TResult, TCtx>(
     } catch (error) {
       // Returned, not thrown: Next.js hides the message of thrown errors in production.
       if (isFlowActionError(error)) {
-        return { ok: false as const, value: await failHandler(span, input, error.toFailure()) };
+        return { ok: false as const, value: await failHandler(span, input, error.toFailure(), context) };
       }
 
       throw error;
@@ -718,7 +730,7 @@ function contractAction<TInput, TResult, TCtx>(
     // The contract is for a change that was made; `invalidateOnFailure` is for
     // what a failed handler changed anyway.
     if (isActionFailure(result)) {
-      return { ok: false as const, value: await failHandler(span, input, result) };
+      return { ok: false as const, value: await failHandler(span, input, result, context) };
     }
 
     const fresh = { mutationId: readMutationId(context) };

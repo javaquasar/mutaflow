@@ -79,6 +79,10 @@ jobs:
         run: npm audit --audit-level=high
         working-directory: examples/tanstack-start-app
 
+      - name: Audit the Postgres example
+        run: npm audit --audit-level=high
+        working-directory: examples/postgres-app
+
       - name: Audit the published-packages example
         run: npm audit --audit-level=high
         working-directory: examples/published-next-app

@@ -240,6 +240,69 @@ jobs:
       - name: Postgres tests
         run: npm run test:postgres
 
+  postgres-example:
+    name: Build and test the Postgres example
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      NEXT_TELEMETRY_DISABLED: "1"
+    defaults:
+      run:
+        working-directory: examples/postgres-app
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            examples/postgres-app/package-lock.json
+
+      # The example depends on mutaflow through a file: link, so build it first.
+      - name: Build the package
+        working-directory: .
+        run: |
+          npm ci
+          npm run build --workspace mutaflow
+
+      - run: npm ci
+
+      - name: Build the example
+        run: npm run build
+
+      - name: Typecheck the example
+        run: npm run typecheck
+
+      - name: Install the Playwright browser
+        run: npx playwright install --with-deps chromium
+
+      # Two servers on one database: sagas that are undone, eight buyers for
+      # three mugs, every connection dropped, a server killed after the charge.
+      - name: End-to-end tests
+        run: npm run test:e2e
+
+      - name: Upload the Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: postgres-app-playwright-report
+          path: examples/postgres-app/playwright-report/
+          retention-days: 7
+
   react-native:
     name: React Native packages (AsyncStorage, NetInfo, MMKV)
     runs-on: ubuntu-latest

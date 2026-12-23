@@ -1244,6 +1244,7 @@ type SagaRunnerOptions = {
 type SagaState = {
     status: "running" | "done" | "failed";
     results: Record<string, unknown>;
+    done?: string[];
     compensated: string[];
     failure?: ActionFailure<any>;
     result?: unknown;
@@ -1304,6 +1305,7 @@ type InvalidationHub = {
         at?: number;
     }): Promise<void>;
     subscribe(listener: (message: InvalidationMessage) => void, onReset?: () => void): () => void;
+    position(): Promise<string>;
     sseResponse(request: Request, options?: SseOptions): Response;
     webSocket(socket: WebSocketLike, options?: {
         filter?: (message: InvalidationMessage) => boolean;
@@ -1333,13 +1335,14 @@ type InvalidationMessage = {
     at: number;
 };
 type InvalidationSource = {
-    listen(onMessage: (message: InvalidationMessage) => void, onReset: () => void): () => void;
+    listen(onMessage: (message: InvalidationMessage) => void, onReset: () => void, since?: string): () => void;
 };
 type InvalidationSubscriptionOptions = {
     url?: string;
     source?: InvalidationSource;
     onInvalidate: (invalidations: InvalidateEntry[], message: InvalidationMessage) => void;
     onReset?: () => void;
+    since?: string;
     events?: MutationEventStore;
     createEventSource?: (url: string) => EventSourceLike;
 };

@@ -2,6 +2,28 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+Fixes from running `mutaflow/postgres`, `mutaflow/saga` and `mutaflow/realtime` together in one app, on two servers and a real Postgres. Only `mutaflow` changed.
+
+### Added
+
+- `examples/postgres-app`: a shop on several servers and one Postgres, without Redis. A purchase is a saga with idempotent retries, and other customers' pages follow over LISTEN/NOTIFY or by polling. Its end-to-end tests run two servers, drop every database connection, and kill a server right after the charge.
+
+- `hub.position()` and `since` in `subscribeToInvalidations` (`mutaflow/realtime`): a page also gets the changes made between its render on the server and the connection of its browser. Without them such a change showed only with the next one, or after a reload.
+
+### Changed
+
+- `createPostgresInvalidationTransport` reports a gap once it listens for the first time: messages sent before that are lost. Pages connected in the first moment of a server refresh once.
+- `broadcast` is also called after a failure, with the tags of `invalidateOnFailure`, when the mutation has it. Another user's page that showed an item as taken by a purchase kept showing that after the purchase was undone.
+
+### Fixed
+
+- The outbox no longer drops a change that was answered with `"mutation_in_progress"`: it stays queued and is sent again. When a server died during a call, a retry that came before `pendingTtlMs` was over got this answer, and the change was forgotten half done, for example with the card charged and no order. A queued change that is `"rate_limited"` when it is sent again stays too, and waits at least `retryAfterMs`.
+- A saga step that returns nothing counts as done with a store that writes JSON (Redis, Postgres). Its result was lost in the store, so a retry ran the step again, or did not undo it after a failure.
+- `createPostgresInvalidationTransport` with a function that connects: a dropped connection could end the Node process. `pg` may report two errors for one lost connection, and the second one had no listener. Dropped connections are now closed too.
+- `ensurePostgresSchema` no longer fails when several servers start at the same moment on a database without the tables.
+
 ## 1.3.0
 
 The server decides what the client sees of a result. All four packages are released at 1.3.0, as they move together; only `mutaflow` changed.

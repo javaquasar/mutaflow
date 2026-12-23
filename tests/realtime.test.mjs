@@ -6,7 +6,13 @@ import assert from "node:assert/strict";
 import { actionFailure, createMutationEventStore, runFlow } from "../packages/mutaflow/dist/index.js";
 import { defineMutation } from "../packages/mutaflow/dist/next.js";
 import { createMemoryIdempotencyStore, createMutationAction } from "../packages/mutaflow/dist/next/server.js";
-import { createInvalidationHub, createLocalInvalidationTransport, subscribeToInvalidations } from "../packages/mutaflow/dist/realtime.js";
+import {
+  createInvalidationHub,
+  createLocalInvalidationTransport,
+  createMemoryInvalidationLog,
+  pollingSource,
+  subscribeToInvalidations,
+} from "../packages/mutaflow/dist/realtime.js";
 import { createRedisInvalidationTransport } from "../packages/mutaflow/dist/redis.js";
 
 const renameTodo = defineMutation({
@@ -103,6 +109,28 @@ test("a successful mutation broadcasts its invalidations with its mutation id; a
   assert.deepEqual(seen[0].invalidations, [{ kind: "tag", value: "todos" }]);
   assert.equal(typeof seen[0].id, "string");
   assert.equal(typeof seen[0].at, "number");
+});
+
+test("a failure broadcasts the tags of invalidateOnFailure, unless the call was refused", async () => {
+  const sent = [];
+  const buy = defineMutation({
+    name: "buy",
+    invalidates: [{ kind: "tag", value: "orders" }],
+    invalidateOnFailure: [{ kind: "tag", value: "stock" }],
+  });
+  const action = createMutationAction(
+    buy,
+    async () => actionFailure({ code: "saga_failed" }),
+    { revalidateTag: () => {} },
+    {
+      authorize: (input) => !input.refused,
+      broadcast: (message) => sent.push(message),
+    },
+  );
+
+  assert.equal((await action({}, { mutationId: "m1" })).code, "saga_failed");
+  assert.equal((await action({ refused: true }, { mutationId: "m2" })).code, "forbidden");
+  assert.deepEqual(sent, [{ action: "buy", invalidations: [{ kind: "tag", value: "stock" }], mutationId: "m1" }]);
 });
 
 test("failures broadcast nothing, and a broadcast that throws does not change the answer", async () => {
@@ -312,4 +340,86 @@ test("the Redis transport publishes to a channel and ignores what it cannot read
   assert.equal(commands[0][0], "PUBLISH");
   assert.equal(commands[0][1], "app:inv");
   assert.deepEqual(received, ["m-7"]);
+});
+
+test("a change made after the page was rendered and before its stream connected is delivered", async () => {
+  const hub = createInvalidationHub();
+  const change = (mutationId) => hub.publish({ action: "rename", invalidations: [{ kind: "tag", value: "todos" }], mutationId });
+  /** What the browser of a page rendered at `since` gets when it connects. */
+  const connect = async (server, since) => {
+    const urls = [];
+    const stop = subscribeToInvalidations({
+      url: "/live?team=1",
+      since,
+      onInvalidate: () => {},
+      createEventSource: (url) => (urls.push(url), { addEventListener: () => {}, close: () => {} }),
+    });
+    stop();
+    const controller = new AbortController();
+    const response = server.sseResponse(new Request(`http://app.test${urls[0]}`, { signal: controller.signal }));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    controller.abort();
+    const text = await response.text();
+    return { ids: [...text.matchAll(/"mutationId":"(\w+)"/g)].map((match) => match[1]), reset: text.includes("event: reset") };
+  };
+
+  const first = await hub.position();
+  assert.deepEqual(await connect(hub, first), { ids: [], reset: false });
+  await change("m1");
+  assert.deepEqual(await connect(hub, first), { ids: ["m1"], reset: false });
+  const second = await hub.position();
+  await change("m2");
+  assert.deepEqual(await connect(hub, second), { ids: ["m2"], reset: false });
+  assert.deepEqual(await connect(hub, undefined), { ids: [], reset: false });
+
+  // Another server that has just started, or text that is not a position: refresh.
+  const other = createInvalidationHub();
+  assert.deepEqual(await connect(other, second), { ids: [], reset: true });
+  assert.deepEqual(await connect(hub, "{"), { ids: [], reset: true });
+  hub.close();
+  other.close();
+});
+
+test("polling from the position of the render gets the changes since, in every tab", async () => {
+  const hub = createInvalidationHub({ log: createMemoryInvalidationLog() });
+  const change = (mutationId) => hub.publish({ action: "rename", invalidations: [{ kind: "tag", value: "todos" }], mutationId });
+  let held = Promise.resolve();
+  const locks = { request: (_name, _options, work) => (held = held.then(work)) }; // one tab at a time
+  const channels = new Set();
+  const createChannel = () => {
+    const channel = {
+      listeners: [],
+      postMessage: (data) => channels.forEach((to) => to !== channel && to.listeners.forEach((l) => l({ data }))),
+    };
+    channel.addEventListener = (_type, listener) => channel.listeners.push(listener);
+    channel.close = () => channels.delete(channel);
+    channels.add(channel);
+    return channel;
+  };
+  const openTab = (since) => {
+    const seen = [];
+    const source = pollingSource("/poll", {
+      intervalMs: 10,
+      tabs: { locks, createChannel },
+      fetch: (url) => hub.pollResponse(new Request(`http://app.test${url}`)),
+    });
+    return { seen, stop: subscribeToInvalidations({ source, since, onInvalidate: (_tags, message) => seen.push(message.mutationId) }) };
+  };
+
+  await change("m0");
+  const since = await hub.position();
+  await change("m1");
+  const one = openTab(since);
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  // The second tab opens late, when the first one has polled past m1.
+  const two = openTab(since);
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  await change("m2");
+  await new Promise((resolve) => setTimeout(resolve, 60));
+
+  assert.deepEqual(one.seen, ["m1", "m2"]);
+  assert.deepEqual(two.seen, ["m1", "m2"]);
+  one.stop();
+  two.stop();
+  hub.close();
 });

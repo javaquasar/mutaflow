@@ -90,6 +90,12 @@ export type InvalidationHub = {
    */
   subscribe(listener: (message: InvalidationMessage) => void, onReset?: () => void): () => void;
   /**
+   * Where the messages are now. Read it on the server before the data of a
+   * page, and pass it to `subscribeToInvalidations` as `since`: the browser
+   * then also gets what changed between the render and its connection.
+   */
+  position(): Promise<string>;
+  /**
    * A `text/event-stream` response with the messages, for a route handler:
    * `export const GET = (request: Request) => hub.sseResponse(request)`.
    * A client that reconnects with `Last-Event-ID` gets the messages it
@@ -121,6 +127,21 @@ export type WebSocketLike = {
 
 function randomId() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
+ * What `hub.position()` returns, as text: the id of the last message of the
+ * stream, and the cursor of the log if there is one. Unknown text gives a
+ * position nothing is found at, which is a reset.
+ */
+function parsePosition(text: string | null): { stream: string; log: string } | undefined {
+  if (!text) return undefined;
+  try {
+    const [stream, log] = JSON.parse(text) as unknown[];
+    return { stream: String(stream), log: String(log) };
+  } catch {
+    return { stream: "unknown", log: "unknown" };
+  }
 }
 
 /** Within one process: messages reach the listeners of this process only. */
@@ -207,6 +228,7 @@ export function createInvalidationHub(options: InvalidationHubOptions = {}): Inv
   // missed exactly what recent holds. A new marker after a gap, so a client
   // from before the gap gets a reset.
   let beforeFirst = `start-${randomId()}`;
+  const streamPosition = () => recent.at(-1)?.id ?? beforeFirst;
   const listeners = new Set<(message: InvalidationMessage) => void>();
   const resetListeners = new Set<() => void>();
 
@@ -252,6 +274,11 @@ export function createInvalidationHub(options: InvalidationHubOptions = {}): Inv
       };
     },
 
+    async position() {
+      const stream = streamPosition();
+      return JSON.stringify(options.log ? [stream, (await options.log.read(undefined, 1)).cursor] : [stream]);
+    },
+
     sseResponse(request, sseOptions = {}) {
       const encoder = new TextEncoder();
       const heartbeatMs = sseOptions.heartbeatMs ?? 15_000;
@@ -276,7 +303,9 @@ export function createInvalidationHub(options: InvalidationHubOptions = {}): Inv
           send("retry: 3000\n\n");
 
           // Messages missed while reconnecting, or a reset when they are gone.
-          const lastId = request.headers.get("last-event-id");
+          // The first connection of a page has no Last-Event-ID, but may say
+          // where the messages were when the page was rendered.
+          const lastId = request.headers.get("last-event-id") || parsePosition(new URL(request.url).searchParams.get("since"))?.stream;
           if (lastId) {
             const index = lastId === beforeFirst ? -1 : recent.findIndex((message) => message.id === lastId);
             if (lastId !== beforeFirst && index === -1) {
@@ -288,7 +317,7 @@ export function createInvalidationHub(options: InvalidationHubOptions = {}): Inv
           // The position of the stream, without an event: a client that has
           // received nothing yet (or only messages its filter left out)
           // reconnects from here, and gets what it missed while it was down.
-          send(`id: ${recent.length > 0 ? recent[recent.length - 1]!.id : beforeFirst}\n\n`);
+          send(`id: ${streamPosition()}\n\n`);
 
           const unsubscribe = hub.subscribe(sendMessage, () => send("event: reset\ndata: {}\n\n"));
           const heartbeat = setInterval(() => send(": ping\n\n"), heartbeatMs);
@@ -348,7 +377,8 @@ export function createInvalidationHub(options: InvalidationHubOptions = {}): Inv
         throw new Error("createInvalidationHub: pollResponse needs a `log`.");
       }
 
-      const after = new URL(request.url).searchParams.get("after") || undefined;
+      const params = new URL(request.url).searchParams;
+      const after = params.get("after") || parsePosition(params.get("since"))?.log;
       const page = await options.log.read(after, Math.min(pollOptions.limit ?? 100, 1000));
       const body: InvalidationLogPage = {
         ...page,
@@ -380,10 +410,16 @@ export type EventSourceLike = {
  * a WebSocket (`webSocketSource`), polling (`pollingSource`), or a hosted
  * service (`pusherSource`, `ablySource`). `listen` delivers each message, and
  * `onReset` when some were missed for good; it returns a function that stops.
+ * `since` is the position of `subscribeToInvalidations`; Server-Sent Events
+ * and polling start from it, the others start from now.
  */
 export type InvalidationSource = {
-  listen(onMessage: (message: InvalidationMessage) => void, onReset: () => void): () => void;
+  listen(onMessage: (message: InvalidationMessage) => void, onReset: () => void, since?: string): () => void;
 };
+
+function withParam(url: string, name: string, value: string): string {
+  return `${url}${url.includes("?") ? "&" : "?"}${name}=${encodeURIComponent(value)}`;
+}
 
 /** Parses a message that came as text; undefined when it is not one. */
 function parseMessage(data: unknown): InvalidationMessage | undefined {
@@ -403,9 +439,9 @@ function parseMessage(data: unknown): InvalidationMessage | undefined {
 /** Server-Sent Events from `hub.sseResponse`. Default: `new EventSource(url, { withCredentials: true })`. */
 export function eventSourceSource(url: string, createEventSource?: (url: string) => EventSourceLike): InvalidationSource {
   return {
-    listen(onMessage, onReset) {
+    listen(onMessage, onReset, since) {
       const source = (createEventSource ?? ((target) => new EventSource(target, { withCredentials: true }) as unknown as EventSourceLike))(
-        url,
+        since === undefined ? url : withParam(url, "since", since),
       );
       source.addEventListener("invalidate", (event) => {
         const message = parseMessage(event.data);
@@ -524,7 +560,7 @@ type PollBroadcast = { type: "page"; messages: InvalidationMessage[]; cursor: st
 /**
  * Asks `hub.pollResponse` for new messages every `intervalMs`: works on any
  * host, serverless included, with a log such as `createPostgresInvalidationLog`.
- * The first answer only sets the cursor. Failed polls (offline, 5xx, 429)
+ * Without `since`, the first answer only sets the cursor. Failed polls (offline, 5xx, 429)
  * wait longer each time. One tab polls for all tabs of the browser.
  */
 export function pollingSource(url: string, options: PollingSourceOptions = {}): InvalidationSource {
@@ -532,7 +568,7 @@ export function pollingSource(url: string, options: PollingSourceOptions = {}): 
   const maxIntervalMs = options.maxIntervalMs ?? 60_000;
 
   return {
-    listen(onMessage, onReset) {
+    listen(onMessage, onReset, since) {
       const doFetch = options.fetch ?? ((target: string, init?: RequestInit) => fetch(target, init));
       const tabsOption = options.tabs ?? true;
       const tabs = typeof tabsOption === "object" ? tabsOption : {};
@@ -567,13 +603,16 @@ export function pollingSource(url: string, options: PollingSourceOptions = {}): 
       /** One request; true when it was answered. */
       const pollOnce = async (): Promise<boolean> => {
         try {
-          const target = cursor === undefined ? url : `${url}${url.includes("?") ? "&" : "?"}after=${encodeURIComponent(cursor)}`;
+          const fromSince = cursor === undefined && since !== undefined;
+          const target = cursor !== undefined ? withParam(url, "after", cursor) : fromSince ? withParam(url, "since", since) : url;
           const response = await doFetch(target, { credentials: "include", headers: { accept: "application/json" } });
           if (!response.ok) return false;
           const page = (await response.json()) as InvalidationLogPage;
           if (stopped) return true;
-          const first = cursor === undefined;
+          const first = cursor === undefined && !fromSince;
           apply(page, first);
+          // What this page missed; the other tabs are further back or further on.
+          if (fromSince) return true;
           channel?.postMessage({
             type: "page",
             messages: page.messages,
@@ -607,11 +646,29 @@ export function pollingSource(url: string, options: PollingSourceOptions = {}): 
         }
       };
 
-      if (shared) {
-        // Whichever tab holds the lock polls; when it closes, the next one takes over.
-        locks!.request(name, { signal: controller.signal }, () => loop(false)).catch(() => {});
+      /** What changed since the page was rendered: each tab asks for itself, once. */
+      const catchUp = async () => {
+        let wait = intervalMs;
+        while (!stopped && !(await pollOnce())) {
+          wait = Math.min(wait * 2, maxIntervalMs);
+          await sleep(jitter(wait));
+        }
+      };
+
+      const start = () => {
+        if (stopped) return;
+        if (shared) {
+          // Whichever tab holds the lock polls; when it closes, the next one takes over.
+          locks!.request(name, { signal: controller.signal }, () => loop(false)).catch(() => {});
+        } else {
+          void loop(true);
+        }
+      };
+
+      if (since === undefined) {
+        start();
       } else {
-        void loop(true);
+        void catchUp().then(start);
       }
 
       return () => {
@@ -684,6 +741,14 @@ export type InvalidationSubscriptionOptions = {
   onInvalidate: (invalidations: InvalidateEntry[], message: InvalidationMessage) => void;
   /** Called when messages were missed for good (a long disconnect): refresh everything. */
   onReset?: () => void;
+  /**
+   * `await hub.position()`, read on the server before the data of the page:
+   * changes made after that and before the browser was connected are
+   * delivered too. For Server-Sent Events and polling. Pass the value the page
+   * was first rendered with: a refresh renders a new one, and connecting
+   * again for it is not needed.
+   */
+  since?: string;
   /** This browser's event store: messages of its own runs are skipped. */
   events?: MutationEventStore;
   /** Default: `new EventSource(url, { withCredentials: true })`. */
@@ -744,5 +809,6 @@ export function subscribeToInvalidations(options: InvalidationSubscriptionOption
       options.onInvalidate(message.invalidations, message);
     },
     () => options.onReset?.(),
+    options.since,
   );
 }

@@ -447,7 +447,7 @@ What the server does with a call that has a mutation id:
 - When the store fails:
   - **Down when the call comes in:** the call throws and the handler does not run.
   - **Fails after the handler ran:** the caller gets the handler's answer all the same, and the store error is logged. The change was made, and an error would make the client roll it back and retry.
-  - **The id while the handler runs:** it is claimed for `pendingTtlMs` (5 minutes), not `ttlMs`. If the server dies mid-call, or the result could not be stored, retries get `"mutation_in_progress"` until then, and the next one runs the handler again. Keep it longer than your slowest call.
+  - **The id while the handler runs:** it is claimed for `pendingTtlMs` (5 minutes), not `ttlMs`. If the server dies mid-call, or the result could not be stored, retries get `"mutation_in_progress"` until then, and the next one runs the handler again. Keep it longer than your slowest call. The [outbox](#offline-outbox) keeps sending until then; without it the run ends with that failure, and a new click is a new mutation.
 - A new run (a new click or submit) has a new id; only the attempts of one run share it. Pass `mutationId` to `runFlow` to choose it.
 - Calls without an id (a plain `action(input)`) run as before.
 - `createMemoryIdempotencyStore()` is for development, tests and a single server. With several instances, use the Redis store below, or implement `IdempotencyStore` (`claim`, `get`, `complete`, `release`) over a table; `claim` must be atomic. Check your own store with `idempotencyStoreConformance` from `@mutaflow/testkit`.
@@ -559,7 +559,7 @@ const { pending, flush } = useOutbox(outbox); // "3 changes not saved yet. Retry
 
 - With `store`, a queued run keeps its optimistic update on screen until the outbox sends it: the list shows the change made offline, under a "not saved yet" badge if you like (`store.pendingLayers(target)`). After a reload the outbox shows the updates of its entries again. The update goes away only when the server answers with a failure, or the entry is discarded or dropped. Runs must use the outbox's `store`; `keepOptimistic: false` rolls queued runs back instead.
 - With `useOptimisticFlow(flow, state, { outbox })`, or `useFlowForm` with `state` and `outbox`, a queued run keeps its update too: the hook shows the outbox entries of the flow over `state`, also after a reload. When an entry is sent, the revalidated `state` has the change; if the action does not revalidate it, pass [`refresh`](#other-frameworks-http).
-- Only errors without an answer are queued. An answer, such as `actionFailure(...)`, invalid input or a conflict, ends the run as before: sending it again would fail the same way.
+- Only errors without an answer are queued. An answer, such as `actionFailure(...)`, invalid input or a conflict, ends the run as before: sending it again would fail the same way. Two answers leave the change undecided, and the entry stays: `"mutation_in_progress"` (the first call still runs, or its server died), and `"rate_limited"` for an entry the outbox sends again, which then waits at least `retryAfterMs`.
 - One tab sends the entries at a time (a Web Lock), so two open tabs do not send the same change twice. A run that a tab is still waiting on is not sent by another tab either, until it fails without an answer, or for 30 s when that page is gone.
 - With an undo window, the entry is recorded when the window opens and sent after it: a change the user did not take back is saved even if the page was closed within the window.
 - An entry older than `maxAgeMs` (24 hours, the default `ttlMs` of `idempotency`) is dropped and reported to `onDrop`: the server may have forgotten its mutation id.
@@ -782,6 +782,8 @@ export const checkoutAction = createMutationAction(checkoutMutation,
 
 - When a step returns `actionFailure(...)` (card declined) or throws, the steps done before it are compensated in reverse order, and the saga returns the step's failure, or code `"saga_failed"` for a thrown error. Error messages stay on the server; see them in `onStep`.
 - The progress is saved after every step. A retry with the same mutation id skips the steps that are done and goes on from the one it stopped at; a retry of a saga that ended returns its result or failure.
+- The progress is saved after a step ran. A server that dies between the two makes the retry run that step again, so write steps, like compensations, to be safe to run twice: pass the mutation id to the payment provider as its idempotency key, or insert under it with `ON CONFLICT DO NOTHING`.
+- Only the steps that finished are compensated, not the one that failed. If a step can fail after it had an effect (a charge that timed out), check for that in the step and undo it there.
 - A compensation that throws stops the compensating; the progress is kept, and a retry compensates the rest. Write compensations that are safe to run twice.
 - Pass a `scope`, usually the user, as for `idempotency`. Mutation ids come from the client: without one, a call with another user's mutation id gets that user's result instead of running its own saga.
 - The third type argument lists the failure codes the steps return, as on the mutation (`defineMutation<Input, Result, "out_of_stock" | "card_declined">`); a thrown error is `"saga_failed"`.
@@ -816,6 +818,9 @@ export const runCheckout = createSagaRunner(checkout, { store: createPostgresSag
 - `claim` is one `INSERT ... ON CONFLICT DO UPDATE ... WHERE expired` on the primary key, so of two requests with the same mutation id only one runs the mutation. The rate limit is one atomic upsert per call.
 - Any client with `query(text, values)` works: `pg`, PGlite, Neon, Vercel Postgres. For postgres.js pass `(text, values) => sql.unsafe(text, values)`. The package does not depend on a client.
 - Table names default to `mutaflow_idempotency`, `mutaflow_sagas`, `mutaflow_rate_limits` and `mutaflow_invalidations` (realtime, below); pass `tables` to change them, with a schema if you like (`"app.idempotency"`). Expired rows are ignored; `prunePostgresStores(pool)` deletes them, e.g. from a cron job.
+- `ensurePostgresSchema` may run at every start, on several servers at once.
+- With `pg`, add `pool.on("error", (error) => console.warn(error))`: when the database closes an idle connection (a restart, a failover), Node ends the process if nobody listens.
+- [examples/postgres-app](https://github.com/javaquasar/mutaflow/tree/main/examples/postgres-app) is a shop on two servers and one database, with a purchase as a saga; its tests drop the connections and kill a server after the charge.
 - The stores pass `idempotencyStoreConformance` from `@mutaflow/testkit`, and CI checks them against Postgres 13 and 17.
 
 ## Realtime: Other Users' Changes
@@ -860,7 +865,28 @@ export function LiveRefresh() {
 }
 ```
 
-- `broadcast` is called once per mutation that succeeded and invalidated something: not for failures, and not again for a retry answered from the idempotency store. A broadcast that throws is logged; the answer does not change.
+- `broadcast` is called once per mutation that succeeded and invalidated something, and not again for a retry answered from the idempotency store. After a failure it is called with the tags of `invalidateOnFailure`, if the mutation has it: others may have seen the item a failed purchase took and put back. A broadcast that throws is logged; the answer does not change.
+- A page is connected a moment after the server rendered it. To get the changes made in between too, read `await hub.position()` before the data of the page, and pass it as `since`:
+
+  ```tsx
+  // page.tsx (server)
+  export default async function Page() {
+    const since = await hub.position(); // before the data
+    const todos = await getTodos();
+    return <><TodoList todos={todos} /><LiveRefresh since={since} /></>;
+  }
+
+  // LiveRefresh.tsx ("use client")
+  export function LiveRefresh({ since }: { since: string }) {
+    const router = useRouter();
+    const [from] = useState(since); // the first one: a refresh renders a new position
+    const refresh = () => router.refresh();
+    useEffect(() => subscribeToInvalidations({ url: "/api/invalidations", since: from, events, onInvalidate: refresh, onReset: refresh }), [router, from]);
+    return null;
+  }
+  ```
+
+  Works with Server-Sent Events and `pollingSource`. A server that does not know the position (another instance that has just started) answers with a reset, so pass `onReset`.
 - Each message carries `action`, `invalidations`, `mutationId` and `at`. `subscribeToInvalidations` skips messages whose mutation id is one of this browser's runs, and calls `onInvalidate(invalidations, message)` for the others, e.g. to refresh only when a tag on screen changed.
 - The stream starts with its position and sends an `id` with every message. A browser that reconnects sends `Last-Event-ID` and gets the messages it missed, also when it had received none before it dropped; when they are no longer kept (`replay`, default 100), it gets a `reset` event: refresh everything.
 - Several server instances: pass a transport that reaches all of them. `createRedisInvalidationTransport(client, subscribe)` from `mutaflow/redis` uses Redis pub/sub; give it a connection of its own for subscribing (see `RedisSubscribe` for ioredis and node-redis).
@@ -907,7 +933,7 @@ export const GET = (request: Request) => hub.pollResponse(request); // app/api/i
 subscribeToInvalidations({ source: pollingSource("/api/invalidations", { intervalMs: 5000 }), events, onInvalidate: () => router.refresh() });
 ```
 
-- `pollingSource` asks every `intervalMs`. One tab of the browser polls for all of them (Web Locks and `BroadcastChannel`; `tabs: false`, or without them, each tab polls and pauses while hidden), and when it closes another takes over. After failed polls (offline, 5xx) it waits longer each time, with jitter, up to `maxIntervalMs` (60 s). Its first answer only sets the cursor. `prunePostgresStores` deletes invalidations older than an hour; a browser away longer gets `onReset` (pass the same age as `maxAgeMs` to the log if you change it). `createMemoryInvalidationLog()` does the same in one process.
+- `pollingSource` asks every `intervalMs`. One tab of the browser polls for all of them (Web Locks and `BroadcastChannel`; `tabs: false`, or without them, each tab polls and pauses while hidden), and when it closes another takes over. After failed polls (offline, 5xx) it waits longer each time, with jitter, up to `maxIntervalMs` (60 s). Without `since`, its first answer only sets the cursor. `prunePostgresStores` deletes invalidations older than an hour; a browser away longer gets `onReset` (pass the same age as `maxAgeMs` to the log if you change it). `createMemoryInvalidationLog()` does the same in one process.
 - The Postgres log hands out messages in the order their transactions ended, and only once every earlier transaction has ended, so a message that commits late is not skipped. A transaction left open for long anywhere in the database holds messages back until it ends.
 - Hosted pub/sub: publish with `broadcast: (message) => pusher.trigger("invalidations", "invalidate", message)` (or Ably's `channel.publish`), and listen with `source: pusherSource(pusher.subscribe("invalidations"))` or `ablySource(ably.channels.get("invalidations"))`.
 - WebSockets: `hub.webSocket(socket)` on runtimes that accept them (Bun, Deno, Cloudflare, `ws`), with `source: webSocketSource(url)` in the browser. It reconnects, waiting from `reconnectMs` (1 s) up to `maxReconnectMs` (30 s) with jitter, and then calls `onReset`.
@@ -1196,7 +1222,7 @@ The packages are ESM with `sideEffects: false`, and each feature is its own modu
 | `useFlow`, `createResourceStore`, `useResource` | 7.5 kB |
 | `useOptimisticFlow` | 7.5 kB |
 | `defineMutation`, `createServerActionAdapter` (`mutaflow/next`) | 1.7 kB |
-| `createMutationOutbox`, IndexedDB storage | 7.7 kB |
+| `createMutationOutbox`, IndexedDB storage | 7.8 kB |
 | `createQueryCacheStore` (`mutaflow/query`) | 1.5 kB |
 | `MutaflowDevtools` overlay (`@mutaflow/devtools`) | 6.5 kB |
 | everything in `mutaflow` | 10.7 kB |
@@ -1354,6 +1380,7 @@ TanStack Query and SWR cache reads, and run a mutation as a request with callbac
 - consumer demo: [examples/published-next-app/README.md](https://github.com/javaquasar/mutaflow/blob/main/examples/published-next-app/README.md)
 - React Router: [examples/react-router-app](https://github.com/javaquasar/mutaflow/tree/main/examples/react-router-app)
 - TanStack Start: [examples/tanstack-start-app](https://github.com/javaquasar/mutaflow/tree/main/examples/tanstack-start-app)
+- Several servers and one Postgres: [examples/postgres-app](https://github.com/javaquasar/mutaflow/tree/main/examples/postgres-app)
 - concepts guide: [docs/CONCEPTS.md](https://github.com/javaquasar/mutaflow/blob/main/docs/CONCEPTS.md)
 - recipes: [file upload, infinite list, autosave, payment, react-hook-form and TanStack Form](https://github.com/javaquasar/mutaflow/tree/main/docs/recipes)
 - [upgrading from 0.8](https://github.com/javaquasar/mutaflow/blob/main/docs/migration/from-0.8.md): what replaces each name 1.0 removed
