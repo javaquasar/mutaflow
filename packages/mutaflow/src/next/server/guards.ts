@@ -21,7 +21,8 @@ export type AuditEntry = {
    * `success`; `replayed` (a retry answered with the stored result); `failure`
    * (an `ActionFailure`, see `code`); `error` (the handler threw). An error
    * that `handleError` answered with a failure is still `error`, with that
-   * failure's `code`.
+   * failure's `code`. `success` with the code `"invalid_output"`: the change was
+   * made, but its result did not match the mutation's `output` and was not sent.
    */
   outcome: "success" | "replayed" | "failure" | "error";
   code?: string;

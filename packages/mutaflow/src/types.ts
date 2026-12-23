@@ -629,7 +629,8 @@ export type UseOptimisticFlowOptions<TMeta extends FlowMeta = FlowMeta> = Omit<U
    * ```
    *
    * An error it throws is logged; the run has succeeded anyway. A failed run
-   * does not call it: use `onError` when a failure means the data is stale.
+   * does not call it, except with the code `"invalid_output"`, whose change was
+   * made: use `onError` when a failure means the data is stale.
    */
   refresh?: () => unknown;
 };

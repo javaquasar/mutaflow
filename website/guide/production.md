@@ -12,6 +12,7 @@ What to check before a mutation goes to real users. Each item links to the page 
 
 ## The server
 
+- [ ] **Only the fields the client needs.** `output` in `defineMutation`, when a handler returns a database row: [What the server sends back](/features/mutations#what-the-server-sends-back).
 - [ ] **Authorization** with `authorize` on the action, after validation: return `false` or your own `actionFailure`. See [Server Guards](/features/server-guards).
 - [ ] **Rate limits** on mutations that cost money or send messages: `rateLimit` with `createRedisRateLimiter`.
 - [ ] **An audit log** for mutations that matter to compliance: `audit: { write, input }`. Input is left out unless you pick fields.

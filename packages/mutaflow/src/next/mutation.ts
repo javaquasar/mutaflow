@@ -20,6 +20,15 @@ export type MutationDefinition<TInput, TResult> = FlowContract<TInput, TResult> 
    */
   input?: StandardSchemaLike<TInput>;
   /**
+   * What the server action may send back. `createMutationAction` answers with
+   * the schema's value instead of what the handler returned, so a database row
+   * does not carry fields the client should not see (zod objects drop fields
+   * they do not name). A result that does not match is not sent: the change was
+   * made, so its caches are refreshed and a retry does not repeat it, and the
+   * client gets a failure with code `"invalid_output"`.
+   */
+  output?: StandardSchemaLike<TResult>;
+  /**
    * Where the input carries the version of the record the user edited, for
    * optimistic locking. `createMutationAction` with `precondition` compares it
    * with the version on the server and answers a stale edit with a conflict
@@ -62,6 +71,7 @@ export type Mutation<TInput, TResult, TCode extends string = string> = {
   /** The `invalidate` / `consistency` contract, applied by the server action and reported by the flow. */
   readonly contract: FlowContract<TInput, TResult>;
   readonly input?: StandardSchemaLike<TInput>;
+  readonly output?: StandardSchemaLike<TResult>;
   readonly version?: MutationVersionField<TInput>;
   /**
    * The input with the server's current version from a conflict: run it to
@@ -123,7 +133,7 @@ export type Mutation<TInput, TResult, TCode extends string = string> = {
 export function defineMutation<TInput, TResult, TCode extends string = string>(
   definition: MutationDefinition<TInput, TResult>,
 ): Mutation<TInput, TResult, TCode> {
-  const { name, input: schema, invalidate, consistency, invalidateOnFailure, version } = definition;
+  const { name, input: schema, output, invalidate, consistency, invalidateOnFailure, version } = definition;
   const contract: FlowContract<TInput, TResult> = { invalidate, consistency, ...(invalidateOnFailure ? { invalidateOnFailure } : {}) };
   const parseWithSchema = schema ? formParser(schema) : undefined;
 
@@ -136,6 +146,7 @@ export function defineMutation<TInput, TResult, TCode extends string = string>(
     name,
     contract,
     input: schema,
+    ...(output ? { output } : {}),
     ...(version ? { version } : {}),
     parse,
 

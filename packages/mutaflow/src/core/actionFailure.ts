@@ -32,7 +32,8 @@ export type MutationConflict<TCurrent = unknown> = {
  * The codes mutaflow itself fails a call with: the server checks of
  * `createMutationAction` and `createMutationHandler` (`invalid_input`,
  * `forbidden`, `rate_limited`, `conflict`, `precondition_required`,
- * `idempotency_key_reused`, `mutation_in_progress`), the HTTP layer
+ * `idempotency_key_reused`, `mutation_in_progress`, and `invalid_output`: the
+ * change was made, but its result did not match `output`), the HTTP layer
  * (`invalid_request`, `method_not_allowed`), batches (`unknown_action`) and
  * sagas (`saga_failed`). `unauthorized` is the code to refuse a caller with,
  * e.g. from `ctx`; over HTTP it is a 401.
@@ -46,6 +47,7 @@ export type MutaflowFailureCode =
   | "precondition_required"
   | "idempotency_key_reused"
   | "mutation_in_progress"
+  | "invalid_output"
   | "invalid_request"
   | "method_not_allowed"
   | "unknown_action"
