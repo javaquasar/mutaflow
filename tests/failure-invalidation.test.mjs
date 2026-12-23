@@ -177,6 +177,44 @@ test("a call refused before the handler ran invalidates nothing", async () => {
   assert.deepEqual(cache.calls, ["update:stock"]);
 });
 
+test("a check that throws a FlowActionError instead of returning a failure is a refusal too", async () => {
+  const cache = cacheSpy();
+  const invalidateOnFailure = [tag("stock")];
+  const placeOrder = defineMutation({ name: "placeOrder", version: { read: (input) => input.version }, invalidateOnFailure });
+  let handled = 0;
+  const handler = async () => {
+    handled += 1;
+    throw new FlowActionError({ message: "declined" });
+  };
+  const authorize = async () => {
+    throw new FlowActionError({ code: "forbidden", message: "Not yours" });
+  };
+  const precondition = {
+    expected: (input) => input.version,
+    current: async () => {
+      throw new FlowActionError({ code: "gone", message: "No such order" });
+    },
+  };
+  const input = { id: "c1", version: 1 };
+
+  for (const [options, code] of [
+    [{ authorize }, "forbidden"],
+    [{ precondition }, "gone"],
+  ]) {
+    const fromMutation = await createMutationAction(placeOrder, handler, cache.bindings, options)(input);
+    assert.equal(fromMutation.code, code);
+    const fromContract = await withFlowContract({ invalidateOnFailure }, handler, cache.bindings, options)(input);
+    assert.equal(fromContract.code, code);
+  }
+
+  assert.equal(handled, 0);
+  assert.deepEqual(cache.calls, []);
+
+  // Thrown by the handler, it is a failure of the handler.
+  assert.equal((await createMutationAction(placeOrder, handler, cache.bindings)(input)).message, "declined");
+  assert.deepEqual(cache.calls, ["update:stock"]);
+});
+
 test("an error the handler throws is rethrown and invalidates nothing", async () => {
   const cache = cacheSpy();
   const action = withFlowContract(

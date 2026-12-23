@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.2.2
+
+One fix, and an easier start for new users. All four packages are released at 1.2.2, as they move together; only `mutaflow` changed.
+
+### Fixed
+
+- `invalidateOnFailure` is no longer applied when `authorize` or a `precondition` throws a `FlowActionError`. It was treated as a failure of the handler, which had not run; a check that returned its failure was already right. The answer to the client is the same as before.
+
+### Changed
+
+- The README on npm links the tutorial and the CodeSandbox example at the top.
+
 ## 1.2.1
 
 Corrects the documentation of 1.2.0 for TanStack Router and TanStack Start, found by building the first TanStack Start app with the library, `examples/tanstack-start-app`. No code changed. All four packages are released at 1.2.1, as they move together.

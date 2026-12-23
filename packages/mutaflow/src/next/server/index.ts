@@ -386,6 +386,31 @@ async function checkAuthorization<TInput, TCtx>(
   );
 }
 
+/**
+ * What comes before the handler: `authorize`, then the precondition. A
+ * failure to return, or undefined to go on. A `FlowActionError` thrown by a
+ * check is a refusal as well, not a failure of the handler.
+ */
+async function runChecks<TInput, TCtx>(
+  { authorize, precondition }: Pick<FlowContractActionOptions<TInput, TCtx>, "authorize" | "precondition">,
+  input: TInput,
+  context: ServerActionContext | undefined,
+  ctx: TCtx,
+): Promise<ActionFailure<TInput> | undefined> {
+  try {
+    return (
+      (authorize ? await checkAuthorization(authorize, input, context, ctx) : undefined) ??
+      (precondition ? await checkPrecondition(precondition, input, ctx) : undefined)
+    );
+  } catch (error) {
+    if (isFlowActionError(error)) {
+      return refuse(error.toFailure() as ActionFailure<TInput>);
+    }
+
+    throw error;
+  }
+}
+
 const DEFAULT_IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_IDEMPOTENCY_WAIT_MS = 10_000;
 const DEFAULT_IDEMPOTENCY_PENDING_TTL_MS = 5 * 60 * 1000;
@@ -540,9 +565,7 @@ export function withFlowContract<TInput, TResult, TCtx = undefined>(
         : (action as (input: TInput, context: ServerActionContext) => ReturnType<typeof action>)(input, context);
   // authorize, then precondition, then the action.
   const guarded = async (input: TInput, context: ServerActionContext | undefined, ctx: TCtx) =>
-    (authorize ? await checkAuthorization(authorize, input, context, ctx) : undefined) ??
-    (precondition ? await checkPrecondition(precondition, input, ctx) : undefined) ??
-    call(input, context, ctx);
+    (await runChecks({ authorize, precondition }, input, context, ctx)) ?? call(input, context, ctx);
 
   async function succeed(span: OtelSpanLike | undefined, input: TInput, result: TResult, fresh?: { mutationId: string | undefined }) {
     let summary: NextServerExecutionSummary;
@@ -919,6 +942,7 @@ export function createMutationAction<TInput, TResult, TCtx = undefined, TCode ex
   const schema = mutation.input;
   const { precondition, authorize, ...contractOptions } = options;
   const expected = precondition?.expected ?? mutation.version?.read;
+  const versioned = precondition && { ...precondition, ...(expected ? { expected } : {}) };
   // Without `ctx`, the context is passed only when the call has one.
   const callHandler = (input: TInput, context: ServerActionContext | undefined, ctx: TCtx) =>
     options.ctx
@@ -928,9 +952,7 @@ export function createMutationAction<TInput, TResult, TCtx = undefined, TCode ex
         : (handler as (input: TInput, context: ServerActionContext) => ReturnType<typeof handler>)(input, context);
   // On the validated input: authorize, then precondition, then the handler.
   const guardedHandler = async (input: TInput, context: ServerActionContext | undefined, ctx: TCtx) =>
-    (authorize ? await checkAuthorization(authorize, input, context, ctx) : undefined) ??
-    (precondition ? await checkPrecondition({ ...precondition, ...(expected ? { expected } : {}) }, input, ctx) : undefined) ??
-    callHandler(input, context, ctx);
+    (await runChecks({ authorize, precondition: versioned }, input, context, ctx)) ?? callHandler(input, context, ctx);
 
   async function validated(input: TInput, context: ServerActionContext | undefined, ctx: TCtx): Promise<TResult | ActionFailure<any>> {
     if (!schema) {
