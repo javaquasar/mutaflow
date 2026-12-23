@@ -1,22 +1,14 @@
 "use client";
 
-import { createFlow, optimistic } from "mutaflow";
-import { createServerActionAdapter } from "mutaflow/next";
+import { optimistic } from "mutaflow";
 
 import { createTodoAction } from "../app/actions";
 import type { ClientTodo } from "./client-store";
-import { createTodoContract, type CreateTodoInput } from "./todo-contract";
+import { createTodo, type CreateTodoInput } from "./todos.mutation";
 
-export const createTodoFlow = createFlow({
-  // A stable name for events and devtools. Function names can be minified in
-  // production builds.
-  name: "createTodoAction",
-  action: createServerActionAdapter(createTodoAction),
-  // The server action applies this contract; the flow reports the same
-  // invalidations in its events.
-  ...createTodoContract,
+export const createTodoFlow = createTodo.client(createTodoAction, {
   // Used as the useOptimistic reducer. No rollback or reconcile is needed:
-  // React drops the optimistic item when the run ends, and the revalidated
+  // React drops the optimistic item when the run ends, and the refreshed
   // server data already contains the real todo.
   optimistic: optimistic.insert<CreateTodoInput, ClientTodo>({
     position: "start",
@@ -26,5 +18,4 @@ export const createTodoFlow = createFlow({
       pending: true,
     }),
   }),
-  meta: { demo: "published-next-app" },
 });

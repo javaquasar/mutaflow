@@ -1,81 +1,58 @@
-# Published Next App Example
+# Mutaflow Next.js Example
 
-This example consumes the published npm packages instead of the local workspace packages.
+A todo list in Next.js 16 with an optimistic insert, a rollback when the server refuses, form errors from the client and the server, and the devtools panel. The data lives in memory, so it needs no database or account.
 
-[![Open in CodeSandbox](https://codesandbox.io/static/img/play-codesandbox.svg)](https://codesandbox.io/p/devbox/github/javaquasar/mutaflow/tree/main/examples/published-next-app)
+## Start From It
 
-On CodeSandbox it runs in a Devbox, a Linux VM: `.codesandbox/tasks.json` installs from npm and starts `npm run dev`, and the preview opens on port 3000. No account is needed to open it. The Next.js issue badge there may show that `csb-sw.js` could not be registered: that is CodeSandbox's own service worker, not the app.
-
-## What It Shows
-
-- `mutaflow` and `@mutaflow/devtools` 1.2.0 installed from npm
-- a real Next.js 16 App Router page and Server Action, with `updateTag` for read-your-own-writes
-- `useFlowForm` on a plain `<form action>`, with field errors from the client and the server
-- optimistic insert through React `useOptimistic` over Server Component data
-- a flow contract shared by the server action (`withFlowContract`) and the client flow
-- expected failures returned with `actionFailure`, so their messages survive production builds
-- a visual devtools panel for understanding the mutation lifecycle
-
-## Best Entry Point
-
-If you want to understand the architecture before running the app, read:
-
-- [docs/CONCEPTS.md](../../docs/CONCEPTS.md)
-
-That document explains:
-
-- what a flow is
-- how optimistic updates work
-- when rollback happens
-- how reconcile differs from invalidation
-- how `mutaflow/next/server` connects to Next cache APIs
-- how devtools and testkit observe the same runtime
-
-## Install
-
-From the root of a clone of the repository:
-
-```powershell
-cd examples/published-next-app
-npm install
-```
-
-## Run
-
-```powershell
+```bash
+npx create-next-app@latest my-app -e https://github.com/javaquasar/mutaflow/tree/main/examples/published-next-app
+cd my-app
 npm run dev
 ```
 
-Then open:
+Then open [http://localhost:3000](http://localhost:3000).
 
-- [http://localhost:3000](http://localhost:3000)
+Or try it without installing anything:
 
-## Demo Scenarios
+[![Open in CodeSandbox](https://codesandbox.io/static/img/play-codesandbox.svg)](https://codesandbox.io/p/devbox/github/javaquasar/mutaflow/tree/main/examples/published-next-app)
 
-Try these from the page:
+## What to Try
 
-- `Fast success`: the optimistic item appears, then the revalidated server list replaces it.
+- `Fast success`: the optimistic item appears, then the refreshed server list replaces it.
 - `Slow success`: the optimistic item stays visible long enough to inspect the devtools timeline.
 - `Server error`: the action returns `actionFailure`, the optimistic item rolls back and the message is shown under the form.
-- An empty title is rejected on the client; a title that already exists is rejected by the server as a field error.
+- An empty title is rejected in the browser; a title that already exists is rejected by the server as a field error.
 
-## Before a Release Is Published
+## Where to Look
+
+| File | What it holds |
+|---|---|
+| `lib/todos.mutation.ts` | the mutation, defined once: name, input schema, and what to refresh after a success |
+| `app/actions.ts` | the server action, built from that definition with `createMutationAction` |
+| `lib/flows.ts` | the client flow: the same definition plus the optimistic update |
+| `lib/data.ts` | the data, in memory, read under the tag the mutation refreshes |
+| `app/_components/TodoShowcase.tsx` | the form and the list, on `useFlowForm` |
+| `app/_components/DevtoolsPane.tsx` | the devtools panel |
+
+## Make It Yours
+
+1. Replace the list in `lib/data.ts` with your database.
+2. Remove `mode` from the input, the action and the form: it only lets the demo choose how the server answers.
+3. Keep `app/_components/DevtoolsPane.tsx` for development, or delete it with `@mutaflow/devtools`.
+4. Delete `.codesandbox/` and `allowedDevOrigins` in `next.config.mjs` unless you use CodeSandbox. The check for the repository root there is for this example inside Mutaflow's repository.
+
+Next: the [tutorial](https://javaquasar.github.io/mutaflow/guide/tutorial) builds a smaller version of this app step by step, [Concepts](https://javaquasar.github.io/mutaflow/guide/concepts) explains what a run does, and the [production checklist](https://javaquasar.github.io/mutaflow/guide/production) covers authorization, retries and the rest.
+
+## For Mutaflow's Maintainers
+
+This example installs `mutaflow` and `@mutaflow/devtools` from npm, not from the workspace, and CI builds it that way: it checks the install path users get. [examples/next-app](https://github.com/javaquasar/mutaflow/tree/main/examples/next-app) is the one for developing the repository.
 
 To try unpublished packages, build and pack them from the repository root, then install the tarballs here. Use the versions in `packages/*/package.json`:
 
 ```powershell
 npm run build
 npm pack --workspace mutaflow --workspace @mutaflow/devtools --pack-destination $env:TEMP
-npm install --no-save "$env:TEMP\mutaflow-1.2.0.tgz" "$env:TEMP\mutaflow-devtools-1.2.0.tgz"
+npm install --no-save "$env:TEMP\mutaflow-1.2.2.tgz" "$env:TEMP\mutaflow-devtools-1.2.2.tgz"
 ```
 
-## Why This Example Exists
-
-The workspace example in [examples/next-app](../next-app/README.md) is useful for developing the repo itself.
-
-This example proves the public install story:
-
-- install from npm
-- build in a consumer app
-- run in the browser
-- inspect real flows with published packages
+On CodeSandbox it runs in a Devbox, a Linux VM: `.codesandbox/tasks.json` installs from npm and starts `npm run dev`, and the preview opens on port 3000. The Next.js issue badge there may show that `csb-sw.js` could not be registered: that is CodeSandbox's own service worker, not the app.

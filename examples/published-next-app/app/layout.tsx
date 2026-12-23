@@ -3,8 +3,8 @@ import "./globals.css";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Mutaflow Published Next App Example",
-  description: "A visual demo app that consumes the published Mutaflow packages from npm.",
+  title: "Mutaflow Next.js Example",
+  description: "A todo list with optimistic updates, rollback and devtools.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

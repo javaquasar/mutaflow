@@ -25,7 +25,7 @@ export function DevtoolsPane() {
         </p>
       </div>
 
-      <MutationDevtoolsPanel store={events} initialFlowName="createTodoAction" />
+      <MutationDevtoolsPanel store={events} initialFlowName="createTodo" />
     </section>
   );
 }
