@@ -1,5 +1,7 @@
 # Mutaflow Next.js Example
 
+> **On CodeSandbox:** open **Preview: 3000**. The other one it offers, 2222, is a port of CodeSandbox itself and answers "502 Bad Gateway".
+
 A todo list in Next.js 16 with an optimistic insert, a rollback when the server refuses, form errors from the client and the server, and the devtools panel. The data lives in memory, so it needs no database or account.
 
 ## Start From It
@@ -55,4 +57,4 @@ npm pack --workspace mutaflow --workspace @mutaflow/devtools --pack-destination 
 npm install --no-save "$env:TEMP\mutaflow-1.2.2.tgz" "$env:TEMP\mutaflow-devtools-1.2.2.tgz"
 ```
 
-On CodeSandbox it runs in a Devbox, a Linux VM: `.codesandbox/tasks.json` installs from npm and starts `npm run dev`, and the preview opens on port 3000. The Next.js issue badge there may show that `csb-sw.js` could not be registered: that is CodeSandbox's own service worker, not the app.
+On CodeSandbox it runs in a Devbox, a Linux VM: `.codesandbox/tasks.json` installs from npm and starts `npm run dev`, and the app is on port 3000. The Next.js issue badge there may show that `csb-sw.js` could not be registered: that is CodeSandbox's own service worker, not the app.

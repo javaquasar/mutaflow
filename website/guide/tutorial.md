@@ -6,7 +6,7 @@ You will build a todo list in Next.js. A new todo appears the moment you press A
 
 ## 0. See the result first
 
-Open [the published example on CodeSandbox](https://codesandbox.io/p/devbox/github/javaquasar/mutaflow/tree/main/examples/published-next-app). It runs in your browser, with nothing to install and no account. It is the same kind of app as this tutorial builds, a todo list with an optimistic insert, plus a scenario switch and the devtools panel. Pick "Server error" and add a todo: it appears, then rolls back, and the message comes from the server.
+Open [the published example on CodeSandbox](https://codesandbox.io/p/devbox/github/javaquasar/mutaflow/tree/main/examples/published-next-app). It runs in your browser, with nothing to install and no account; if CodeSandbox offers two previews, open **Preview: 3000**. It is the same kind of app as this tutorial builds, a todo list with an optimistic insert, plus a scenario switch and the devtools panel. Pick "Server error" and add a todo: it appears, then rolls back, and the message comes from the server.
 
 To have that app on your machine instead, ready to change:
 
