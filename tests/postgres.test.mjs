@@ -296,7 +296,6 @@ if (POSTGRES_URL) {
     const opened = [];
     const connect = async () => {
       const client = new pg.Client({ connectionString: POSTGRES_URL });
-      client.on("error", () => {}); // the transport listens too; keep Node from throwing
       await client.connect();
       opened.push(client);
       return client;
@@ -315,12 +314,13 @@ if (POSTGRES_URL) {
       );
       for (let i = 0; i < 100 && opened.length === 0; i += 1) await sleep(10);
       await sleep(100);
+      assert.equal(resets, 1, "when it began to listen");
 
       // What a failover or an idle timeout does to the connection.
       await pool.query("SELECT pg_terminate_backend($1)", [opened[0].processID]);
-      for (let i = 0; i < 200 && (opened.length < 2 || resets < 2); i += 1) await sleep(10);
+      for (let i = 0; i < 200 && (opened.length < 2 || resets < 3); i += 1) await sleep(10);
       assert.equal(opened.length, 2);
-      assert.equal(resets, 2, "when it dropped, and when it was back");
+      assert.equal(resets, 3, "when it dropped, and when it was back");
 
       await sleep(50);
       await hub.publish({ action: "renameTodo", invalidations: [{ kind: "tag", value: "todos" }] });
@@ -358,6 +358,60 @@ if (POSTGRES_URL) {
     } finally {
       await listener.end();
       await pool.end();
+    }
+  });
+}
+
+test("a LISTEN connection that reports two errors is replaced once, and does not end the process", async () => {
+  const { EventEmitter } = await import("node:events");
+  const { createPostgresInvalidationTransport } = await import("../packages/mutaflow/dist/postgres.js");
+  const opened = [];
+  const connect = async () => {
+    const client = Object.assign(new EventEmitter(), { ended: 0, query: async () => {}, end: async () => void (client.ended += 1) });
+    opened.push(client);
+    return client;
+  };
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    const transport = createPostgresInvalidationTransport({ query: async () => ({ rows: [] }) }, connect, { reconnectMs: 5 });
+    const stop = transport.subscribe(() => {});
+    await sleep(20);
+    // As pg does: the server's message, then the socket's error. An "error"
+    // event without a listener would throw here.
+    opened[0].emit("error", new Error("terminating connection due to administrator command"));
+    opened[0].emit("error", new Error("read ECONNRESET"));
+    opened[0].emit("end");
+    await sleep(50);
+    assert.equal(opened.length, 2);
+    assert.equal(opened[0].ended, 1);
+
+    stop();
+    await sleep(5);
+    opened[1].emit("error", new Error("read ECONNRESET"));
+    assert.equal(opened[1].ended, 1);
+  } finally {
+    console.warn = warn;
+  }
+});
+
+if (POSTGRES_URL) {
+  test("on a real server, several servers may create the tables at the same moment", async () => {
+    const { default: pg } = await import("pg");
+    const pools = Array.from({ length: 6 }, () => new pg.Pool({ connectionString: POSTGRES_URL, max: 1 }));
+    try {
+      for (let round = 0; round < 5; round += 1) {
+        const name = `it_race_${run}_${round}`;
+        const tables = { idempotency: `${name}_a`, sagas: `${name}_b`, rateLimits: `${name}_c`, invalidations: `${name}_d` };
+        const starts = await Promise.allSettled(pools.map((pool) => ensurePostgresSchema(pool, tables)));
+        await pools[0].query(`DROP TABLE IF EXISTS ${Object.values(tables).join(", ")}`);
+        assert.deepEqual(
+          starts.filter((start) => start.status === "rejected").map((start) => start.reason.message),
+          [],
+        );
+      }
+    } finally {
+      await Promise.all(pools.map((pool) => pool.end()));
     }
   });
 }

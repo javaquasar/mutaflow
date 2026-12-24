@@ -508,6 +508,8 @@ export type FlowRunInternalOptions<TMeta extends FlowMeta = FlowMeta> = FlowRunO
   applyOptimistic?: (input: unknown) => void;
   /** Replaces `undo.delayMs` of the flow for this run; the outbox sends queued runs with `0`. */
   undoDelayMs?: number;
+  /** The outbox sends a run it kept: a rate limit does not end it. */
+  resent?: boolean;
 };
 
 export type FlowRunStatus = "success" | "error" | "cancelled";

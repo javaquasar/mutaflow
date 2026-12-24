@@ -1,3 +1,4 @@
+import { isFlowActionError } from "./core/actionFailure.js";
 import { acquireLock, defaultLockManager } from "./core/locks.js";
 import { getFlowName, runFlow } from "./core/runFlow.js";
 import { defaultIdRegistry, idRegistryInternals, type IdRegistry } from "./core/tempIds.js";
@@ -354,6 +355,7 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
           outbox: journal,
           ids,
           undoDelayMs: 0,
+          resent: true,
           meta: { outbox: true },
         };
         runs.push(
@@ -410,7 +412,9 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
       if (entry) {
         const attempts = entry.attempts + 1;
         const { runningUntil: _running, ...waiting } = entry;
-        await storage.put({ ...waiting, attempts, nextAttemptAt: now() + retryDelayMs(attempts), lastError: errorMessage(error) });
+        // A rate limit says when to come back.
+        const delayMs = Math.max(retryDelayMs(attempts), (isFlowActionError(error) && error.retryAfterMs) || 0);
+        await storage.put({ ...waiting, attempts, nextAttemptAt: now() + delayMs, lastError: errorMessage(error) });
         const target = keepOptimistic ? layerTarget(entry.flowName) : undefined;
 
         if (target) {

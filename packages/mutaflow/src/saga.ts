@@ -5,7 +5,7 @@ import { actionFailure, isActionFailure, isFlowActionError, type ActionFailure, 
  * stock, charge the card, confirm the order. Each step has a compensation;
  * when a step fails, the steps done so far are compensated in reverse order.
  * With a mutation id and a store, the progress is kept: a retry of the same
- * mutation goes on from the step it stopped at, and never charges twice.
+ * mutation goes on from the step it stopped at.
  */
 
 export type SagaStepContext<TInput> = {
@@ -17,7 +17,12 @@ export type SagaStepContext<TInput> = {
 
 export type SagaStep<TInput> = {
   name: string;
-  /** Does the step. Return `actionFailure(...)` for an expected failure (card declined). */
+  /**
+   * Does the step. Return `actionFailure(...)` for an expected failure (card declined).
+   * Must be safe to call twice: progress is saved after it, so a server that
+   * dies in between makes a retry run it again. Use the `mutationId` as the
+   * idempotency key of what it calls.
+   */
   run: (context: SagaStepContext<TInput>) => Promise<unknown>;
   /** Undoes the step after a later step failed. Gets the step's result. Must be safe to call twice. */
   compensate?: (context: SagaStepContext<TInput> & { result: unknown }) => Promise<void>;
@@ -46,6 +51,11 @@ export type SagaStepState = "pending" | "done" | "compensated";
 export type SagaState = {
   status: "running" | "done" | "failed";
   results: Record<string, unknown>;
+  /**
+   * The steps that are done. A step that returns nothing is not in `results`
+   * once the state went through JSON. Missing in states saved before 1.3.1.
+   */
+  done?: string[];
   compensated: string[];
   /** The failure the saga ended with, for a retry after it failed. */
   failure?: ActionFailure<any>;
@@ -135,6 +145,11 @@ export function createMemorySagaStore(): SagaStore & { size(): number } {
   };
 }
 
+/** Whether a step is done: also one that returned nothing. */
+function isDone(state: SagaState, step: string): boolean {
+  return step in state.results || state.done?.includes(step) === true;
+}
+
 function failureOf(error: unknown, step: string): ActionFailure<any> {
   if (isActionFailure(error)) {
     return error;
@@ -199,7 +214,7 @@ export function createSagaRunner<TInput, TResult, TCode extends string = string>
   } as SagaRunner<TInput, TResult, TCode>;
 
   async function compensate(input: TInput, state: SagaState, mutationId: string | undefined, save: (state: SagaState) => Promise<void>) {
-    const done = saga.steps.filter((step) => step.name in state.results).reverse();
+    const done = saga.steps.filter((step) => isDone(state, step.name)).reverse();
 
     for (const step of done) {
       if (state.compensated.includes(step.name)) {
@@ -233,7 +248,7 @@ export function createSagaRunner<TInput, TResult, TCode extends string = string>
     }
 
     for (const step of saga.steps) {
-      if (step.name in state.results) {
+      if (isDone(state, step.name)) {
         options.onStep?.({ saga: saga.name, step: step.name, phase: "skipped", ...(mutationId ? { mutationId } : {}) });
         continue;
       }
@@ -261,6 +276,7 @@ export function createSagaRunner<TInput, TResult, TCode extends string = string>
       }
 
       state.results[step.name] = outcome;
+      state.done = [...(state.done ?? []), step.name];
       await save(state);
       options.onStep?.({ saga: saga.name, step: step.name, phase: "done", ...(mutationId ? { mutationId } : {}) });
     }
@@ -280,7 +296,7 @@ export function createSagaRunner<TInput, TResult, TCode extends string = string>
       status: state?.status ?? "unknown",
       steps: saga.steps.map((step) => ({
         name: step.name,
-        state: state?.compensated.includes(step.name) ? "compensated" : state && step.name in state.results ? "done" : "pending",
+        state: state?.compensated.includes(step.name) ? "compensated" : state && isDone(state, step.name) ? "done" : "pending",
       })),
     };
   };

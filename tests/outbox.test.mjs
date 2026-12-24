@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 
 import { IDBFactory } from "fake-indexeddb";
 
-import { createFlow, createMutationEventStore, runFlow } from "../packages/mutaflow/dist/index.js";
+import { actionFailure, createFlow, createMutationEventStore, runFlow } from "../packages/mutaflow/dist/index.js";
 import { createMemoryIdempotencyStore, withFlowContract } from "../packages/mutaflow/dist/next/server.js";
 import {
   createIndexedDbOutboxStorage,
@@ -475,4 +475,49 @@ test("start() flushes at once and when the browser comes back online", async () 
     globalThis.addEventListener = previous.add;
     globalThis.removeEventListener = previous.remove;
   }
+});
+
+test("a change whose first call is still running, or died with its server, stays queued until it is decided", async () => {
+  const clock = createClock();
+  const answers = [
+    () => {
+      throw new TypeError("Failed to fetch");
+    },
+    () => actionFailure({ code: "mutation_in_progress" }),
+    () => actionFailure({ code: "rate_limited", retryAfterMs: 60_000 }),
+    () => ({ id: 1 }),
+  ];
+  const ids = [];
+  const flow = createFlow({
+    name: "buy",
+    action: async (_input, context) => {
+      ids.push(context.mutationId);
+      return answers.shift()();
+    },
+  });
+  const storage = createMemoryOutboxStorage();
+  const outbox = createMutationOutbox({ storage, flows: [flow], now: clock.now });
+
+  assert.equal((await runFlow(flow, {}, { outbox })).queued, true);
+  clock.advance(1_000);
+  assert.equal((await outbox.flush()).deferred, 1);
+  clock.advance(2_000);
+  assert.equal((await outbox.flush()).deferred, 1);
+  clock.advance(59_000);
+  assert.equal((await outbox.flush()).waiting, 1, "the rate limit says when to come back");
+  clock.advance(1_000);
+  assert.equal((await outbox.flush()).settled, 1);
+
+  assert.equal(storage.size(), 0);
+  assert.equal(new Set(ids).size, 1);
+  assert.equal(ids.length, 4);
+});
+
+test("a rate limit on a run of the user's own is an answer", async () => {
+  const flow = createFlow({ name: "buy", action: async () => actionFailure({ code: "rate_limited", retryAfterMs: 1_000 }) });
+  const storage = createMemoryOutboxStorage();
+  const run = await runFlow(flow, {}, { outbox: createMutationOutbox({ storage, flows: [flow] }) });
+
+  assert.equal(run.queued, undefined);
+  assert.equal(storage.size(), 0);
 });

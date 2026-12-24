@@ -106,13 +106,22 @@ export function postgresSchema(tables: PostgresTables = {}): string[] {
   ];
 }
 
-/** Creates the tables if they do not exist. Safe to run at every start. */
+/** The advisory lock servers take while they create the tables: any number no one else uses. */
+const SCHEMA_LOCK = 7_120_613_020;
+
+/**
+ * Creates the tables if they do not exist. Safe to run at every start, also
+ * of several servers at once: `CREATE TABLE IF NOT EXISTS` alone fails when
+ * two sessions run it at the same moment, so they take turns.
+ */
 export async function ensurePostgresSchema(client: PostgresClientLike, tables: PostgresTables = {}): Promise<void> {
   const query = toQuery(client);
 
-  for (const statement of postgresSchema(tables)) {
-    await query(statement);
-  }
+  // One statement, so that the lock and the work are on one connection of a pool.
+  await query(`DO $mutaflow$ BEGIN
+  PERFORM pg_advisory_xact_lock(${SCHEMA_LOCK});
+  ${postgresSchema(tables).join(";\n  ")};
+END $mutaflow$`);
 }
 
 export type PrunePostgresOptions = {
@@ -424,6 +433,13 @@ export type PostgresInvalidationTransportOptions = {
   reconnectMs?: number;
 };
 
+/**
+ * `pg` may emit "error" more than once for one lost connection (the server's
+ * message, then the socket's), and Node ends the process on an "error" event
+ * nobody listens to.
+ */
+const ignoreError = () => {};
+
 const CHANNEL = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /** NOTIFY payloads must be shorter than 8000 bytes; leave room for the encoding. */
@@ -530,7 +546,7 @@ export function createPostgresInvalidationTransport(
       let timer: ReturnType<typeof setTimeout> | undefined;
       let delay = firstDelay;
 
-      const attach = async (connection: PostgresListenClient, isRetry: boolean) => {
+      const attach = async (connection: PostgresListenClient) => {
         let dropped = false;
         const onNotification = (notification: Notification) => {
           if (notification.channel === channel) onPayload(notification.payload);
@@ -538,10 +554,12 @@ export function createPostgresInvalidationTransport(
         const onDrop = (error?: unknown) => {
           if (dropped || stopped) return;
           dropped = true;
-          current?.detach();
+          connection.on("error", ignoreError);
+          detach();
           current = undefined;
           onGap?.();
           if (reconnects) {
+            void Promise.resolve(connection.end?.()).catch(ignoreError);
             console.warn("[mutaflow] LISTEN connection lost; opening a new one", error ?? "");
             schedule();
           } else {
@@ -563,23 +581,31 @@ export function createPostgresInvalidationTransport(
         current = { client: connection, detach };
         await connection.query(`LISTEN "${channel}"`);
         delay = firstDelay;
-        // Messages sent while it was down are lost.
-        if (isRetry && !stopped) onGap?.();
+        // Messages sent while it was down, or before the first LISTEN, are lost.
+        if (!stopped) onGap?.();
       };
 
-      const open = async (isRetry: boolean) => {
+      const open = async () => {
         if (stopped) return;
+        let opened: PostgresListenClient | undefined;
         try {
           const connection = await (listener as () => Promise<PostgresListenClient>)();
           if (stopped) {
             await connection.end?.();
             return;
           }
-          await attach(connection, isRetry);
+          opened = connection;
+          await attach(connection);
         } catch (error) {
+          // Dropped during LISTEN: onDrop has seen to it already.
+          if (opened && current?.client !== opened) return;
           console.warn("[mutaflow] LISTEN connection failed; trying again", error);
-          current?.detach();
-          current = undefined;
+          if (current) {
+            current.client.on("error", ignoreError);
+            current.detach();
+            void Promise.resolve(current.client.end?.()).catch(ignoreError);
+            current = undefined;
+          }
           schedule();
         }
       };
@@ -587,13 +613,13 @@ export function createPostgresInvalidationTransport(
       const schedule = () => {
         if (stopped) return;
         clearTimeout(timer);
-        timer = setTimeout(() => void open(true), delay);
+        timer = setTimeout(() => void open(), delay);
         delay = Math.min(delay * 2, 30_000);
       };
 
       const ready = reconnects
-        ? open(false)
-        : attach(listener as PostgresListenClient, false).catch((error: unknown) => console.error("[mutaflow] LISTEN failed", error));
+        ? open()
+        : attach(listener as PostgresListenClient).catch((error: unknown) => console.error("[mutaflow] LISTEN failed", error));
 
       return () => {
         stopped = true;
@@ -603,6 +629,7 @@ export function createPostgresInvalidationTransport(
             const held = current;
             current = undefined;
             if (!held) return;
+            if (reconnects) held.client.on("error", ignoreError);
             held.detach();
             if (reconnects) {
               await held.client.end?.();

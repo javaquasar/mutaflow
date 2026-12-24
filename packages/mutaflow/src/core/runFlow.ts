@@ -177,6 +177,16 @@ function rateLimitDelay(
   return waitsSoFar < maxWaits && error.retryAfterMs <= maxWaitMs ? Math.max(0, error.retryAfterMs) : undefined;
 }
 
+/**
+ * Whether the outbox keeps a run that ended with `error`. No answer from the
+ * server (offline, a timeout): yes. An answer ends the run, except those that
+ * leave the change undecided: an earlier call with this mutation id has not
+ * finished (or its server died), or a change queued before was rate limited.
+ */
+function isUndecided(error: unknown, resent: boolean): boolean {
+  return !isFlowActionError(error) || error.code === "mutation_in_progress" || (resent && error.code === "rate_limited");
+}
+
 /** Resolves after `ms`, or as soon as the run is cancelled. */
 function delayUnlessAborted(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -759,7 +769,7 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
             // No answer from the server (offline, a timeout): the outbox keeps
             // the run and sends it again later with the same mutation id.
             // An answer (a failure) or a cancellation ends it for good.
-            const queued = Boolean(outbox) && !cancelled && !isFlowActionError(error);
+            const queued = Boolean(outbox) && !cancelled && isUndecided(error, options.resent === true);
             await journal(() => (queued ? outbox?.defer(mutationId, error) : outbox?.finish(mutationId)));
 
             if (createdTempId && queued) {

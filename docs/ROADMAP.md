@@ -21,5 +21,6 @@ Where Mutaflow goes next. 1.0 is out, and everything planned up to it has shippe
 | 1.1 | `mutationId` in the run result, `invalidateOnFailure` |
 | 1.2 | `refresh`, for frameworks whose page data comes from loaders; example apps for React Router and TanStack Start |
 | 1.3 | `output`, the schema of what a server action may send back; a new app in one command |
+| 1.4 | fixes for `mutaflow/postgres`, `mutaflow/saga` and the outbox from an app on several servers; `hub.position()` and `since` in realtime |
 
 The [changelog](../CHANGELOG.md) has the details of each release.

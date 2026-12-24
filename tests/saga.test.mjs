@@ -283,3 +283,47 @@ test("the Redis saga store keeps progress with a TTL", async () => {
   );
   assert.equal((await checkout.status("m-1")).status, "done");
 });
+
+test("a step that returns nothing is done: not run again on a retry, and undone after a failure", async () => {
+  // A store that writes JSON, as Redis and Postgres do: `undefined` is lost in it.
+  const saved = new Map();
+  const store = {
+    get: (key) => (saved.has(key) ? JSON.parse(saved.get(key)) : undefined),
+    set: (key, state) => void saved.set(key, JSON.stringify(state)),
+  };
+  const log = [];
+  let refundFails = true;
+  const run = createSagaRunner(
+    defineSaga({
+      name: "void",
+      steps: [
+        { name: "reserve", run: async () => void log.push("reserve"), compensate: async () => void log.push("release") },
+        {
+          name: "charge",
+          run: async () => void log.push("charge"),
+          compensate: async () => {
+            if (refundFails) throw new Error("payments are down");
+            log.push("refund");
+          },
+        },
+        {
+          name: "confirm",
+          run: async () => {
+            throw new Error("orders are down");
+          },
+        },
+      ],
+    }),
+    { store },
+  );
+
+  await assert.rejects(run({}, { mutationId: "m1" }), /payments are down/);
+  assert.deepEqual(
+    (await run.status("m1")).steps.map((step) => step.state),
+    ["done", "done", "pending"],
+  );
+
+  refundFails = false;
+  assert.equal((await run({}, { mutationId: "m1" })).code, "saga_failed");
+  assert.deepEqual(log, ["reserve", "charge", "refund", "release"]);
+});
