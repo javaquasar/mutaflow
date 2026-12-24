@@ -1104,6 +1104,10 @@ type MutationOutboxOptions = {
     retryDelayMs?: (attempts: number) => number;
     maxAgeMs?: number;
     onDrop?: (entry: OutboxEntry, reason: "expired") => void;
+    owner?: () => string | null | undefined;
+    version?: number;
+    upgrade?: (entry: OutboxEntry) => unknown;
+    onFailure?: (entry: OutboxEntry, error: unknown) => void;
     ids?: IdRegistry;
     now?: () => number;
 };
@@ -1112,6 +1116,8 @@ type OutboxEntry = FlowJournalEntry & {
     nextAttemptAt: number;
     lastError?: string;
     runningUntil?: number;
+    owner?: string;
+    version?: number;
 };
 type OutboxFlushResult = {
     settled: number;
@@ -1119,6 +1125,7 @@ type OutboxFlushResult = {
     waiting: number;
     unknown: number;
     dropped: number;
+    otherOwners: number;
     skipped: boolean;
 };
 type OutboxStartOptions = {
@@ -1445,6 +1452,8 @@ type OutboxEntry = FlowJournalEntry & {
     nextAttemptAt: number;
     lastError?: string;
     runningUntil?: number;
+    owner?: string;
+    version?: number;
 };
 type OutboxStorage = {
     list(): OutboxEntry[] | Promise<OutboxEntry[]>;

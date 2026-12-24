@@ -29,6 +29,10 @@ export type OutboxEntry = FlowJournalEntry & {
    * Past it, the page is taken to be gone (closed during the request).
    */
   runningUntil?: number;
+  /** Whose change it is: what `owner` of the outbox returned when the run started. */
+  owner?: string;
+  /** The `version` of the outbox that recorded the input. */
+  version?: number;
 };
 
 /** Where the outbox keeps its entries. Each method may be sync or async. */
@@ -82,6 +86,37 @@ export type MutationOutboxOptions = {
   maxAgeMs?: number;
   /** Called for an entry that is dropped because it is older than `maxAgeMs`. */
   onDrop?: (entry: OutboxEntry, reason: "expired") => void;
+  /**
+   * Who is signed in, e.g. the user id; `undefined` when nobody is. Pass it
+   * when people sign in: a change is then sent and shown only while the user
+   * who made it is signed in, and waits otherwise. Without it, a change one
+   * user queued is sent as whoever is signed in when the connection is back.
+   *
+   * Called at each read and flush, so return the current value, from
+   * something all tabs share (a cookie, `localStorage`). Call `refresh()`
+   * after a sign-in or sign-out without a page load.
+   */
+  owner?: () => string | null | undefined;
+  /**
+   * The version of the inputs, a whole number: raise it when an input schema
+   * changes so that a queued input may no longer be valid, and pass
+   * `upgrade`. An entry of a newer version (a tab that still runs the old
+   * code) waits for a page that knows it.
+   */
+  version?: number;
+  /**
+   * Returns the input of an entry recorded with a lower `version` (or none)
+   * in today's shape. It may be called more than once for an entry, so it
+   * must not have side effects. When it throws, the entry is not sent, and is
+   * dropped once it is older than `maxAgeMs`.
+   */
+  upgrade?: (entry: OutboxEntry) => unknown;
+  /**
+   * Called for an entry the outbox sent that ended without being saved: the
+   * server refused it (invalid input, a conflict), or `concurrency` skipped
+   * it. The entry is gone; `entry.input` has what the user entered.
+   */
+  onFailure?: (entry: OutboxEntry, error: unknown) => void;
   /** The registry of temporary ids. Default: the shared one `createTempId` uses. */
   ids?: IdRegistry;
   /** Clock, for tests. */
@@ -93,12 +128,14 @@ export type OutboxFlushResult = {
   settled: number;
   /** Entries that failed again without an answer and stay queued. */
   deferred: number;
-  /** Entries not sent yet: waiting for their undo window or their next attempt, or running in this tab. */
+  /** Entries not sent yet: waiting for their undo window, their next attempt or their `version`, or running in this tab. */
   waiting: number;
   /** Entries whose flow is not in `flows`. */
   unknown: number;
   /** Entries dropped as too old. */
   dropped: number;
+  /** Entries of another user (see `owner`): not sent. */
+  otherOwners: number;
   /** True when another tab holds the outbox lock and sends the entries. */
   skipped: boolean;
 };
@@ -201,7 +238,10 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
   const keepOptimistic = Boolean(store?.addLayer && store.removeLayer) && options.keepOptimistic !== false;
   // Optimistic updates of queued entries this outbox keeps in `store`, by mutation id.
   const kept = new Map<string, { flowId: string; target: string }>();
+  // `upgrade` threw for these: reported once.
+  const notUpgraded = new Set<string>();
   let restored = false;
+  let restoredFor: string | undefined;
   let snapshot: readonly OutboxEntry[] = [];
   let flushing: Promise<OutboxFlushResult> | undefined;
 
@@ -228,6 +268,45 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
     });
   });
 
+  function currentOwner() {
+    return options.owner?.() ?? undefined;
+  }
+
+  /** The entries the user who is signed in may see and send, oldest first. */
+  async function readOwn() {
+    const all = await storage.list();
+    // Read after the entries: the user may change while storage answers.
+    const owner = currentOwner();
+    const own = options.owner ? all.filter((entry) => entry.owner === owner) : all;
+    return { owner, entries: own.map(upgraded).sort(byCreatedAt), others: all.length - own.length };
+  }
+
+  /** The entry with its input in today's shape. Storage keeps the old one until it is sent. */
+  function upgraded(entry: OutboxEntry): OutboxEntry {
+    const { version, upgrade } = options;
+
+    if (version === undefined || !upgrade || (entry.version ?? -Infinity) >= version) {
+      return entry;
+    }
+
+    try {
+      return { ...entry, input: upgrade(entry), version };
+    } catch (error) {
+      if (!notUpgraded.has(entry.mutationId)) {
+        notUpgraded.add(entry.mutationId);
+        console.error(`[mutaflow] outbox could not upgrade a queued ${entry.flowName}`, error);
+      }
+      return entry;
+    }
+  }
+
+  /** Whether the flows of this page understand the input. */
+  function isReadable(entry: OutboxEntry) {
+    const { version, upgrade } = options;
+    // Without `upgrade`, an older input is sent as it is.
+    return version === undefined || entry.version === version || (!upgrade && (entry.version ?? -Infinity) < version);
+  }
+
   function notify() {
     notifyListeners(listeners, [], "outbox");
   }
@@ -253,21 +332,23 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
    * removes the updates of entries that are gone (sent by another tab, or
    * deleted from storage).
    */
-  function syncLayers(entries: readonly OutboxEntry[]) {
+  function syncLayers(entries: readonly OutboxEntry[], owner: string | undefined) {
     if (!keepOptimistic || !store) {
       return;
     }
 
     const present = new Set(entries.map((entry) => entry.mutationId));
 
-    if (!restored) {
+    // Another user signed in: their queued changes were not shown yet.
+    if (!restored || restoredFor !== owner) {
       restored = true;
+      restoredFor = owner;
 
       for (const entry of entries) {
         const target = layerTarget(entry.flowName);
         const apply = flows.get(entry.flowName)?.config.optimistic?.apply;
 
-        if (!target || !apply || kept.has(entry.mutationId) || inFlight.has(entry.mutationId)) {
+        if (!target || !apply || !isReadable(entry) || kept.has(entry.mutationId) || inFlight.has(entry.mutationId)) {
           continue;
         }
 
@@ -288,8 +369,9 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
   }
 
   async function refresh() {
-    snapshot = Object.freeze([...(await storage.list())].sort(byCreatedAt));
-    syncLayers(snapshot);
+    const { owner, entries } = await readOwn();
+    snapshot = Object.freeze(entries);
+    syncLayers(snapshot, owner);
     notify();
     return snapshot;
   }
@@ -298,8 +380,16 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
     return (await storage.list()).find((entry) => entry.mutationId === mutationId);
   }
 
+  function reportFailure(entry: OutboxEntry, error: unknown) {
+    try {
+      options.onFailure?.(entry, error);
+    } catch (thrown) {
+      console.error("[mutaflow] outbox onFailure threw", thrown);
+    }
+  }
+
   async function flushOnce(force: boolean): Promise<OutboxFlushResult> {
-    const result: OutboxFlushResult = { settled: 0, deferred: 0, waiting: 0, unknown: 0, dropped: 0, skipped: false };
+    const result: OutboxFlushResult = { settled: 0, deferred: 0, waiting: 0, unknown: 0, dropped: 0, otherOwners: 0, skipped: false };
     const lock = locks ? await acquireLock(locks, lockName, { ifAvailable: true }) : undefined;
 
     if (lock === null) {
@@ -307,7 +397,8 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
     }
 
     try {
-      const entries = [...(await storage.list())].sort(byCreatedAt);
+      const { entries, others } = await readOwn();
+      result.otherOwners = others;
       const runs: Promise<void>[] = [];
 
       // Temporary ids created by queued entries (after a reload the registry
@@ -335,6 +426,7 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
         }
 
         if (
+          !isReadable(entry) ||
           inFlight.has(entry.mutationId) ||
           // Running in another tab right now: sending it too would call the action twice.
           (entry.runningUntil !== undefined && entry.runningUntil > now()) ||
@@ -359,11 +451,19 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
           meta: { outbox: true },
         };
         runs.push(
-          runFlow(flow, entry.input, runOptions).then((run) => {
+          runFlow(flow, entry.input, runOptions).then(async (run) => {
             if (run.queued) {
               result.deferred += 1;
+            } else if (run.status === "error" && (await find(entry.mutationId))) {
+              // Ended before it was sent, e.g. `optimistic.apply` threw on an old input: it stays.
+              result.waiting += 1;
             } else {
               result.settled += 1;
+
+              // `invalid_output`: saved, only its result could not be sent.
+              if (run.status === "error" && !(isFlowActionError(run.error) && run.error.code === "invalid_output")) {
+                reportFailure(entry, run.error);
+              }
             }
           }),
         );
@@ -380,9 +480,12 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
   const journal: MutationOutbox = {
     async begin(entry) {
       inFlight.add(entry.mutationId);
+      // Before anything else: the user who started the run.
+      const startedBy = currentOwner();
       const existing = await find(entry.mutationId);
       // Times are kept on the outbox's clock: the undo window counts from now.
       const notBefore = now() + Math.max(0, entry.notBefore - Date.now());
+      const owner = existing ? existing.owner : startedBy;
 
       await storage.put({
         ...entry,
@@ -393,6 +496,8 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
         nextAttemptAt: notBefore,
         runningUntil: notBefore + RUNNING_MS,
         ...(existing?.lastError ? { lastError: existing.lastError } : {}),
+        ...(owner !== undefined ? { owner } : {}),
+        ...(options.version !== undefined ? { version: options.version } : {}),
       });
       await refresh();
     },

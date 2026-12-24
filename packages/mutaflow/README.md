@@ -564,7 +564,49 @@ const { pending, flush } = useOutbox(outbox); // "3 changes not saved yet. Retry
 - With an undo window, the entry is recorded when the window opens and sent after it: a change the user did not take back is saved even if the page was closed within the window.
 - An entry older than `maxAgeMs` (24 hours, the default `ttlMs` of `idempotency`) is dropped and reported to `onDrop`: the server may have forgotten its mutation id.
 - Storages: `createIndexedDbOutboxStorage()` in the browser, `createLocalStorageOutboxStorage()`, and `createMemoryOutboxStorage()` for tests. Or implement `OutboxStorage` (`list`, `put`, `delete`). Inputs must survive structured clone (IndexedDB) or JSON (localStorage).
+- A queued change the server refuses later (invalid input, a conflict) is gone from the outbox. `onFailure(entry, error)` tells you, with what the user entered in `entry.input`, often long after they left the form.
 - `useFlow` returns the run with `queued: true`, and `useMutationState` reports the run as `queued` in `latest`. The event log has `flow:queued`.
+
+### People who sign in: `owner`
+
+On a computer two people use, Ann works offline and signs out, then Bob signs in. Without `owner`, the outbox sends Ann's changes when the connection is back, and the server saves them as Bob's. Say who is signed in:
+
+```ts
+export const outbox = createMutationOutbox({
+  storage: createIndexedDbOutboxStorage(),
+  flows: [createTodoFlow, deleteTodoFlow],
+  owner: () => readCookie("user_id"), // your function; undefined when nobody is signed in
+});
+```
+
+- A change is sent and shown only while the user who made it is signed in. Otherwise it waits in storage, and an entry older than `maxAgeMs` is dropped when its user is back. `flush()` counts the entries of others in `otherOwners`.
+- Return the current value on each call, from something all tabs share. A user id kept in React state is out of date in a second tab, where Ann's page is still open after Bob signed in.
+- After a sign-in or sign-out without a page load, call `outbox.refresh()`: the list and the optimistic updates change to the new user's.
+- The inputs stay readable in the browser's storage. To leave nothing behind, `discard` each entry of `outbox.getSnapshot()` before the sign-out, and tell the user what is lost.
+- A change queued with nobody signed in, or before you added `owner`, has no owner. It is not sent while somebody is signed in.
+
+### After a deployment: `version` and `upgrade`
+
+A change can wait up to a day, and the input schema may change meanwhile. The server then refuses the queued input. Raise `version` with such a change, and turn the old input into the new one:
+
+```ts
+export const outbox = createMutationOutbox({
+  storage: createIndexedDbOutboxStorage(),
+  flows: [createTodoFlow, deleteTodoFlow],
+  version: 2,
+  upgrade: ({ flowName, version, input }) => {
+    // `version` is undefined for entries recorded before you used it.
+    if (flowName !== "createTodo") return input;
+    const { title, ...rest } = input as { title: string };
+    return { ...rest, heading: title };
+  },
+});
+```
+
+- `upgrade` runs for entries with a lower version, or none, before they are shown and sent. It may run more than once for an entry, so keep it free of side effects.
+- When it throws, the entry is not sent, and `onDrop` reports it once it is older than `maxAgeMs`.
+- A tab that still runs the old code leaves entries of a newer version alone.
+- With `idempotency`, a change the server had already received in its old shape is not made again: `onFailure` gets the code `idempotency_key_reused`, which here means that it was saved, or is being saved.
 
 ## Fewer Requests
 
@@ -1235,7 +1277,7 @@ The packages are ESM with `sideEffects: false`, and each feature is its own modu
 | `useFlow`, `createResourceStore`, `useResource` | 7.5 kB |
 | `useOptimisticFlow` | 7.5 kB |
 | `defineMutation`, `createServerActionAdapter` (`mutaflow/next`) | 1.7 kB |
-| `createMutationOutbox`, IndexedDB storage | 7.8 kB |
+| `createMutationOutbox`, IndexedDB storage | 8.2 kB |
 | `createQueryCacheStore` (`mutaflow/query`) | 1.5 kB |
 | `MutaflowDevtools` overlay (`@mutaflow/devtools`) | 6.5 kB |
 | everything in `mutaflow` | 10.7 kB |
