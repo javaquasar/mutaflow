@@ -327,6 +327,12 @@ describe("Redis faults: restarts, slow networks and redelivery", () => {
       await Promise.all(subscribed);
 
       try {
+        // Once each: from here on nothing is lost.
+        await until(() => seen.io.length === 1 && seen.node.length === 1, "the subscriptions to be live");
+        assert.deepEqual(seen, { io: ["reset"], node: ["reset"] });
+        seen.io.length = 0;
+        seen.node.length = 0;
+
         await publisher.publish({ action: "before", invalidations: [{ kind: "tag", value: "todos" }] });
         await until(() => seen.io.length === 1 && seen.node.length === 1, "the first message");
 
@@ -335,20 +341,14 @@ describe("Redis faults: restarts, slow networks and redelivery", () => {
         await publisher.publish({ action: "during", invalidations: [{ kind: "tag", value: "todos" }] });
         proxy.restore();
         await ready();
-        // Both clients subscribe again on their own after a reconnect; publish
-        // until the SUBSCRIBE has gone through.
-        const arrived = (list) => list.includes("after");
-        for (let attempt = 0; attempt < 100 && !(arrived(seen.io) && arrived(seen.node)); attempt += 1) {
-          await publisher.publish({ action: "after", invalidations: [{ kind: "tag", value: "todos" }] });
-          await sleep(20);
-        }
+        // Both clients subscribe again on their own after a reconnect. The gap
+        // is reported once that has gone through, so a message published then arrives.
+        await until(() => seen.io.includes("reset") && seen.node.includes("reset"), "the gap to be reported");
+        await publisher.publish({ action: "after", invalidations: [{ kind: "tag", value: "todos" }] });
+        await until(() => seen.io.includes("after") && seen.node.includes("after"), "the message after the gap");
 
-        for (const [client, list] of Object.entries(seen)) {
-          assert.equal(list[0], "before", client);
-          assert.ok(list.includes("reset"), `${client}: the hub reported the gap`);
-          assert.ok(list.indexOf("reset") < list.indexOf("after"), `${client}: the reset comes before the next message`);
-          assert.ok(!list.includes("during"), `${client}: the message sent while it was away is lost`);
-        }
+        // The message sent while it was away is lost.
+        assert.deepEqual(seen, { io: ["before", "reset", "after"], node: ["before", "reset", "after"] });
       } finally {
         for (const stop of stops) stop();
         publisher.close();

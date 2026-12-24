@@ -107,8 +107,12 @@ export type InvalidationHub = {
    * Deno, Cloudflare, `ws`): one JSON text frame per message,
    * `{ "type": "invalidate", "message": ... }`, and `{ "type": "reset" }` when
    * messages were lost. Returns a function that stops.
+   *
+   * Pass the URL of the request as `url`, and a page that connects with a
+   * `since` position also gets what changed since it was rendered:
+   * `hub.webSocket(socket, { url: request.url })`.
    */
-  webSocket(socket: WebSocketLike, options?: { filter?: (message: InvalidationMessage) => boolean }): () => void;
+  webSocket(socket: WebSocketLike, options?: HubWebSocketOptions): () => void;
   /**
    * A JSON response with the messages after `?after=<cursor>`, from `log`:
    * `{ messages, cursor, reset }`. For `pollingSource` in the browser:
@@ -117,6 +121,13 @@ export type InvalidationHub = {
   pollResponse(request: Request, options?: PollOptions): Promise<Response>;
   /** Stops listening to the transport. */
   close(): void;
+};
+
+export type HubWebSocketOptions = {
+  /** Whether this client may see a message; others are left out. */
+  filter?: (message: InvalidationMessage) => boolean;
+  /** The URL the socket was opened with, absolute or a path (`request.url`): `webSocketSource` puts `since` in it. */
+  url?: string;
 };
 
 /** The part of a server-side WebSocket the hub uses. */
@@ -229,6 +240,12 @@ export function createInvalidationHub(options: InvalidationHubOptions = {}): Inv
   // from before the gap gets a reset.
   let beforeFirst = `start-${randomId()}`;
   const streamPosition = () => recent.at(-1)?.id ?? beforeFirst;
+  /** The messages after a position; undefined when they are no longer kept. */
+  const messagesAfter = (id: string): InvalidationMessage[] | undefined => {
+    if (id === beforeFirst) return [...recent];
+    const index = recent.findIndex((message) => message.id === id);
+    return index === -1 ? undefined : recent.slice(index + 1);
+  };
   const listeners = new Set<(message: InvalidationMessage) => void>();
   const resetListeners = new Set<() => void>();
 
@@ -307,11 +324,11 @@ export function createInvalidationHub(options: InvalidationHubOptions = {}): Inv
           // where the messages were when the page was rendered.
           const lastId = request.headers.get("last-event-id") || parsePosition(new URL(request.url).searchParams.get("since"))?.stream;
           if (lastId) {
-            const index = lastId === beforeFirst ? -1 : recent.findIndex((message) => message.id === lastId);
-            if (lastId !== beforeFirst && index === -1) {
-              send("event: reset\ndata: {}\n\n");
+            const missed = messagesAfter(lastId);
+            if (missed) {
+              missed.forEach(sendMessage);
             } else {
-              recent.slice(index + 1).forEach(sendMessage);
+              send("event: reset\ndata: {}\n\n");
             }
           }
           // The position of the stream, without an event: a client that has
@@ -361,14 +378,23 @@ export function createInvalidationHub(options: InvalidationHubOptions = {}): Inv
           unsubscribe();
         }
       };
-      const unsubscribe = hub.subscribe(
-        (message) => {
-          if (socketOptions.filter && !socketOptions.filter(message)) return;
-          sendFrame({ type: "invalidate", message });
-        },
-        () => sendFrame({ type: "reset" }),
-      );
+      const sendMessage = (message: InvalidationMessage) => {
+        if (socketOptions.filter && !socketOptions.filter(message)) return;
+        sendFrame({ type: "invalidate", message });
+      };
+      const unsubscribe = hub.subscribe(sendMessage, () => sendFrame({ type: "reset" }));
       socket.addEventListener("close", unsubscribe);
+
+      // What changed between the render of the page and this connection.
+      const since = parsePosition(socketOptions.url ? new URL(socketOptions.url, "http://localhost").searchParams.get("since") : null);
+      if (since) {
+        const missed = messagesAfter(since.stream);
+        if (missed) {
+          missed.forEach(sendMessage);
+        } else {
+          sendFrame({ type: "reset" });
+        }
+      }
       return unsubscribe;
     },
 
@@ -410,8 +436,8 @@ export type EventSourceLike = {
  * a WebSocket (`webSocketSource`), polling (`pollingSource`), or a hosted
  * service (`pusherSource`, `ablySource`). `listen` delivers each message, and
  * `onReset` when some were missed for good; it returns a function that stops.
- * `since` is the position of `subscribeToInvalidations`; Server-Sent Events
- * and polling start from it, the others start from now.
+ * `since` is the position of `subscribeToInvalidations`: a source that can
+ * starts from it, others start from now.
  */
 export type InvalidationSource = {
   listen(onMessage: (message: InvalidationMessage) => void, onReset: () => void, since?: string): () => void;
@@ -482,20 +508,25 @@ function jitter(ms: number): number {
  * A WebSocket served with `hub.webSocket(socket)`. It reconnects when the
  * socket closes, waiting longer after each failed try, and then reports a
  * reset: messages sent meanwhile are lost.
+ *
+ * `since` is sent in the URL: pass it to the hub on the server,
+ * `hub.webSocket(socket, { url: request.url })`.
  */
 export function webSocketSource(url: string, options: WebSocketSourceOptions = {}): InvalidationSource {
   const firstDelay = options.reconnectMs ?? 1000;
   const maxDelay = options.maxReconnectMs ?? 30_000;
 
   return {
-    listen(onMessage, onReset) {
+    listen(onMessage, onReset, since) {
       let stopped = false;
       let socket: ClientWebSocketLike | undefined;
       let timer: ReturnType<typeof setTimeout> | undefined;
       let delay = firstDelay;
 
       const connect = (reconnecting: boolean) => {
-        socket = (options.createWebSocket ?? ((target) => new WebSocket(target) as unknown as ClientWebSocketLike))(url);
+        // A reconnect refreshes everything, so only the first connection says where the page is.
+        const target = reconnecting || since === undefined ? url : withParam(url, "since", since);
+        socket = (options.createWebSocket ?? ((address) => new WebSocket(address) as unknown as ClientWebSocketLike))(target);
         if (reconnecting) onReset();
         socket.addEventListener("open", () => {
           delay = firstDelay;
@@ -682,8 +713,73 @@ export function pollingSource(url: string, options: PollingSourceOptions = {}): 
   };
 }
 
+export type HostedSourceOptions = {
+  /**
+   * The URL of `hub.pollResponse`. A hosted service does not know what
+   * changed before the page subscribed; with this URL the browser asks the
+   * hub's log for it once, from `since`. Pusher: also after a reconnect.
+   * Publish through the hub (`broadcast: hub.publish`, with a transport that
+   * sends to the service), so both routes carry the same message ids.
+   */
+  catchUpUrl?: string;
+  /** For `catchUpUrl`. Default: the global `fetch`, with cookies. */
+  fetch?: (url: string, init?: RequestInit) => Promise<Response>;
+};
+
+/** Reads the log from a position to its end, trying again while the server does not answer. */
+function createCatchUp(
+  options: HostedSourceOptions,
+  since: string | undefined,
+  onMessage: (message: InvalidationMessage) => void,
+  onReset: () => void,
+) {
+  const url = options.catchUpUrl;
+  const doFetch = options.fetch ?? ((target: string, init?: RequestInit) => fetch(target, init));
+  let cursor = parsePosition(since ?? null)?.log;
+  let run = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const read = async (current: number, wait: number): Promise<void> => {
+    try {
+      for (;;) {
+        const first = cursor === undefined;
+        const target = first ? url! : withParam(url!, "after", cursor!);
+        const response = await doFetch(target, { credentials: "include", headers: { accept: "application/json" } });
+        if (!response.ok) throw new Error(`catch-up answered ${response.status}`);
+        const page = (await response.json()) as InvalidationLogPage;
+        if (current !== run) return;
+        cursor = page.cursor;
+        // Without a position there is nothing to catch up with, only a cursor for later.
+        if (first) return;
+        if (page.reset) onReset();
+        page.messages.forEach((message) => onMessage(message));
+        if (page.messages.length === 0) return;
+      }
+    } catch {
+      if (current !== run) return;
+      timer = setTimeout(() => void read(current, Math.min(wait * 2, 60_000)), jitter(wait));
+    }
+  };
+
+  return {
+    /** Call it once the subscription is live: what comes later arrives on the channel. */
+    start() {
+      if (!url) return;
+      run += 1;
+      clearTimeout(timer);
+      void read(run, 1000);
+    },
+    stop() {
+      run += 1;
+      clearTimeout(timer);
+    },
+  };
+}
+
 /** The part of a Pusher (or Soketi) channel the client uses: `pusher.subscribe(name)`. */
 export type PusherChannelLike = {
+  /** Whether the subscription is live already. */
+  subscribed?: boolean;
   bind(event: string, callback: (data: unknown) => void): unknown;
   unbind(event: string, callback: (data: unknown) => void): unknown;
 };
@@ -691,17 +787,27 @@ export type PusherChannelLike = {
 /**
  * A Pusher channel. The server publishes with
  * `broadcast: (message) => pusher.trigger("invalidations", "invalidate", message)`.
+ * With `catchUpUrl` the page also gets what it missed before it subscribed,
+ * and while Pusher was disconnected.
  */
-export function pusherSource(channel: PusherChannelLike): InvalidationSource {
+export function pusherSource(channel: PusherChannelLike, options: HostedSourceOptions = {}): InvalidationSource {
   return {
-    listen(onMessage) {
+    listen(onMessage, onReset, since) {
+      const catchUp = createCatchUp(options, since, onMessage, onReset);
       const callback = (data: unknown) => {
         const message = parseMessage(data);
         if (message) onMessage(message);
       };
       channel.bind("invalidate", callback);
+      if (options.catchUpUrl) {
+        // Sent for the first subscription, and again after each reconnect.
+        channel.bind("pusher:subscription_succeeded", catchUp.start);
+        if (channel.subscribed) catchUp.start();
+      }
       return () => {
+        catchUp.stop();
         channel.unbind("invalidate", callback);
+        if (options.catchUpUrl) channel.unbind("pusher:subscription_succeeded", catchUp.start);
       };
     },
   };
@@ -716,16 +822,30 @@ export type AblyChannelLike = {
 /**
  * An Ably channel. The server publishes with
  * `broadcast: (message) => ably.channels.get("invalidations").publish("invalidate", message)`.
+ * With `catchUpUrl` the page also gets what it missed before it subscribed.
  */
-export function ablySource(channel: AblyChannelLike): InvalidationSource {
+export function ablySource(channel: AblyChannelLike, options: HostedSourceOptions = {}): InvalidationSource {
   return {
-    listen(onMessage) {
+    listen(onMessage, onReset, since) {
+      const catchUp = createCatchUp(options, since, onMessage, onReset);
+      let stopped = false;
       const listener = (event: { data?: unknown }) => {
         const message = parseMessage(event.data);
         if (message) onMessage(message);
       };
-      void channel.subscribe("invalidate", listener);
+      // Resolves once the channel is attached. Ably itself replays what a short disconnect missed.
+      const attached = Promise.resolve(channel.subscribe("invalidate", listener));
+      if (options.catchUpUrl && since !== undefined) {
+        attached.then(
+          () => {
+            if (!stopped) catchUp.start();
+          },
+          () => {},
+        );
+      }
       return () => {
+        stopped = true;
+        catchUp.stop();
         void channel.unsubscribe("invalidate", listener);
       };
     },
@@ -744,7 +864,8 @@ export type InvalidationSubscriptionOptions = {
   /**
    * `await hub.position()`, read on the server before the data of the page:
    * changes made after that and before the browser was connected are
-   * delivered too. For Server-Sent Events and polling. Pass the value the page
+   * delivered too. `webSocketSource` needs `url` in `hub.webSocket`, and
+   * `pusherSource` and `ablySource` need `catchUpUrl`. Pass the value the page
    * was first rendered with: a refresh renders a new one, and connecting
    * again for it is not needed.
    */

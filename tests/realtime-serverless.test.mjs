@@ -693,3 +693,140 @@ test("WebSocket: frames the client cannot read are ignored", async () => {
   stop();
   assert.deepEqual(seen, ["renameTodo"]);
 });
+
+test("WebSocket: a page gets what changed between its render and its connection", async () => {
+  const hub = createInvalidationHub();
+  const change = (action) => hub.publish({ action, invalidations: todos });
+  /** Connects a page rendered at `since`; the server gets the URL as a runtime gives it. */
+  const connect = (server, since, options = {}) => {
+    const seen = [];
+    const urls = [];
+    const stop = subscribeToInvalidations({
+      source: webSocketSource("wss://app.test/ws?room=1", {
+        reconnectMs: 5,
+        createWebSocket: (url) => {
+          urls.push(url);
+          const listeners = { open: [], message: [], close: [] };
+          setTimeout(() => {
+            const { pathname, search } = new URL(url);
+            server.webSocket(
+              { send: (text) => listeners.message.forEach((listener) => listener({ data: text })), addEventListener() {} },
+              { url: pathname + search, ...options },
+            );
+          }, 1);
+          const socket = { addEventListener: (type, listener) => listeners[type].push(listener), close: () => {} };
+          socket.drop = () => listeners.close.forEach((listener) => listener());
+          connect.last = socket;
+          return socket;
+        },
+      }),
+      since,
+      onInvalidate: (_, message) => seen.push(message.action),
+      onReset: () => seen.push("reset"),
+    });
+    return { seen, urls, stop };
+  };
+
+  const since = await hub.position();
+  await change("missed");
+  await change("secret");
+  const page = connect(hub, since, { filter: (message) => message.action !== "secret" });
+  await until(() => page.seen.length === 1, "the missed change");
+  await change("live");
+  assert.deepEqual(page.seen, ["missed", "live"]);
+  assert.equal(new URL(page.urls[0]).searchParams.get("since"), since);
+
+  // After a drop everything is refreshed, so the old position is not sent again.
+  connect.last.drop();
+  await until(() => page.urls.length === 2, "a reconnect");
+  assert.equal(page.urls[1], "wss://app.test/ws?room=1");
+  assert.deepEqual(page.seen, ["missed", "live", "reset"]);
+  page.stop();
+
+  // A server that does not know the position asks for a refresh; without one, nothing is replayed.
+  const other = connect(createInvalidationHub(), since);
+  const plain = connect(hub, undefined);
+  await until(() => other.seen.length === 1, "a reset");
+  assert.deepEqual(other.seen, ["reset"]);
+  assert.deepEqual(plain.seen, []);
+  other.stop();
+  plain.stop();
+});
+
+test("Pusher and Ably: catchUpUrl delivers what the page missed, once, and Pusher's gaps after a reconnect", async () => {
+  // The hub publishes to the service through its transport, and to the log.
+  const channelListeners = new Set();
+  let online = true;
+  const hub = createInvalidationHub({
+    log: createMemoryInvalidationLog(),
+    transport: { publish: (message) => online && channelListeners.forEach((listener) => listener(message)), subscribe: () => () => {} },
+  });
+  const change = (action) => hub.publish({ action, invalidations: todos });
+  let failures = 1;
+  const asked = [];
+  const fetch = async (url) => {
+    asked.push(url);
+    if (failures-- > 0) return new Response("", { status: 503 });
+    return hub.pollResponse(new Request(`http://app.test${url}`));
+  };
+
+  const bound = { invalidate: new Set(), "pusher:subscription_succeeded": new Set() };
+  const pusherChannel = {
+    bind: (event, callback) => bound[event].add(callback),
+    unbind: (event, callback) => bound[event].delete(callback),
+  };
+  channelListeners.add((message) => bound.invalidate.forEach((callback) => callback(message)));
+  const subscribed = () => bound["pusher:subscription_succeeded"].forEach((callback) => callback({}));
+
+  const ablyListeners = new Set();
+  let attach;
+  const ablyChannel = {
+    subscribe: (_, listener) => (ablyListeners.add(listener), new Promise((resolve) => (attach = resolve))),
+    unsubscribe: (_, listener) => ablyListeners.delete(listener),
+  };
+  channelListeners.add((message) => ablyListeners.forEach((listener) => listener({ data: message })));
+
+  await change("before the render");
+  const since = await hub.position();
+  online = false;
+  await change("missed");
+  online = true;
+
+  const seen = { pusher: [], ably: [] };
+  const listen = (name, source) =>
+    subscribeToInvalidations({
+      source,
+      since,
+      onInvalidate: (_, message) => seen[name].push(message.action),
+      onReset: () => seen[name].push("reset"),
+    });
+  const stops = [
+    listen("pusher", pusherSource(pusherChannel, { catchUpUrl: "/api/invalidations", fetch })),
+    listen("ably", ablySource(ablyChannel, { catchUpUrl: "/api/invalidations", fetch })),
+  ];
+  await sleep(5);
+  assert.equal(asked.length, 0, "not before the subscription is live: what comes in between would be lost");
+
+  attach();
+  await until(() => asked.length === 1, "the first try, which fails");
+  subscribed();
+  await change("live"); // on the channel and in the log
+  await until(() => seen.pusher.length === 2 && seen.ably.length === 2, "both changes");
+  assert.deepEqual([...seen.pusher].sort(), ["live", "missed"]);
+  assert.deepEqual([...seen.ably].sort(), ["live", "missed"]);
+
+  // Pusher keeps nothing for a page that was disconnected.
+  online = false;
+  await change("while away");
+  online = true;
+  subscribed();
+  await until(() => seen.pusher.length === 3, "the change made while away");
+  assert.deepEqual(seen.pusher.at(-1), "while away");
+
+  const requests = asked.length;
+  stops.forEach((stop) => stop());
+  subscribed();
+  await sleep(10);
+  assert.equal(asked.length, requests);
+  assert.equal(bound.invalidate.size + bound["pusher:subscription_succeeded"].size + ablyListeners.size, 0);
+});

@@ -15,7 +15,8 @@ async function placeOrder(page: Page, scenario: "Nothing" | "The card is decline
 
 // Next.js keeps an empty alert for route announcements: the form's has text.
 function failure(page: Page) {
-  return page.getByRole("alert").filter({ hasText: /\S/ });
+  // In <main>: Next.js keeps an alert of its own outside it, with the page title for screen readers.
+  return page.getByRole("main").getByRole("alert").filter({ hasText: /\S/ });
 }
 
 async function expectShop(page: Page, shop: { stock: number; charges: number; refunds: number; orders: number }) {

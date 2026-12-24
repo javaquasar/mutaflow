@@ -886,7 +886,8 @@ export function LiveRefresh() {
   }
   ```
 
-  Works with Server-Sent Events and `pollingSource`. A server that does not know the position (another instance that has just started) answers with a reset, so pass `onReset`.
+  Works with Server-Sent Events and `pollingSource`; WebSockets, Pusher and Ably need one more option ([below](#on-serverless-hosts)). A server that does not know the position (another instance that has just started) answers with a reset, so pass `onReset`.
+- Next.js may keep an old page after a change if it caches the whole page: when it starts to render the page before the change and ends after it, it stores the old page as the newer one, until the next invalidation. Seen on Next.js 16.5 when several people change the same list at once. For lists many people change, render the page for each request (`await connection()`).
 - Each message carries `action`, `invalidations`, `mutationId` and `at`. `subscribeToInvalidations` skips messages whose mutation id is one of this browser's runs, and calls `onInvalidate(invalidations, message)` for the others, e.g. to refresh only when a tag on screen changed.
 - The stream starts with its position and sends an `id` with every message. A browser that reconnects sends `Last-Event-ID` and gets the messages it missed, also when it had received none before it dropped; when they are no longer kept (`replay`, default 100), it gets a `reset` event: refresh everything.
 - Several server instances: pass a transport that reaches all of them. `createRedisInvalidationTransport(client, subscribe)` from `mutaflow/redis` uses Redis pub/sub; give it a connection of its own for subscribing (see `RedisSubscribe` for ioredis and node-redis).
@@ -915,7 +916,7 @@ export const hub = createInvalidationHub({
 });
 ```
 
-- Messages published while the subscriber's connection is down are lost: Redis pub/sub keeps nothing. Call `onGap` once it is back, and the hub sends browsers a `reset` (refresh everything). `RedisSubscribe` shows the same for node-redis.
+- Messages published while the subscriber's connection is down are lost: Redis pub/sub keeps nothing. Call `onGap` once it is back, and the hub sends browsers a `reset` (refresh everything). `RedisSubscribe` shows the same for node-redis. The transport first waits until the channel delivers again: it publishes a short probe on it, and does the same when it subscribes for the first time.
 - Catch the promises of `subscribe` and `unsubscribe`. One that rejects while Redis is down, unhandled, stops the Node process.
 
 Or without Redis, with Postgres LISTEN/NOTIFY: `createPostgresInvalidationTransport(pool, connect)` from `mutaflow/postgres`, where `connect` opens a `pg.Client`. When that connection drops, the transport opens a new one, and the hub sends browsers a `reset`, since messages sent meanwhile are lost. A message over NOTIFY's 8000-byte limit is sent in parts, each with some of its invalidations.
@@ -935,8 +936,20 @@ subscribeToInvalidations({ source: pollingSource("/api/invalidations", { interva
 
 - `pollingSource` asks every `intervalMs`. One tab of the browser polls for all of them (Web Locks and `BroadcastChannel`; `tabs: false`, or without them, each tab polls and pauses while hidden), and when it closes another takes over. After failed polls (offline, 5xx) it waits longer each time, with jitter, up to `maxIntervalMs` (60 s). Without `since`, its first answer only sets the cursor. `prunePostgresStores` deletes invalidations older than an hour; a browser away longer gets `onReset` (pass the same age as `maxAgeMs` to the log if you change it). `createMemoryInvalidationLog()` does the same in one process.
 - The Postgres log hands out messages in the order their transactions ended, and only once every earlier transaction has ended, so a message that commits late is not skipped. A transaction left open for long anywhere in the database holds messages back until it ends.
-- Hosted pub/sub: publish with `broadcast: (message) => pusher.trigger("invalidations", "invalidate", message)` (or Ably's `channel.publish`), and listen with `source: pusherSource(pusher.subscribe("invalidations"))` or `ablySource(ably.channels.get("invalidations"))`.
-- WebSockets: `hub.webSocket(socket)` on runtimes that accept them (Bun, Deno, Cloudflare, `ws`), with `source: webSocketSource(url)` in the browser. It reconnects, waiting from `reconnectMs` (1 s) up to `maxReconnectMs` (30 s) with jitter, and then calls `onReset`.
+- Hosted pub/sub: publish with `broadcast: (message) => pusher.trigger("invalidations", "invalidate", message)` (or Ably's `channel.publish`), and listen with `source: pusherSource(pusher.subscribe("invalidations"))` or `ablySource(ably.channels.get("invalidations"))`. The service does not know what changed before the page subscribed. To get that too, publish through a hub with a log and pass its `pollResponse` route as `catchUpUrl`; the page asks it once from `since`, and with Pusher again after each reconnect:
+
+  ```ts
+  export const hub = createInvalidationHub({
+    log: createPostgresInvalidationLog(pool),
+    transport: { publish: async (message) => { await pusher.trigger("invalidations", "invalidate", message); }, subscribe: () => () => {} },
+  });
+
+  // In the browser:
+  const source = pusherSource(pusher.subscribe("invalidations"), { catchUpUrl: "/api/invalidations" });
+  subscribeToInvalidations({ source, since, events, onInvalidate: refresh, onReset: refresh });
+  ```
+
+- WebSockets: `hub.webSocket(socket)` on runtimes that accept them (Bun, Deno, Cloudflare, `ws`), with `source: webSocketSource(url)` in the browser. It reconnects, waiting from `reconnectMs` (1 s) up to `maxReconnectMs` (30 s) with jitter, and then calls `onReset`. For `since`, pass the URL of the request: `hub.webSocket(socket, { url: request.url })`.
 - A message that arrives twice, by two routes or a replay, is applied once.
 
 ## React Native and Expo

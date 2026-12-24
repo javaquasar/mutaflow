@@ -321,6 +321,7 @@ export function createPostgresRateLimiter(client: PostgresClientLike, options: {
   };
 }
 
+/** @experimental Follows `mutaflow/realtime`, which may still change in a minor release. */
 export type PostgresInvalidationLogOptions = {
   tables?: PostgresTables;
   /**
@@ -349,6 +350,8 @@ const CURSOR = /^(\d+)\.(\d+)\.(\d+)$/;
  * const hub = createInvalidationHub({ log: createPostgresInvalidationLog(pool) });
  * export const GET = (request: Request) => hub.pollResponse(request);
  * ```
+ *
+ * @experimental Follows `mutaflow/realtime`, which may still change in a minor release.
  */
 export function createPostgresInvalidationLog(client: PostgresClientLike, options: PostgresInvalidationLogOptions = {}): InvalidationLog {
   const query = toQuery(client);
@@ -404,7 +407,11 @@ export function createPostgresInvalidationLog(client: PostgresClientLike, option
 
 type Notification = { channel: string; payload?: string };
 
-/** A `pg` `Client` (not a `Pool`): a connection to LISTEN on. */
+/**
+ * A `pg` `Client` (not a `Pool`): a connection to LISTEN on.
+ *
+ * @experimental Follows `mutaflow/realtime`, which may still change in a minor release.
+ */
 export type PostgresListenClient = {
   query(text: string): Promise<unknown>;
   on(event: "notification", listener: (notification: Notification) => void): unknown;
@@ -420,12 +427,15 @@ export type PostgresListenClient = {
  *   when the connection drops, the transport opens another one and reports a gap;
  * - one `pg` `Client`: when it drops, LISTEN stops (logged);
  * - PGlite (`listen(channel, callback)`).
+ *
+ * @experimental Follows `mutaflow/realtime`, which may still change in a minor release.
  */
 export type PostgresListenerLike =
   | (() => Promise<PostgresListenClient>)
   | PostgresListenClient
   | { listen(channel: string, callback: (payload: string) => void): Promise<() => Promise<void> | void> };
 
+/** @experimental Follows `mutaflow/realtime`, which may still change in a minor release. */
 export type PostgresInvalidationTransportOptions = {
   /** The NOTIFY channel. Default: `mutaflow_invalidations`. */
   channel?: string;
@@ -450,6 +460,8 @@ const byteLength = (text: string) => new TextEncoder().encode(text).length;
  * The payloads for one message: itself, or, when it is too large, parts with
  * some of its invalidations each and ids `id#1`, `id#2`, ... Receivers apply
  * each part; together they invalidate the same.
+ *
+ * @experimental Follows `mutaflow/realtime`, which may still change in a minor release.
  */
 export function splitForNotify(message: InvalidationMessage, limit = NOTIFY_LIMIT): string[] {
   const whole = JSON.stringify(message);
@@ -493,6 +505,8 @@ export function splitForNotify(message: InvalidationMessage, limit = NOTIFY_LIMI
  * };
  * const hub = createInvalidationHub({ transport: createPostgresInvalidationTransport(pool, listen) });
  * ```
+ *
+ * @experimental Follows `mutaflow/realtime`, which may still change in a minor release.
  */
 export function createPostgresInvalidationTransport(
   client: PostgresClientLike,

@@ -6,8 +6,11 @@ This page says what you can rely on between releases, before and after 1.0.
 
 Every export of every entry point is **stable** unless it is marked experimental:
 
-- whole entry points listed in [`api/stability.json`](../api/stability.json): `mutaflow/realtime`, `mutaflow/saga`, `mutaflow/query`, `mutaflow/swr`, `mutaflow/postgres`, `mutaflow/react-native` and `@mutaflow/eslint-plugin`;
-- single exports with an `@experimental` TSDoc tag: `createActionClient` (`mutaflow/next/server`) and its types `ActionClient`, `ActionClientOptions` and `ActionClientMutationOptions`, added in 1.0.0-rc.7. `defineMutation` was experimental until 0.8.
+- whole entry points listed in [`api/stability.json`](../api/stability.json): `mutaflow/realtime`, `mutaflow/query`, `mutaflow/swr`, `mutaflow/react-native` and `@mutaflow/eslint-plugin`;
+- single exports with an `@experimental` TSDoc tag: `createActionClient` (`mutaflow/next/server`) and its types `ActionClient`, `ActionClientOptions` and `ActionClientMutationOptions`, added in 1.0.0-rc.7. `defineMutation` was experimental until 0.8;
+- in `mutaflow/postgres`, what carries realtime invalidations, until `mutaflow/realtime` is stable: `createPostgresInvalidationTransport`, `createPostgresInvalidationLog`, `splitForNotify` and their option and connection types.
+
+`mutaflow/saga` and the rest of `mutaflow/postgres` (idempotency, saga and rate limit stores, the schema) were experimental until 1.5.
 
 The reports in [`api/`](../api) print both: an entry point's heading ends with "(experimental)", and a tagged export has `/** @experimental */` above it. CI fails when the public API changes without an update of those reports, so every change to it shows up in review.
 
@@ -42,9 +45,9 @@ Some data leaves one process and is read by another, which may run a different v
 | Outbox entries | `{ mutationId, flowName, flowId, input, attempts, createdAt, nextAttemptAt, notBefore, lastError }` |
 | Idempotency records | `{ state: "pending", fingerprint }` or `{ state: "done", fingerprint, result }` |
 | Realtime messages | Server-Sent Events `event: invalidate` with `{ id, action, invalidations, mutationId, at }` as JSON; a stream starts with an `id:` line without an event, its position for `Last-Event-ID` |
-| Realtime WebSocket frames (`hub.webSocket`) | `{ type: "invalidate", message }` or `{ type: "reset" }` as JSON |
+| Realtime WebSocket frames (`hub.webSocket`) | `{ type: "invalidate", message }` or `{ type: "reset" }` as JSON; the browser may put `?since=` in the URL, the text of `hub.position()` |
 | Realtime polling (`hub.pollResponse`) | `{ messages, cursor, reset }`; the browser keeps `cursor` and sends it back as `?after=` |
-| Realtime between servers | Redis `PUBLISH` of the message as JSON; Postgres `NOTIFY` of the message as JSON, in parts with ids `<id>#<n>` when over 8000 bytes |
+| Realtime between servers | Redis `PUBLISH` of the message as JSON, and `mutaflow:probe:<id>` from a subscriber checking its subscription, which others ignore; Postgres `NOTIFY` of the message as JSON, in parts with ids `<id>#<n>` when over 8000 bytes |
 | Tab messages (`createTabSync`) | `{ type: "hello", tabId }`, `{ type: "event", tabId, event }` with a serialized event, `{ type: "bye", tabId }` on a `BroadcastChannel` named `mutaflow`; while a tab is open it holds the Web Lock `mutaflow:tab:<channel>:<tabId>`, and `tabs: true` uses `mutaflow:<flow name>:<key>` and the outbox `mutaflow:outbox:<name>` |
 | Idempotency keys | `mutaflow:<mutation name>:<scope:><mutation id>`, with the fingerprint of the input as JSON with sorted object keys; saga progress under `mutaflow:saga:<saga name>:<scope:><mutation id>` |
 | Stored outbox | `localStorage` key `mutaflow:outbox` (a JSON array of entries); AsyncStorage and MMKV keys `mutaflow:outbox:<mutation id>` and `mutaflow:outbox:#index` |

@@ -337,9 +337,51 @@ test("the Redis transport publishes to a channel and ignores what it cannot read
     listener('{"id":1}');
   }
 
-  assert.equal(commands[0][0], "PUBLISH");
-  assert.equal(commands[0][1], "app:inv");
+  assert.ok(commands.every(([command, channel]) => command === "PUBLISH" && channel === "app:inv"));
   assert.deepEqual(received, ["m-7"]);
+  hubA.close();
+  hubB.close();
+});
+
+test("the Redis transport reports a gap only once the subscription is live", async () => {
+  // A subscription that takes effect later, as SUBSCRIBE over a network does.
+  let live;
+  let gapFromClient;
+  const redis = async ([, , text]) => live?.(text);
+  const events = [];
+  const subscribeLater = (_channel, listener, onGap) => {
+    gapFromClient = onGap;
+    setTimeout(() => (live = listener), 60);
+    return () => (live = undefined);
+  };
+  const stop = createRedisInvalidationTransport(redis, subscribeLater).subscribe(
+    (message) => events.push(message.id),
+    () => events.push(live ? "gap" : "gap too early"),
+  );
+  const until = async (count) => {
+    for (let i = 0; i < 200 && events.length < count; i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+  };
+
+  await until(1);
+  assert.deepEqual(events, ["gap"]);
+
+  // The connection is back, but not subscribed again yet; the first message proves that it is.
+  const listener = live;
+  live = undefined;
+  gapFromClient();
+  assert.equal(events.length, 1);
+  live = listener;
+  await redis(["PUBLISH", "", JSON.stringify({ id: "m1", action: "a", invalidations: [], at: 1 })]);
+  assert.deepEqual(events, ["gap", "gap", "m1"]);
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.equal(events.length, 3, "one gap per drop");
+
+  // Nothing comes after stop.
+  live = undefined;
+  gapFromClient();
+  stop();
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.equal(events.length, 3);
 });
 
 test("a change made after the page was rendered and before its stream connected is delivered", async () => {
