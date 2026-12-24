@@ -26,8 +26,9 @@ import {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const todos = [{ kind: "tag", value: "todos" }];
 
-async function until(check, what) {
-  for (let i = 0; i < 200; i += 1) {
+async function until(check, what, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
     if (check()) return;
     await sleep(5);
   }
