@@ -5,7 +5,7 @@ Where Mutaflow goes next. 1.0 is out, and everything planned up to it has shippe
 ## After 1.0
 
 - **React Native on a device.** `mutaflow/react-native` is checked against the real packages' types and test mocks, not run on a device or in Expo Go. An Expo example app, run on a phone and in CI with an emulator, would let it become stable.
-- **Experimental entry points to stable**, one by one, as they get used in real apps: `mutaflow/realtime`, `saga`, `query`, `swr`, `postgres`, `react-native`, `@mutaflow/eslint-plugin`, and the single export `createActionClient` (`mutaflow/next/server`). Each becomes stable in a minor release; nothing waits for them.
+- **Experimental entry points to stable**, one by one, as they get used in real apps: `mutaflow/realtime` (with the Postgres transport and log), `query`, `swr`, `react-native`, `@mutaflow/eslint-plugin`, and the single export `createActionClient` (`mutaflow/next/server`). Each becomes stable in a minor release; nothing waits for them.
 - **What users ask for.** Open an issue: a real case moves an idea up this list.
 
 ## Done
@@ -22,5 +22,6 @@ Where Mutaflow goes next. 1.0 is out, and everything planned up to it has shippe
 | 1.2 | `refresh`, for frameworks whose page data comes from loaders; example apps for React Router and TanStack Start |
 | 1.3 | `output`, the schema of what a server action may send back; a new app in one command |
 | 1.4 | fixes for `mutaflow/postgres`, `mutaflow/saga` and the outbox from an app on several servers; `hub.position()` and `since` in realtime |
+| 1.5 | `mutaflow/saga` and the stores of `mutaflow/postgres` are stable; `since` for WebSockets, Pusher and Ably |
 
 The [changelog](../CHANGELOG.md) has the details of each release.

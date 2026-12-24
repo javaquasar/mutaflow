@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.5.0
+
+`mutaflow/saga` and the stores of `mutaflow/postgres` are stable, and every way to connect to `mutaflow/realtime` catches up on what a page missed. All four packages are released at 1.5.0, as they move together; only `mutaflow` changed.
+
+### Added
+
+- `since` works with WebSockets, Pusher and Ably: a page also gets what changed between its render and its connection. For WebSockets pass the request's URL, `hub.webSocket(socket, { url: request.url })`; for `pusherSource` and `ablySource` pass `catchUpUrl`, the route of `hub.pollResponse`. With Pusher, the page also gets what it missed while it was disconnected.
+
+### Changed
+
+- `mutaflow/saga` is stable, and so is `mutaflow/postgres` except what carries realtime invalidations (`createPostgresInvalidationTransport`, `createPostgresInvalidationLog`, `splitForNotify` and their types), which waits for `mutaflow/realtime`. From now on they break only in a major release.
+
+### Fixed
+
+- `createRedisInvalidationTransport` reports a gap only once its subscription is live, and also after the first one. A message published between a reconnect and the end of SUBSCRIBE was lost after browsers had refreshed already. The subscriber publishes a short probe on the channel to find out; no change to your `RedisSubscribe` function is needed. Pages connected in the first moment of a server refresh once.
+
 ## 1.4.0
 
 Fixes from running `mutaflow/postgres`, `mutaflow/saga` and `mutaflow/realtime` together in one app, on two servers and a real Postgres. All four packages are released at 1.4.0, as they move together; only `mutaflow` changed.
