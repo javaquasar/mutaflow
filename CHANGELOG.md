@@ -2,9 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 1.4.0
 
-Fixes from running `mutaflow/postgres`, `mutaflow/saga` and `mutaflow/realtime` together in one app, on two servers and a real Postgres. Only `mutaflow` changed.
+Fixes from running `mutaflow/postgres`, `mutaflow/saga` and `mutaflow/realtime` together in one app, on two servers and a real Postgres. All four packages are released at 1.4.0, as they move together; only `mutaflow` changed.
 
 ### Added
 
