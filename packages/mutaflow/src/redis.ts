@@ -255,6 +255,7 @@ export function createRedisRateLimiter(client: RedisClientLike, options: { prefi
  * Redis keeps no messages for a connection that is down. Call `onGap` when
  * the connection is back after a drop: the hub then tells browsers to
  * refresh, instead of leaving them without the invalidations they missed.
+ * The transport waits until the channel delivers again before it does so.
  * Catch the promises of `subscribe` and `unsubscribe`: one that rejects
  * while Redis is down would otherwise stop the Node process.
  *
@@ -292,10 +293,19 @@ export function createRedisRateLimiter(client: RedisClientLike, options: { prefi
  */
 export type RedisSubscribe = (channel: string, listener: (text: string) => void, onGap: () => void) => () => void;
 
+/** Starts the text a subscriber publishes to see that its own subscription is live. Not JSON: other readers skip it. */
+const PROBE = "mutaflow:probe:";
+const PROBE_TIMEOUT_MS = 5000;
+
 /**
  * Carries the invalidations of `createInvalidationHub` (`mutaflow/realtime`)
  * between server instances with Redis pub/sub: `PUBLISH` on one instance,
  * every subscribed instance streams the message to its browsers.
+ *
+ * SUBSCRIBE takes a moment, and what is published before it is lost. So after
+ * subscribing, and after each `onGap`, the transport publishes a probe on the
+ * channel until it comes back, and only then reports the gap: browsers that
+ * refresh then miss nothing.
  */
 export function createRedisInvalidationTransport(
   client: RedisClientLike,
@@ -311,9 +321,49 @@ export function createRedisInvalidationTransport(
       await command(["PUBLISH", channel, serializer.stringify(message)]);
     },
     subscribe(listener, onGap) {
-      return subscribe(
+      const probe = `${PROBE}${Math.random().toString(36).slice(2)}`;
+      let waiting = false;
+      let stopped = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+
+      /** The channel delivers (or did not in time): what was lost before this is lost for good. */
+      const settle = () => {
+        if (!waiting) return;
+        waiting = false;
+        clearTimeout(timer);
+        onGap?.();
+      };
+
+      const confirm = () => {
+        if (stopped) return;
+        clearTimeout(timer);
+        waiting = true;
+        const deadline = Date.now() + PROBE_TIMEOUT_MS;
+        let wait = 25;
+        const attempt = () => {
+          if (Date.now() >= deadline) {
+            settle();
+            return;
+          }
+          // Redis may be down: the next attempt, or the next onGap, tries again.
+          command(["PUBLISH", channel, probe]).catch(() => {});
+          wait *= 2;
+          timer = setTimeout(attempt, Math.min(wait, Math.max(0, deadline - Date.now())));
+          (timer as { unref?: () => void }).unref?.();
+        };
+        attempt();
+      };
+
+      const unsubscribe = subscribe(
         channel,
         (text) => {
+          if (stopped) return;
+          if (text.startsWith(PROBE)) {
+            // Those of other instances are not for this one.
+            if (text === probe) settle();
+            return;
+          }
+
           let message: InvalidationMessage;
 
           try {
@@ -323,11 +373,21 @@ export function createRedisInvalidationTransport(
           }
 
           if (message && typeof message.id === "string" && Array.isArray(message.invalidations)) {
+            // The channel delivers, so the gap ends before this message.
+            settle();
             listener(message);
           }
         },
-        () => onGap?.(),
+        confirm,
       );
+      confirm();
+
+      return () => {
+        stopped = true;
+        waiting = false;
+        clearTimeout(timer);
+        unsubscribe();
+      };
     },
   };
 }

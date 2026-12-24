@@ -5,7 +5,8 @@ import { expect, test, type Page } from "@playwright/test";
 // for an unexpected error, and a rate limit the client waits out.
 
 function fieldError(page: Page) {
-  return page.getByRole("alert").filter({ hasText: /\S/ });
+  // In <main>: Next.js keeps an alert of its own outside it, with the page title for screen readers.
+  return page.getByRole("main").getByRole("alert").filter({ hasText: /\S/ });
 }
 
 function uniqueTitle(label: string) {

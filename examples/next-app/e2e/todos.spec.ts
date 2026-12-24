@@ -3,7 +3,8 @@ import { expect, test, type Page } from "@playwright/test";
 // Next.js renders its own route announcer with role="alert"; the form error is
 // the one with text.
 function fieldError(page: Page) {
-  return page.getByRole("alert").filter({ hasText: /\S/ });
+  // In <main>: Next.js keeps an alert of its own outside it, with the page title for screen readers.
+  return page.getByRole("main").getByRole("alert").filter({ hasText: /\S/ });
 }
 
 // A saved todo: its title, no "(pending)" marker, and its Delete button.

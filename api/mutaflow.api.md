@@ -1206,7 +1206,7 @@ function createHttpAction<TInput, TResult>(url: string | URL, options?: HttpActi
 function createMutationHandler<TInput, TResult, TCtx = undefined, TCode extends string = string>(mutation: Mutation<TInput, TResult, TCode>, handler: (input: TInput, context: MutationHandlerContext, ctx: TCtx) => Promise<TResult | ActionFailure<any, DeclaredCode<TCode> | MutaflowFailureCode>>, options?: MutationHandlerOptions<TInput, TCtx>): (argument: MutationHandlerArgument) => Promise<Response>;
 ```
 
-## mutaflow/saga (experimental)
+## mutaflow/saga
 
 ```ts
 type SagaDefinition<TInput, TResult, TCode extends string = string> = {
@@ -1299,6 +1299,14 @@ type EventSourceLike = {
     }) => void): void;
     close(): void;
 };
+type HostedSourceOptions = {
+    catchUpUrl?: string;
+    fetch?: (url: string, init?: RequestInit) => Promise<Response>;
+};
+type HubWebSocketOptions = {
+    filter?: (message: InvalidationMessage) => boolean;
+    url?: string;
+};
 type InvalidationHub = {
     publish(message: Omit<InvalidationMessage, "id" | "at"> & {
         id?: string;
@@ -1307,9 +1315,7 @@ type InvalidationHub = {
     subscribe(listener: (message: InvalidationMessage) => void, onReset?: () => void): () => void;
     position(): Promise<string>;
     sseResponse(request: Request, options?: SseOptions): Response;
-    webSocket(socket: WebSocketLike, options?: {
-        filter?: (message: InvalidationMessage) => boolean;
-    }): () => void;
+    webSocket(socket: WebSocketLike, options?: HubWebSocketOptions): () => void;
     pollResponse(request: Request, options?: PollOptions): Promise<Response>;
     close(): void;
 };
@@ -1371,6 +1377,7 @@ type PollingSourceOptions = {
     };
 };
 type PusherChannelLike = {
+    subscribed?: boolean;
     bind(event: string, callback: (data: unknown) => void): unknown;
     unbind(event: string, callback: (data: unknown) => void): unknown;
 };
@@ -1387,13 +1394,13 @@ type WebSocketSourceOptions = {
     reconnectMs?: number;
     maxReconnectMs?: number;
 };
-function ablySource(channel: AblyChannelLike): InvalidationSource;
+function ablySource(channel: AblyChannelLike, options?: HostedSourceOptions): InvalidationSource;
 function createInvalidationHub(options?: InvalidationHubOptions): InvalidationHub;
 function createLocalInvalidationTransport(): InvalidationTransport;
 function createMemoryInvalidationLog(keep?: number): InvalidationLog;
 function eventSourceSource(url: string, createEventSource?: (url: string) => EventSourceLike): InvalidationSource;
 function pollingSource(url: string, options?: PollingSourceOptions): InvalidationSource;
-function pusherSource(channel: PusherChannelLike): InvalidationSource;
+function pusherSource(channel: PusherChannelLike, options?: HostedSourceOptions): InvalidationSource;
 function subscribeToInvalidations(options: InvalidationSubscriptionOptions): () => void;
 function webSocketSource(url: string, options?: WebSocketSourceOptions): InvalidationSource;
 ```
@@ -1451,7 +1458,7 @@ function createMmkvOutboxStorage(mmkv: MmkvLike, options?: KeyValueOutboxOptions
 function netInfoTrigger(netInfo: NetInfoLike): OutboxTrigger;
 ```
 
-## mutaflow/postgres (experimental)
+## mutaflow/postgres
 
 ```ts
 type IdempotencyRecord = {
@@ -1477,14 +1484,17 @@ type PostgresClientLike = {
 } | ((text: string, values?: unknown[]) => Promise<Row[] | {
     rows: Row[];
 }>);
+/** @experimental */
 type PostgresInvalidationLogOptions = {
     tables?: PostgresTables;
     maxAgeMs?: number;
 };
+/** @experimental */
 type PostgresInvalidationTransportOptions = {
     channel?: string;
     reconnectMs?: number;
 };
+/** @experimental */
 type PostgresListenClient = {
     query(text: string): Promise<unknown>;
     on(event: "notification", listener: (notification: Notification) => void): unknown;
@@ -1493,6 +1503,7 @@ type PostgresListenClient = {
     removeListener(event: "error" | "end", listener: (error?: unknown) => void): unknown;
     end?(): Promise<unknown> | unknown;
 };
+/** @experimental */
 type PostgresListenerLike = (() => Promise<PostgresListenClient>) | PostgresListenClient | {
     listen(channel: string, callback: (payload: string) => void): Promise<() => Promise<void> | void>;
 };
@@ -1514,7 +1525,9 @@ type PrunePostgresOptions = {
     invalidationsMaxAgeMs?: number;
 };
 function createPostgresIdempotencyStore(client: PostgresClientLike, options?: PostgresStoreOptions): IdempotencyStore;
+/** @experimental */
 function createPostgresInvalidationLog(client: PostgresClientLike, options?: PostgresInvalidationLogOptions): InvalidationLog;
+/** @experimental */
 function createPostgresInvalidationTransport(client: PostgresClientLike, listener: PostgresListenerLike, options?: PostgresInvalidationTransportOptions): InvalidationTransport;
 function createPostgresRateLimiter(client: PostgresClientLike, options?: {
     tables?: PostgresTables;
@@ -1523,6 +1536,7 @@ function createPostgresSagaStore(client: PostgresClientLike, options?: PostgresS
 function ensurePostgresSchema(client: PostgresClientLike, tables?: PostgresTables): Promise<void>;
 function postgresSchema(tables?: PostgresTables): string[];
 function prunePostgresStores(client: PostgresClientLike, tables?: PostgresTables, options?: PrunePostgresOptions): Promise<number>;
+/** @experimental */
 function splitForNotify(message: InvalidationMessage, limit?: number): string[];
 ```
 
