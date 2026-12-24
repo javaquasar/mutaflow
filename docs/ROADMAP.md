@@ -23,5 +23,6 @@ Where Mutaflow goes next. 1.0 is out, and everything planned up to it has shippe
 | 1.3 | `output`, the schema of what a server action may send back; a new app in one command |
 | 1.4 | fixes for `mutaflow/postgres`, `mutaflow/saga` and the outbox from an app on several servers; `hub.position()` and `since` in realtime |
 | 1.5 | `mutaflow/saga` and the stores of `mutaflow/postgres` are stable; `since` for WebSockets, Pusher and Ably |
+| 1.6 | the outbox on a shared browser and across deployments: `owner`, `version` and `upgrade`, `onFailure` |
 
 The [changelog](../CHANGELOG.md) has the details of each release.

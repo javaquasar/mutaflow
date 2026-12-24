@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.6.0
+
+The offline outbox on a shared browser and across deployments. If people sign in to your app, set `owner`. All four packages are released at 1.6.0, as they move together; only `mutaflow` changed.
+
+### Added
+
+- `owner` in `createMutationOutbox`: a queued change is sent and shown only while the user who made it is signed in. Set it in any app with a sign-in: without it, a change Ann queued offline is sent as Bob when Bob signs in on the same browser.
+- `version` and `upgrade` in `createMutationOutbox`: a change queued before a deployment that changed the input schema is brought into the new shape. The server refused it before, and it was lost.
+- `onFailure` in `createMutationOutbox`: called for a queued change that the server refused, with its input. Such a change used to disappear without a word outside the event log.
+
+### Fixed
+
+- `flush()` counted a queued change as `settled` when its run ended before it was sent, for example because `optimistic.apply` threw. It is still queued, so it counts as `waiting`.
+
 ## 1.5.0
 
 `mutaflow/saga` and the stores of `mutaflow/postgres` are stable, and every way to connect to `mutaflow/realtime` catches up on what a page missed. All four packages are released at 1.5.0, as they move together; only `mutaflow` changed.
