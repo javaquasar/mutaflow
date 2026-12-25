@@ -2,7 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 1.6.1
+
+The packages install on Node.js 22 without a warning. All four packages are released at 1.6.1, as they move together; their code did not change.
 
 ### Changed
 
