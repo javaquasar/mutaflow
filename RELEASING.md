@@ -25,7 +25,7 @@ After it is on npm, move `examples/published-next-app` to `^1.0.0` (package.json
 3. Run `npm run build`
 4. Run `npm run test`
 5. Run `npm run test:security` and `npm run audit:deps`
-6. Review [README.md](README.md) and [packages/mutaflow/README.md](packages/mutaflow/README.md)
+6. Review [README.md](README.md) and [packages/mutaflow/README.md](packages/mutaflow/README.md): both stay short, the details are in [docs/FEATURES.md](docs/FEATURES.md)
 7. Review [CHANGELOG.md](CHANGELOG.md)
 8. Confirm versions in:
    - [package.json](package.json)

@@ -13,7 +13,7 @@ Mutaflow follows semantic versioning.
 
 - Every publish must update [CHANGELOG.md](CHANGELOG.md).
 - Every publish must pass `npm run typecheck`, `npm run build`, and `npm run test`.
-- New public exports should be reflected in both [README.md](README.md) and [packages/mutaflow/README.md](packages/mutaflow/README.md).
+- New public exports should be documented in [docs/FEATURES.md](docs/FEATURES.md), which the site is built from. The READMEs stay short: they name a feature, not every option.
 - Public API changes should update at least one example or smoke test.
 
 ## Recommended First Public Release

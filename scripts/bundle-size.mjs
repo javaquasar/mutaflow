@@ -5,7 +5,7 @@
 //
 //   npm run size              check the budgets
 //   npm run size -- --update  write the current sizes, plus headroom, as budgets
-//   npm run size -- --readme  write the size table of packages/mutaflow/README.md
+//   npm run size -- --readme  write the size table of docs/FEATURES.md
 import { nodeResolve } from "@rollup/plugin-node-resolve";
 import { build, transform } from "esbuild";
 import { rollup } from "rollup";
@@ -16,7 +16,7 @@ import { gzipSync } from "node:zlib";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const budgetFile = path.join(root, "scripts", "bundle-budget.json");
-export const readmeFile = path.join(root, "packages", "mutaflow", "README.md");
+export const readmeFile = path.join(root, "docs", "FEATURES.md");
 
 /**
  * What apps import. `excludes` are strings from modules the import must not

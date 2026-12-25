@@ -17,7 +17,7 @@ A new Next.js app with an optimistic form, rollback and the devtools panel, no d
 npx create-next-app@latest my-app -e https://github.com/javaquasar/mutaflow/tree/main/examples/published-next-app
 ```
 
-In an app you already have: `npm install mutaflow`, then the [Quick Start](packages/mutaflow/README.md#quick-start).
+In an app you already have: `npm install mutaflow`, then the [Quick Start](docs/FEATURES.md#quick-start).
 
 ## Why Mutaflow
 
@@ -187,6 +187,7 @@ export function Posts({ posts }: { posts: Post[] }) {
 
 ## How It Works
 
+- every feature, with its options and examples: [docs/FEATURES.md](docs/FEATURES.md)
 - concept guide: [docs/CONCEPTS.md](docs/CONCEPTS.md)
 - includes step-by-step explanations and Mermaid diagrams for flow runtime, optimistic updates, Next cache integration, devtools, and testkit
 
@@ -198,7 +199,7 @@ export function Posts({ posts }: { posts: Post[] }) {
 
 Mutaflow organizes what happens around the call: optimistic updates, retries and cancellation, cache invalidation declared once for both sides, form field errors, and an event log for devtools and tests.
 
-They work together: `mutaflow/next-safe-action` wraps a safe action into a flow. See the [feature table and an example](packages/mutaflow/README.md#mutaflow-vs-next-safe-action).
+They work together: `mutaflow/next-safe-action` wraps a safe action into a flow. See the [feature table and an example](docs/FEATURES.md#mutaflow-vs-next-safe-action).
 
 ### Mutaflow vs TanStack Query and SWR
 

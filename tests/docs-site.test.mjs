@@ -1,4 +1,4 @@
-// The documentation site: every section of the README has a page, links work
+// The documentation site: every section of docs/FEATURES.md has a page, links work
 // on the site, and the hand-written guide links only to pages that exist.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -6,7 +6,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { FEATURE_PAGES, rewriteLinks, SKIPPED, slugify, splitSections, syncDocs } from "../website/scripts/sync.mjs";
+import { FEATURE_PAGES, rewriteLinks, slugify, splitSections, syncDocs } from "../website/scripts/sync.mjs";
 
 const root = resolve(".");
 
@@ -15,19 +15,19 @@ function generate() {
   return { out, ...syncDocs({ root, out }), cleanup: () => rmSync(out, { recursive: true, force: true }) };
 }
 
-test("every section of the mutaflow README is on a feature page", () => {
-  const readme = readFileSync(join(root, "packages/mutaflow/README.md"), "utf8");
-  const titles = splitSections(readme)
+test("every section of docs/FEATURES.md is on a feature page", () => {
+  const features = readFileSync(join(root, "docs/FEATURES.md"), "utf8");
+  const titles = splitSections(features)
     .map((section) => section.title)
     .filter(Boolean);
-  const placed = new Set([...FEATURE_PAGES.flatMap((page) => page.sections), ...SKIPPED]);
+  const placed = new Set(FEATURE_PAGES.flatMap((page) => page.sections));
 
   assert.deepEqual(
     titles.filter((title) => !placed.has(title)),
     [],
   );
   for (const title of ["Realtime: Other Users' Changes", "Fault Injection", "Multi-step Mutations (Sagas)", "Server Guards"]) {
-    assert.ok(titles.includes(title), `${title} is in the README`);
+    assert.ok(titles.includes(title), `${title} is in docs/FEATURES.md`);
   }
 });
 
@@ -52,7 +52,7 @@ test("the sync writes feature, package, API and concept pages, and a sidebar man
     const realtime = readFileSync(join(site.out, "features/realtime.md"), "utf8");
     assert.match(realtime, /^---\neditLink: false\n---\n\n# Realtime Invalidations/);
     assert.match(realtime, /createInvalidationHub/);
-    assert.match(realtime, /generated from \[packages\/mutaflow\/README\.md\]/);
+    assert.match(realtime, /generated from \[docs\/FEATURES\.md\]/);
 
     const manifest = JSON.parse(readFileSync(join(site.out, ".vitepress/generated.json"), "utf8"));
     assert.equal(manifest.features.length, FEATURE_PAGES.length);
@@ -65,10 +65,11 @@ test("the sync writes feature, package, API and concept pages, and a sidebar man
   }
 });
 
-test("links: README anchors go to the page that has the heading, repository paths go to GitHub", () => {
-  const anchors = new Map([["idempotent-retries", "/features/idempotency"]]);
+test("links: anchors of docs/FEATURES.md go to the page that has the heading, repository paths go to GitHub", () => {
+  const anchors = new Map([["idempotent-retries", "/features/idempotency#idempotent-retries"]]);
   const text = [
     "See [retries](#idempotent-retries), [elsewhere](#nowhere), [docs](../../docs/CONCEPTS.md) and [site](https://example.com).",
+    "And [from a recipe](../../docs/FEATURES.md#idempotent-retries).",
     "![shot](assets/a.svg)",
     "```md",
     "[not a link](#idempotent-retries)",
@@ -78,6 +79,7 @@ test("links: README anchors go to the page that has the heading, repository path
   const rewritten = rewriteLinks(text, { anchors, sourceDir: "packages/mutaflow" });
 
   assert.match(rewritten, /\[retries\]\(\/features\/idempotency#idempotent-retries\)/);
+  assert.match(rewritten, /\[from a recipe\]\(\/features\/idempotency#idempotent-retries\)/);
   assert.match(rewritten, /\[elsewhere\]\(#nowhere\)/);
   assert.match(rewritten, /\[docs\]\(https:\/\/github\.com\/javaquasar\/mutaflow\/blob\/main\/docs\/CONCEPTS\.md\)/);
   assert.match(rewritten, /\[site\]\(https:\/\/example\.com\)/);
@@ -87,11 +89,11 @@ test("links: README anchors go to the page that has the heading, repository path
   assert.equal(slugify("Mutaflow vs `next-safe-action`"), "mutaflow-vs-next-safe-action");
 });
 
-test("a README section without a page fails the sync", () => {
+test("a section without a page fails the sync", () => {
   const fake = mkdtempSync(join(tmpdir(), "mutaflow-fake-"));
 
   try {
-    for (const dir of ["packages/mutaflow", "packages/devtools", "packages/testkit", "packages/eslint-plugin", "docs", "api"]) {
+    for (const dir of ["packages/devtools", "packages/testkit", "packages/eslint-plugin", "docs", "api"]) {
       mkdirSync(join(fake, dir), { recursive: true });
     }
     cpSync(join(root, "api"), join(fake, "api"), { recursive: true });
@@ -99,10 +101,10 @@ test("a README section without a page fails the sync", () => {
     for (const name of ["devtools", "testkit", "eslint-plugin"]) {
       cpSync(join(root, `packages/${name}/README.md`), join(fake, `packages/${name}/README.md`));
     }
-    const readme = readFileSync(join(root, "packages/mutaflow/README.md"), "utf8");
-    writeFileSync(join(fake, "packages/mutaflow/README.md"), `${readme}\n## Brand New Feature\n\nText.\n`);
+    const features = readFileSync(join(root, "docs/FEATURES.md"), "utf8");
+    writeFileSync(join(fake, "docs/FEATURES.md"), `${features}\n## Brand New Feature\n\nText.\n`);
 
-    assert.throws(() => syncDocs({ root: fake, out: join(fake, "site") }), /README sections with no page: Brand New Feature/);
+    assert.throws(() => syncDocs({ root: fake, out: join(fake, "site") }), /FEATURES\.md sections with no page: Brand New Feature/);
   } finally {
     rmSync(fake, { recursive: true, force: true });
   }
