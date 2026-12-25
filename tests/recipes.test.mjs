@@ -12,7 +12,6 @@ import { isNextSafeActionError } from "../packages/mutaflow/dist/next-safe-actio
 import { createResourceStore } from "../packages/mutaflow/dist/index.js";
 import { loadExample } from "./helpers/load-example.mjs";
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const deferred = () => {
   let resolve;
   let reject;
@@ -25,12 +24,19 @@ const deferred = () => {
 
 test("file upload: the file shows at once, reports progress, and Cancel takes it out", async () => {
   const { createUploadFlow, store, uploadsKey, progressKey } = await loadExample("recipes/upload.ts");
+  // dog.png stops after its first progress, so it is still uploading when it is cancelled.
+  const dogProgress = deferred();
   const send = (file, { signal, onProgress }) =>
     new Promise((resolve, reject) => {
       let loaded = 0;
       const timer = setInterval(() => {
         loaded += 1;
         onProgress(loaded / 4);
+        if (file.name === "dog.png") {
+          clearInterval(timer);
+          dogProgress.resolve();
+          return;
+        }
         if (loaded === 4) {
           clearInterval(timer);
           resolve({ url: `/files/${file.name}` });
@@ -52,7 +58,7 @@ test("file upload: the file shows at once, reports progress, and Cancel takes it
 
   const cancel = new AbortController();
   const cancelled = runFlow(uploadFile, { id: "b", file: { name: "dog.png" } }, { store, signal: cancel.signal });
-  await sleep(12);
+  await dogProgress.promise;
   assert.ok(store.get(progressKey).b > 0, "progress arrives while uploading");
   cancel.abort();
 
