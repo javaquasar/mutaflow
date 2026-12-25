@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Changed
+
+- Node.js 22.12 and later is supported again; since 0.8 the packages asked for Node 24. The code did not need a change, and CI runs the tests on 22.12.0, 24 and 26. Node 22 is supported until its end of life in April 2027.
+
 ## 1.6.0
 
 The offline outbox on a shared browser and across deployments. If people sign in to your app, set `owner`. All four packages are released at 1.6.0, as they move together; only `mutaflow` changed.

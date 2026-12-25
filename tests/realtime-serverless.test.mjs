@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 
 import { PGlite } from "@electric-sql/pglite";
 
+import "./helpers/web-locks.mjs";
 import { createFlow, createMutationEventStore, runFlow } from "../packages/mutaflow/dist/index.js";
 import {
   ablySource,

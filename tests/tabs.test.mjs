@@ -1,9 +1,10 @@
-// Cross-tab coordination. Node has BroadcastChannel and the Web Locks API, so
+// Cross-tab coordination. Node has BroadcastChannel and (since 24.5) the Web Locks API, so
 // two "tabs" here are two event stores (and two flow definitions with the
 // same name, as two pages would load) in one process.
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import "./helpers/web-locks.mjs";
 import {
   createFlow,
   createMutationEventStore,

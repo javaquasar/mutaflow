@@ -4,7 +4,7 @@ Thanks for your interest in contributing to Mutaflow.
 
 ## Local Setup
 
-Node.js 24.5 or later (`.nvmrc`; with nvm, `nvm use`). The tests use the Web Locks API (`navigator.locks`) that Node has since 24.5, and CI runs on Node 24.
+Node.js 24 (`.nvmrc`; with nvm, `nvm use`). The packages support Node 22.12 and later, and CI runs the tests on 22.12, 24 and 26. Tests that need the Web Locks API (`navigator.locks`), which Node has since 24.5, import `tests/helpers/web-locks.mjs`: it stands in on older versions.
 
 ```powershell
 npm install

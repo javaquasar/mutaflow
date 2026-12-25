@@ -19,7 +19,7 @@ Or start from a working Next.js app, a todo list with an optimistic form, rollba
 npx create-next-app@latest my-app -e https://github.com/javaquasar/mutaflow/tree/main/examples/published-next-app
 ```
 
-On the server it needs Node.js 24 or later, or an edge runtime: the server entry points (`mutaflow/next/server`, `http`, `realtime`, `redis`, `saga`) use only web APIs, and CI runs them in Cloudflare's workerd and Vercel's Edge Runtime. In the browser and in React Native it needs nothing beyond what React 19 needs.
+On the server it needs Node.js 22.12 or later (Node 22 is supported until its end of life in April 2027), or an edge runtime: the server entry points (`mutaflow/next/server`, `http`, `realtime`, `redis`, `saga`) use only web APIs, and CI runs them in Cloudflare's workerd and Vercel's Edge Runtime. In the browser and in React Native it needs nothing beyond what React 19 needs.
 
 ## Quick Start
 

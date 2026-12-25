@@ -21,7 +21,7 @@
   "type": "module",
   "sideEffects": false,
   "engines": {
-    "node": ">=24"
+    "node": ">=22.12"
   },
   "main": "./dist/index.js",
   "module": "./dist/index.js",

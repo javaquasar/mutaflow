@@ -3,6 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import "./helpers/web-locks.mjs";
 import { actionFailure, createFlow, createResourceStore, runFlow } from "../packages/mutaflow/dist/index.js";
 import { createMemoryOutboxStorage, createMutationOutbox } from "../packages/mutaflow/dist/outbox.js";
 

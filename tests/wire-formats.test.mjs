@@ -10,6 +10,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import "./helpers/web-locks.mjs";
 import {
   actionFailure,
   conflictFailure,

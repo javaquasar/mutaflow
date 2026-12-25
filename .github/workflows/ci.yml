@@ -20,9 +20,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The LTS lines: 24, the oldest the packages support (engines.node),
-        # and 26. A newer line goes here when it becomes LTS.
-        node: [24.x, 26.x]
+        # The oldest version the packages support (engines.node), and the LTS
+        # lines 24 and 26. A newer line goes here when it becomes LTS.
+        # Node 22 goes after its end of life, April 2027.
+        node: [22.12.0, 24.x, 26.x]
     steps:
       - uses: actions/checkout@v7
 
