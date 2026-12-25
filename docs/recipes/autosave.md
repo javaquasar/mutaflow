@@ -31,6 +31,6 @@ export function useSaveStatus() {
 
 - **Send changes, not the document.** Each run carries the fields that changed, and `merge` combines them, so one request carries all of them.
 - **Offline**, the merged runs are one outbox entry. The draft on screen keeps the merged change until the outbox sends it, after a reload too.
-- **A conflict** with someone else's edit comes back as an `actionFailure` with `conflict`. See [Conflicts](../../packages/mutaflow/README.md#conflicts) for three-way merging.
+- **A conflict** with someone else's edit comes back as an `actionFailure` with `conflict`. See [Conflicts](../FEATURES.md#conflicts) for three-way merging.
 
 The full example is [examples/integrations/src/recipes/autosave.ts](../../examples/integrations/src/recipes/autosave.ts); `tests/recipes.test.mjs` runs it.

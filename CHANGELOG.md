@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.6.2
+
+A shorter README on npm. All four packages are released at 1.6.2, as they move together; their code did not change.
+
+### Changed
+
+- The README of `mutaflow` is a short overview with a quick start. The details of every feature moved to [docs/FEATURES.md](docs/FEATURES.md) and stay on the documentation site, at the same addresses.
+
 ## 1.6.1
 
 The packages install on Node.js 22 without a warning. All four packages are released at 1.6.1, as they move together; their code did not change.

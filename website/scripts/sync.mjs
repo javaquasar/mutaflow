@@ -1,6 +1,6 @@
 // Builds the generated pages of the site from the sources the repository
-// already keeps up to date: the sections of packages/mutaflow/README.md become
-// feature pages, the other package READMEs become package pages, docs/ becomes
+// already keeps up to date: the sections of docs/FEATURES.md become feature
+// pages, the READMEs of the other packages become package pages, docs/ becomes
 // guide pages, and api/*.md becomes the API reference. The hand-written pages
 // (index.md, guide/*.md) stay as they are.
 //
@@ -11,10 +11,13 @@ import { fileURLToPath } from "node:url";
 
 const REPO_URL = "https://github.com/javaquasar/mutaflow";
 
+/** The source of the feature pages. */
+const FEATURES_FILE = "docs/FEATURES.md";
+
 /**
- * Where each `## ` section of the mutaflow README goes. A section that is not
- * listed here (and not in SKIPPED) fails the sync, so new functionality in the
- * README cannot be left out of the site.
+ * Where each `## ` section of docs/FEATURES.md goes. A section that is not
+ * listed here fails the sync, so new functionality cannot be left out of the
+ * site.
  */
 export const FEATURE_PAGES = [
   { group: "Basics", slug: "quick-start", title: "Quick Start", sections: ["Install", "Quick Start"] },
@@ -43,9 +46,6 @@ export const FEATURE_PAGES = [
   { group: "Integrations", slug: "comparison", title: "Comparison", sections: ["Why Mutaflow", "Comparison"] },
   { group: "Integrations", slug: "entry-points", title: "Entry Points", sections: ["Key Surfaces", "Ecosystem"] },
 ];
-
-/** README sections that are about the repository, not about the library. */
-export const SKIPPED = ["Visuals", "Examples", "Status"];
 
 export const PACKAGE_PAGES = [
   { slug: "devtools", title: "@mutaflow/devtools", source: "packages/devtools/README.md" },
@@ -107,7 +107,7 @@ function headings(markdown) {
 }
 
 /**
- * Makes the links of a page work on the site: anchors of the README point to
+ * Makes the links of a page work on the site: anchors of docs/FEATURES.md point to
  * the page that has the heading now, and links relative to the repository
  * point to GitHub.
  */
@@ -124,12 +124,16 @@ export function rewriteLinks(markdown, { anchors, sourceDir }) {
         if (/^(https?:|mailto:)/.test(href)) return match;
 
         if (href.startsWith("#")) {
-          const page = anchors.get(href.slice(1));
-          return page ? `${bang}[${text}](${page}${href})` : match;
+          const target = anchors.get(href.slice(1));
+          return target ? `${bang}[${text}](${target})` : match;
         }
 
-        // A file of the repository: show it on GitHub.
         const path = join(sourceDir, href).replace(/\\/g, "/").replace(/^\.\//, "");
+        // A section of docs/FEATURES.md is a page here.
+        const [file, anchor] = path.split("#");
+        if (file === FEATURES_FILE && anchors.has(anchor)) return `${bang}[${text}](${anchors.get(anchor)})`;
+
+        // Any other file of the repository: show it on GitHub.
         const kind = bang ? "raw" : "blob";
         return kind === "raw"
           ? `${bang}[${text}](https://raw.githubusercontent.com/javaquasar/mutaflow/main/${path})`
@@ -166,27 +170,28 @@ function editLink(source) {
 
 /** Writes the generated pages under `out` and returns what it wrote. */
 export function syncDocs({ root, out }) {
-  const readme = readFileSync(join(root, "packages/mutaflow/README.md"), "utf8");
-  const sections = splitSections(readme).filter((section) => section.title);
+  const features = readFileSync(join(root, FEATURES_FILE), "utf8");
+  const sections = splitSections(features).filter((section) => section.title);
   const byTitle = new Map(sections.map((section) => [section.title, section]));
 
-  const mapped = new Set([...FEATURE_PAGES.flatMap((page) => page.sections), ...SKIPPED]);
+  const mapped = new Set(FEATURE_PAGES.flatMap((page) => page.sections));
   const unmapped = sections.map((section) => section.title).filter((title) => !mapped.has(title));
   if (unmapped.length > 0) {
-    throw new Error(`sync: README sections with no page: ${unmapped.join(", ")}. Add them to FEATURE_PAGES or SKIPPED.`);
+    throw new Error(`sync: ${FEATURES_FILE} sections with no page: ${unmapped.join(", ")}. Add them to FEATURE_PAGES.`);
   }
-  const missing = [...mapped].filter((title) => !SKIPPED.includes(title) && !byTitle.has(title));
+  const missing = [...mapped].filter((title) => !byTitle.has(title));
   if (missing.length > 0) {
-    throw new Error(`sync: FEATURE_PAGES lists sections the README does not have: ${missing.join(", ")}.`);
+    throw new Error(`sync: FEATURE_PAGES lists sections ${FEATURES_FILE} does not have: ${missing.join(", ")}.`);
   }
 
-  // Every heading of the README, by anchor, to the page it is on now.
+  // Every heading of docs/FEATURES.md, by anchor, to its place on the site.
   const anchors = new Map();
   for (const page of FEATURE_PAGES) {
-    for (const title of page.sections) {
-      anchors.set(slugify(title), `/features/${page.slug}`);
+    for (const [index, title] of page.sections.entries()) {
+      // The first section's heading is the page title, which may read differently: link to the page.
+      anchors.set(slugify(title), index === 0 ? `/features/${page.slug}` : `/features/${page.slug}#${slugify(title)}`);
       for (const heading of headings(byTitle.get(title).body)) {
-        anchors.set(slugify(heading), `/features/${page.slug}`);
+        anchors.set(slugify(heading), `/features/${page.slug}#${slugify(heading)}`);
       }
     }
   }
@@ -221,8 +226,8 @@ ${text}`
         return index === 0 ? text : `## ${title}\n\n${text}`;
       })
       .join("\n\n");
-    const markdown = rewriteLinks(body, { anchors, sourceDir: "packages/mutaflow" });
-    write(`features/${page.slug}.md`, `# ${page.title}\n\n${escapeVue(markdown)}${editLink("packages/mutaflow/README.md")}`);
+    const markdown = rewriteLinks(body, { anchors, sourceDir: dirname(FEATURES_FILE) });
+    write(`features/${page.slug}.md`, `# ${page.title}\n\n${escapeVue(markdown)}${editLink(FEATURES_FILE)}`);
   }
 
   for (const page of PACKAGE_PAGES) {

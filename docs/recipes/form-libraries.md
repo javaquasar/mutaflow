@@ -57,6 +57,6 @@ The flow runs in the async submit validator. Whatever the validator returns beco
 ## Both
 
 - **Typed codes.** With the codes declared in `defineMutation`, `isFlowActionError(result.error, createTodo)` types `result.error.code`. Use it for a failure that needs more than a message, such as `"rate_limited"` with `retryAfterMs`.
-- **No JavaScript, no form.** These forms need JavaScript. For a form that must work before the page is hydrated, use `useFlowForm` with `formAction` (see [Before JavaScript has loaded](../../packages/mutaflow/README.md#before-javascript-has-loaded)).
+- **No JavaScript, no form.** These forms need JavaScript. For a form that must work before the page is hydrated, use `useFlowForm` with `formAction` (see [Before JavaScript has loaded](../FEATURES.md#before-javascript-has-loaded)).
 
 The full examples are [react-hook-form.tsx](../../examples/integrations/src/recipes/forms/react-hook-form.tsx) and [tanstack-form.tsx](../../examples/integrations/src/recipes/forms/tanstack-form.tsx), with the shared [create-todo.ts](../../examples/integrations/src/recipes/forms/create-todo.ts). `tests/form-recipes.test.mjs` renders both with the real libraries.
