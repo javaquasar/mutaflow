@@ -1,6 +1,6 @@
 {
   "name": "@mutaflow/testkit",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "Testing helpers for Mutaflow: assertions on events, optimistic state, rollbacks and cache invalidation, race fuzzing, recording replay and contract coverage",
   "keywords": [
     "mutaflow",
@@ -25,7 +25,7 @@
   "type": "module",
   "sideEffects": false,
   "engines": {
-    "node": ">=24"
+    "node": ">=22.12"
   },
   "main": "./dist/index.js",
   "module": "./dist/index.js",

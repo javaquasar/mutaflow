@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 
 import { IDBFactory } from "fake-indexeddb";
 
+import "./helpers/web-locks.mjs";
 import { actionFailure, createFlow, createMutationEventStore, runFlow } from "../packages/mutaflow/dist/index.js";
 import { createMemoryIdempotencyStore, withFlowContract } from "../packages/mutaflow/dist/next/server.js";
 import {

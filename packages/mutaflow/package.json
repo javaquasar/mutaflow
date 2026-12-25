@@ -1,6 +1,6 @@
 {
   "name": "mutaflow",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "Mutations that survive real users: optimistic UI, retries, conflicts, offline queues and cache invalidation for React and Next.js",
   "keywords": [
     "react",
@@ -29,7 +29,7 @@
   "type": "module",
   "sideEffects": false,
   "engines": {
-    "node": ">=24"
+    "node": ">=22.12"
   },
   "main": "./dist/index.js",
   "module": "./dist/index.js",

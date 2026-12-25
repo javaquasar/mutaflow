@@ -1,6 +1,6 @@
 {
   "name": "@mutaflow/devtools",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "Devtools for Mutaflow: every mutation run on a timeline, fault injection, time travel through recordings and the offline outbox, in a floating panel for development",
   "keywords": [
     "mutaflow",
@@ -25,7 +25,7 @@
   "type": "module",
   "sideEffects": false,
   "engines": {
-    "node": ">=24"
+    "node": ">=22.12"
   },
   "main": "./dist/index.js",
   "module": "./dist/index.js",
