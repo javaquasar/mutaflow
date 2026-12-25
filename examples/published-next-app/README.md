@@ -54,7 +54,7 @@ To try unpublished packages, build and pack them from the repository root, then 
 ```powershell
 npm run build
 npm pack --workspace mutaflow --workspace @mutaflow/devtools --pack-destination $env:TEMP
-npm install --no-save "$env:TEMP\mutaflow-1.6.0.tgz" "$env:TEMP\mutaflow-devtools-1.6.0.tgz"
+npm install --no-save "$env:TEMP\mutaflow-1.6.1.tgz" "$env:TEMP\mutaflow-devtools-1.6.1.tgz"
 ```
 
 On CodeSandbox it runs in a Devbox, a Linux VM: `.codesandbox/tasks.json` installs from npm and starts `npm run dev`, and the app is on port 3000. The Next.js issue badge there may show that `csb-sw.js` could not be registered: that is CodeSandbox's own service worker, not the app.
