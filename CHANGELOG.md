@@ -2,7 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 1.6.2
+
+A shorter README on npm. All four packages are released at 1.6.2, as they move together; their code did not change.
 
 ### Changed
 
