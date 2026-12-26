@@ -13,6 +13,7 @@ examples/react-router-app/build/
 examples/react-router-app/.react-router/
 examples/tanstack-start-app/dist/
 examples/tanstack-start-app/.tanstack/
+examples/tanstack-query-app/dist/
 **/test-results/
 **/playwright-report/
 

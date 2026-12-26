@@ -1259,7 +1259,10 @@ function Todos() {
 
 - `queryTarget(queryKey)` is the resource key of a query: `"todos"` for `["todos"]`, JSON for longer keys (`queryTarget(["todos", id])`). SWR keys must be strings.
 - By default a tag refreshes the query key it splits into at dots (`"todos.byId.t1"` → `["todos", "byId", "t1"]`), which TanStack Query matches as a prefix; SWR revalidates the key equal to the tag. Pass `queryKey(entry)` or `key(entry)` to map them yourself. Paths are skipped.
+- An update for a query that has no data yet waits, and shows when the data lands. After an offline reload, the queued changes appear with the list, not as the list.
+- An added item whose answer was lost can show twice until the retry: once from a refetch, once from its optimistic update. To avoid it, make the id in the browser, send it as part of the input, and skip the insert in `apply` when the list already has it.
 - Both stores work with `useResource`, the outbox (queued changes stay in the cache until sent) and `useMutationState`. The modules do not import TanStack Query; `mutaflow/swr` needs `swr` 2.
+- A complete app: [`examples/tanstack-query-app`](https://github.com/javaquasar/mutaflow/tree/main/examples/tanstack-query-app) has one list twice, with mutaflow and with `useMutation`, and buttons that make things go wrong in both.
 
 ## Bundle Size
 
@@ -1273,7 +1276,7 @@ The packages are ESM with `sideEffects: false`, and each feature is its own modu
 | `useOptimisticFlow` | 7.5 kB |
 | `defineMutation`, `createServerActionAdapter` (`mutaflow/next`) | 1.7 kB |
 | `createMutationOutbox`, IndexedDB storage | 8.2 kB |
-| `createQueryCacheStore` (`mutaflow/query`) | 1.5 kB |
+| `createQueryCacheStore` (`mutaflow/query`) | 1.6 kB |
 | `MutaflowDevtools` overlay (`@mutaflow/devtools`) | 6.5 kB |
 | everything in `mutaflow` | 10.7 kB |
 <!-- size-table:end -->

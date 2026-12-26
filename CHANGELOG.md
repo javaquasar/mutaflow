@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Added
+
+- An example app for TanStack Query, [examples/tanstack-query-app](examples/tanstack-query-app): one list twice, with mutaflow and with `useMutation`, and buttons that refuse a change, lose an answer, or go offline.
+
+### Fixed
+
+- `mutaflow/query` and `mutaflow/swr`: an optimistic update for a query that had not loaded yet, such as a queued change after an offline reload, was written as the data of the query. The page showed a list of one, and with a `staleTime` the real list was never fetched. The update now waits and shows when the data lands, also when a persisted cache is restored. `optimistic.apply` is no longer called without data.
+
 ## 1.6.2
 
 A shorter README on npm. All four packages are released at 1.6.2, as they move together; their code did not change.
