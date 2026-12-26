@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { JSDOM } from "jsdom";
-import { QueryClient, QueryObserver } from "@tanstack/query-core";
+import { dehydrate, hydrate, QueryClient, QueryObserver } from "@tanstack/query-core";
 
 import { createFlow, createMutationEventStore, runFlow } from "../packages/mutaflow/dist/index.js";
 import {
@@ -162,6 +162,110 @@ test("TanStack Query: observers see the optimistic data, and successful runs inv
   unsubscribe();
   stop();
   store.dispose();
+});
+
+const addTea = (todos = []) => [...todos, { id: "temp", title: "Tea", done: false }];
+const titles = (todos) => todos?.map((todo) => todo.title);
+
+test("TanStack Query: an update for a query that has not loaded waits for its data, and the query still loads", async () => {
+  const server = createServer();
+  // With a staleTime, a query that has data does not fetch when it mounts.
+  const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000 } } });
+  const store = createQueryCacheStore(queryClient);
+
+  // As an outbox does after a reload, before the page has loaded the list.
+  store.addLayer("todos", "queued", addTea);
+  store.addLayer("todos", "strict", (todos) => todos.map((todo) => ({ ...todo, done: true })));
+  assert.equal(queryClient.getQueryData(["todos"]), undefined, "a list of one is not shown as the list");
+  assert.equal(store.pendingLayers("todos"), 2);
+
+  const observer = new QueryObserver(queryClient, { queryKey: ["todos"], queryFn: server.fetch });
+  const unsubscribe = observer.subscribe(() => {});
+  await sleep(10);
+  assert.equal(server.fetches, 1);
+  assert.deepEqual(titles(observer.getCurrentResult().data), ["Oat milk", "Dentist", "Tea"]);
+  assert.deepEqual(done(observer.getCurrentResult().data), [true, true, true]);
+
+  store.removeLayer("todos", "strict");
+  store.removeLayer("todos", "queued");
+  assert.deepEqual(titles(queryClient.getQueryData(["todos"])), ["Oat milk", "Dentist"]);
+  unsubscribe();
+  store.dispose();
+  queryClient.clear();
+});
+
+test("TanStack Query: a run that succeeds before the query loads leaves no partial data", async () => {
+  const queryClient = new QueryClient();
+  const store = createQueryCacheStore(queryClient);
+  store.addLayer("todos", "run", addTea);
+  assert.equal(
+    store.commitLayer("todos", "run", (todos) => [...todos, { id: "extra" }]),
+    true,
+  );
+  assert.equal(queryClient.getQueryData(["todos"]), undefined);
+  assert.equal(store.pendingLayers("todos"), 0);
+  store.dispose();
+});
+
+test("TanStack Query: queued updates show over a cache restored from disk", async () => {
+  const saved = new QueryClient();
+  saved.setQueryData(["todos"], createServer().todos);
+  const state = dehydrate(saved);
+
+  for (const mounted of [false, true]) {
+    const queryClient = new QueryClient();
+    const store = createQueryCacheStore(queryClient);
+    store.addLayer("todos", "queued", addTea);
+    // With a component already waiting for the query, the restored state is set on it.
+    if (mounted) queryClient.getQueryCache().build(queryClient, { queryKey: ["todos"] });
+    hydrate(queryClient, state);
+
+    assert.deepEqual(titles(queryClient.getQueryData(["todos"])), ["Oat milk", "Dentist", "Tea"], `mounted: ${mounted}`);
+    assert.deepEqual(titles(store.getConfirmed("todos")), ["Oat milk", "Dentist"]);
+    store.dispose();
+    queryClient.clear();
+  }
+  saved.clear();
+});
+
+test("TanStack Query: cancelling a refetch does not apply an update twice", async () => {
+  const server = createServer();
+  const queryClient = new QueryClient();
+  const store = createQueryCacheStore(queryClient);
+  await queryClient.fetchQuery({ queryKey: ["todos"], queryFn: server.fetch });
+  store.addLayer("todos", "run", addTea);
+
+  const refetch = queryClient.fetchQuery({ queryKey: ["todos"], queryFn: () => sleep(50).then(server.fetch) }).catch(() => {});
+  await queryClient.cancelQueries({ queryKey: ["todos"] });
+  await refetch;
+
+  assert.deepEqual(titles(queryClient.getQueryData(["todos"])), ["Oat milk", "Dentist", "Tea"]);
+  store.dispose();
+  queryClient.clear();
+});
+
+test("SWR: an update for a key that has not loaded waits for its data", async () => {
+  const store = createSwrStore();
+  const cache = store.provider(new Map());
+  const shown = [];
+  store.connect(async (key, value) => {
+    shown.push(value);
+    cache.set(key, { ...cache.get(key), data: value });
+  });
+
+  store.addLayer("todos", "queued", addTea);
+  assert.equal(store.get("todos"), undefined);
+  assert.deepEqual(shown, []);
+
+  cache.set("todos", { data: createServer().todos });
+  assert.deepEqual(titles(store.get("todos")), ["Oat milk", "Dentist", "Tea"]);
+
+  store.removeLayer("todos", "queued");
+  assert.deepEqual(titles(store.get("todos")), ["Oat milk", "Dentist"]);
+
+  store.addLayer("other", "run", addTea);
+  assert.equal(store.commitLayer("other", "run"), true);
+  assert.equal(store.get("other"), undefined);
 });
 
 async function render(element) {
