@@ -2,7 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 1.6.3
+
+A fix for `mutaflow/query` and `mutaflow/swr`, found by a new example app. All four packages are released at 1.6.3, as they move together; only `mutaflow` changed.
 
 ### Added
 
@@ -10,7 +12,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
-- `mutaflow/query` and `mutaflow/swr`: an optimistic update for a query that had not loaded yet, such as a queued change after an offline reload, was written as the data of the query. The page showed a list of one, and with a `staleTime` the real list was never fetched. The update now waits and shows when the data lands, also when a persisted cache is restored. `optimistic.apply` is no longer called without data.
+- `mutaflow/query` and `mutaflow/swr`: an optimistic update for a query that had not loaded yet, such as a queued change after an offline reload, was written as the data of the query. The page showed a list of one, and with a `staleTime` the real list was not fetched until that ran out. The update now waits and shows when the data lands, also when a persisted cache is restored. With these two stores, `optimistic.apply` is no longer called without data.
 
 ## 1.6.2
 
