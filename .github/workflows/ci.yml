@@ -406,6 +406,7 @@ jobs:
         include:
           - { name: React Router, app: react-router-app }
           - { name: TanStack Start, app: tanstack-start-app }
+          - { name: TanStack Query, app: tanstack-query-app }
     defaults:
       run:
         working-directory: examples/${{ matrix.app }}
@@ -440,6 +441,7 @@ jobs:
 
       # Mutations over HTTP next to loaders: nothing flickers while the loaders
       # run again, offline renames, conflicts, and the form without JavaScript.
+      # For TanStack Query: the same list with mutaflow and with useMutation.
       - name: End-to-end tests
         run: npm run test:e2e
 

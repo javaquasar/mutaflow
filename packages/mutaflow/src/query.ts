@@ -64,7 +64,8 @@ export function queryKeyOf(target: string): QueryKeyLike {
  * flight are layers over it. The cache holds the data with the layers
  * applied, so `useQuery` shows the optimistic state; when a refetch lands,
  * its data becomes the confirmed value and the layers are applied again on
- * top, so a change that is still on its way is not lost.
+ * top, so a change that is still on its way is not lost. For a query that
+ * has no data yet, an update waits and shows when the data lands.
  *
  * ```ts
  * const store = createQueryCacheStore(queryClient);
@@ -103,6 +104,15 @@ export function createQueryCacheStore(queryClient: QueryClientLike): LayeredReso
     }
   }
 
+  /**
+   * An update for a query without data yet: it waits, and applies when the
+   * data lands. Applied to nothing, "add this item" would become a list of one
+   * that the query takes for its data, and with a `staleTime` never loads.
+   */
+  function onceLoaded<TValue>(change: (current: TValue | undefined) => TValue) {
+    return (current: TValue | undefined) => (current === undefined ? current : change(current)) as TValue;
+  }
+
   function untrackIfSettled(target: string) {
     if (tracked.has(target) && layers.pendingLayers(target) === 0) {
       tracked.delete(target);
@@ -110,13 +120,21 @@ export function createQueryCacheStore(queryClient: QueryClientLike): LayeredReso
   }
 
   const stopCache = queryClient.getQueryCache().subscribe((event) => {
-    if (writing || event.type !== "updated" || event.action?.type !== "success") {
+    if (writing) {
       return;
     }
 
     const target = queryTarget(event.query.queryKey);
+    const fetched = event.type === "updated" && event.action?.type === "success";
+    // The first data of a query may also be restored, e.g. by a persister.
+    // Later on, "setState" can be a cancelled fetch going back to what it
+    // showed, with the layers in it: not fresh data.
+    const restored =
+      (event.type === "added" || (event.type === "updated" && event.action?.type === "setState")) &&
+      event.query.state.data !== undefined &&
+      layers.getConfirmed(target as ResourceKey<unknown>) === undefined;
 
-    if (tracked.has(target)) {
+    if (tracked.has(target) && (fetched || restored)) {
       // Fresh data from the server (or the app): the layers go on top again.
       layers.set(target as ResourceKey<unknown>, event.query.state.data);
       write(target);
@@ -174,7 +192,7 @@ export function createQueryCacheStore(queryClient: QueryClientLike): LayeredReso
       track(target);
 
       try {
-        layers.addLayer(target, id, apply);
+        layers.addLayer(target, id, onceLoaded(apply));
       } catch (error) {
         if (isNew) {
           untrackIfSettled(target);
@@ -196,7 +214,7 @@ export function createQueryCacheStore(queryClient: QueryClientLike): LayeredReso
     },
 
     commitLayer(target, id, then) {
-      if (!tracked.has(target) || !layers.commitLayer(target, id, then)) {
+      if (!tracked.has(target) || !layers.commitLayer(target, id, then && onceLoaded(then))) {
         return false;
       }
 

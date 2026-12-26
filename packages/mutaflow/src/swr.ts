@@ -99,7 +99,18 @@ export function createSwrStore(): SwrStore {
   }
 
   function write(key: string) {
-    show(key, layers.get(key as ResourceKey<unknown>));
+    const value = layers.get(key as ResourceKey<unknown>);
+    if (value !== undefined || read(key) !== undefined) {
+      show(key, value);
+    }
+  }
+
+  /**
+   * An update for a key without data yet: it waits, and applies when the data
+   * lands. Applied to nothing, "add this item" would show as a list of one.
+   */
+  function onceLoaded<TValue>(change: (current: TValue | undefined) => TValue) {
+    return (current: TValue | undefined) => (current === undefined ? current : change(current)) as TValue;
   }
 
   function track(key: string) {
@@ -207,7 +218,7 @@ export function createSwrStore(): SwrStore {
       track(key);
 
       try {
-        layers.addLayer!(key, id, apply);
+        layers.addLayer!(key, id, onceLoaded(apply));
       } catch (error) {
         if (isNew) {
           untrackIfSettled(key);
@@ -229,7 +240,7 @@ export function createSwrStore(): SwrStore {
     },
 
     commitLayer(key, id, then) {
-      if (!tracked.has(key) || !layers.commitLayer!(key, id, then)) {
+      if (!tracked.has(key) || !layers.commitLayer!(key, id, then && onceLoaded(then))) {
         return false;
       }
 
