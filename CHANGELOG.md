@@ -2,7 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 1.7.0
+
+A change survives the page it was made on. The default of the React hooks changed: read the first entry if you relied on a run being cancelled when its component unmounts. All four packages are released at 1.7.0, as they move together; only `mutaflow` changed.
 
 ### Changed
 
