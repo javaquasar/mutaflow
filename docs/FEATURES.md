@@ -150,9 +150,20 @@ createPost.run({ title: "Hello" }, { onSuccess: (post) => router.push(`/posts/${
 - `onSuccess(data, input, result)` after a success; `onError(error, input, result)` after a failure, also when an outbox queued the run (`result.queued`); `onSettled(result, input)` after either, and after a cancelled run.
 - They are called after the optimistic update is gone. To load new data under it, use [`refresh`](#other-frameworks-http).
 - A run that ends after a re-render calls the callbacks of the latest render. None is called after the component unmounted or `reset()`.
+- The run itself goes on after the component unmounted: see [below](#when-the-user-leaves-the-page).
 - A callback that throws is logged and does not change the result.
 - `result.mutationId` is the id the server action got as `context.mutationId`, the same for every retry: use it to ask the server about this run, e.g. the steps of a saga.
 - These are for the UI. The `onSuccess` / `onError` / `onSettled` of `createFlow` are part of the run: they run outside React too, and an error thrown in its `onSuccess` fails the run.
+
+### When the user leaves the page
+
+A user who clicks "Save" and goes to the next page expects the change to be saved. So a run does not end with the component that started it: it is sent, retried and refreshes the caches as if the component were still there. That includes a change that was still waiting, in an undo window or for typing to pause (`coalesce`).
+
+- The callbacks of the hook and of `run` are not called any more: there is nothing left to show them. For a failure the user should hear about anyway, use the `onError` of `createFlow`, or watch `events` in the layout of the app (`useMutationState`, `useMutationEvents`).
+- An undo window goes on without its button, if the button was in that component. To let users undo from the next page, call the hook in the layout, and show the button there.
+- `useFlow(flow, { cancelOnUnmount: true })` cancels the runs instead when the component unmounts, or when React's `<Activity>` hides it. Use it for work that is of no use without the component, such as a preview or a search. All three hooks take it. Before 1.7 this was the default.
+- React holds back a navigation while a form or `useOptimistic` waits for the server, so with `useOptimisticFlow` and `useFlowForm` the next page can wait for the answer. It does not wait for an undo window of `useOptimisticFlow`. `useFlow` never holds a navigation back.
+- This is about moving within the app. A closed tab or a reload ends everything on the page: the [offline outbox](#offline-outbox) keeps changes through that.
 
 ## One Definition per Mutation
 
@@ -1272,8 +1283,8 @@ The packages are ESM with `sideEffects: false`, and each feature is its own modu
 | Import | gzip |
 |---|---|
 | `createFlow`, `runFlow` | 6.1 kB |
-| `useFlow`, `createResourceStore`, `useResource` | 7.5 kB |
-| `useOptimisticFlow` | 7.5 kB |
+| `useFlow`, `createResourceStore`, `useResource` | 7.6 kB |
+| `useOptimisticFlow` | 7.9 kB |
 | `defineMutation`, `createServerActionAdapter` (`mutaflow/next`) | 1.7 kB |
 | `createMutationOutbox`, IndexedDB storage | 8.2 kB |
 | `createQueryCacheStore` (`mutaflow/query`) | 1.6 kB |

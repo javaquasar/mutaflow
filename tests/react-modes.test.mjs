@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 assert.equal(typeof window, "undefined", "the server part needs a process with no DOM");
 
 const React = (await import("react")).default;
-const { StrictMode, act } = await import("react");
+const { Activity, StrictMode, act, startTransition, useState } = await import("react");
 const { renderToString } = await import("react-dom/server");
 const mutaflow = await import("../packages/mutaflow/dist/index.js");
 const hooks = await import("../packages/mutaflow/dist/react.js");
@@ -304,7 +304,7 @@ test("StrictMode: a run calls the action once, reports each event once, and unmo
   deps.outbox.stop?.();
 });
 
-test("StrictMode: the second mount does not abort a run, and unmounting still does", async () => {
+test("StrictMode: the second mount does not abort a run, and unmounting does with cancelOnUnmount", async () => {
   let release;
   // An action that stops on its signal, as a fetch does: a run waits for its action.
   const deps = setup({
@@ -316,7 +316,7 @@ test("StrictMode: the second mount does not abort a run, and unmounting still do
   });
   let api;
   function Saver() {
-    api = useFlow(deps.toggle, { events: deps.events, store: deps.store });
+    api = useFlow(deps.toggle, { events: deps.events, store: deps.store, cancelOnUnmount: true });
     return h("p", null, api.stage);
   }
   const page = await renderStrict(h(Saver));
@@ -339,6 +339,224 @@ test("StrictMode: the second mount does not abort a run, and unmounting still do
   await page.unmount();
   assert.equal((await run).status, "cancelled");
   assert.deepEqual(deps.store.get(todosKey), [{ id: "1", title: "Milk", done: true }]);
+});
+
+// Mounts one component that keeps the result of `useHook` in `page.api`.
+async function mountHook(useHook) {
+  const holder = {};
+  function Component() {
+    holder.api = useHook();
+    return null;
+  }
+  const page = await renderStrict(h(Component));
+  return Object.assign(holder, page);
+}
+
+const listKey = "unmount-list";
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("unmounted: a run in flight goes on, with its retries and invalidations, and keeps its update", async () => {
+  const signals = [];
+  const events = createMutationEventStore();
+  const store = createResourceStore({ [listKey]: ["Milk"] });
+  const add = createFlow({
+    name: "addItem",
+    action: async (input, { signal, attempt }) => {
+      signals.push(signal);
+      await wait(20);
+      if (attempt === 1) throw new TypeError("Failed to fetch");
+      return input;
+    },
+    optimistic: { target: listKey, apply: (items, input) => [...items, input.name] },
+    invalidate: [{ kind: "tag", value: "items" }],
+  });
+  const page = await mountHook(() => useFlow(add, { store, events, retries: 1 }));
+
+  let run;
+  await act(async () => {
+    run = page.api.run({ name: "Bread" });
+  });
+  await page.unmount();
+  const result = await run;
+
+  assert.equal(result.status, "success");
+  assert.equal(result.attempts, 2);
+  assert.ok(signals.every((signal) => !signal.aborted));
+  assert.deepEqual(store.get(listKey), ["Milk", "Bread"]);
+  assert.deepEqual(events.getEvents().at(-1).invalidations, [{ kind: "tag", value: "items" }]);
+});
+
+test("unmounted: a change that still waits to be sent is sent (coalesce, undo window, outbox)", async () => {
+  const sent = [];
+  const save = createFlow({
+    name: "autosave",
+    action: async (input) => (sent.push(input), input),
+    coalesce: { key: () => "note", merge: (earlier, later) => ({ ...earlier, ...later }), delayMs: 30 },
+  });
+  const remove = createFlow({ name: "removeItem", action: async (input) => (sent.push(input), input), undo: { delayMs: 30 } });
+  const storage = createMemoryOutboxStorage();
+  const outbox = createMutationOutbox({ storage, flows: [remove] });
+  const page = await mountHook(() => ({ save: useFlow(save), remove: useFlow(remove, { outbox }) }));
+
+  let runs;
+  await act(async () => {
+    runs = [page.api.save.run({ title: "a" }), page.api.save.run({ body: "b" }), page.api.remove.run({ id: "1" })];
+  });
+  await page.unmount();
+  assert.deepEqual(sent, [], "nothing was sent before the component went away");
+  assert.deepEqual(
+    (await Promise.all(runs)).map((result) => result.status),
+    ["success", "success", "success"],
+  );
+  assert.deepEqual(new Set(sent.map((input) => JSON.stringify(input))), new Set(['{"title":"a","body":"b"}', '{"id":"1"}']));
+  assert.deepEqual(await storage.list(), []);
+});
+
+test("unmounted: a run of useOptimisticFlow refreshes the data, and does not hold back the next navigation", async () => {
+  let release;
+  const refreshed = [];
+  const save = createFlow({
+    name: "slowSave",
+    action: () => new Promise((resolve) => (release = resolve)),
+    optimistic: { apply: (state) => state + 1 },
+  });
+  let api;
+  let navigate;
+  function Editor() {
+    api = useOptimisticFlow(save, 0, { refresh: () => refreshed.push("refresh") });
+    return h("i", null, "editor");
+  }
+  function Router() {
+    const [page, setPage] = useState("editor");
+    navigate = setPage;
+    return page === "editor" ? h(Editor) : h("i", null, page);
+  }
+  const page = await renderStrict(h(Router));
+
+  let run;
+  await act(async () => {
+    run = api.run({});
+  });
+  await act(async () => navigate("list"));
+  assert.equal(page.container.textContent, "list");
+
+  // A router navigates in a transition, which React holds back while an async one runs.
+  await act(async () => startTransition(() => navigate("settings")));
+  assert.equal(page.container.textContent, "settings", "the navigation does not wait for the server");
+  assert.deepEqual(refreshed, []);
+
+  await act(async () => release({}));
+  assert.equal((await run).status, "success");
+  assert.deepEqual(refreshed, ["refresh"]);
+  await page.unmount();
+});
+
+// A list with an undo window, next to a page that a router shows in a transition.
+async function undoPage({ outbox, refresh, action = async (input) => input } = {}) {
+  const remove = createFlow({
+    name: "removeWithUndo",
+    action,
+    undo: { delayMs: 40 },
+    optimistic: { apply: (items, input) => items.filter((item) => item !== input.item).concat(`-${input.item}`) },
+  });
+  const box = outbox && createMutationOutbox({ storage: createMemoryOutboxStorage(), flows: [remove] });
+  const holder = { looks: [], outbox: box };
+  function List() {
+    const [items, setItems] = useState(["Milk", "Eggs"]);
+    const [other, setOther] = useState("list");
+    holder.setItems = setItems;
+    holder.navigate = (page) => startTransition(() => setOther(page));
+    holder.api = useOptimisticFlow(remove, items, { outbox: box, refresh: refresh && (() => refresh(holder)) });
+    const look = holder.api.state.join(" ");
+    if (holder.looks.at(-1) !== look) holder.looks.push(look);
+    return h("i", null, other);
+  }
+  return Object.assign(holder, await renderStrict(h(List)));
+}
+
+for (const outbox of [false, true]) {
+  test(`undo window${outbox ? " with an outbox" : ""}: the update shows once from the click to the new data, and a navigation does not wait`, async () => {
+    let answer;
+    const page = await undoPage({
+      outbox,
+      action: () => new Promise((resolve) => (answer = resolve)),
+      refresh: ({ setItems }) => setItems(["Eggs"]),
+    });
+
+    let run;
+    await act(async () => {
+      run = page.api.run({ item: "Milk" });
+    });
+    assert.deepEqual(page.api.state, ["Eggs", "-Milk"]);
+    await act(async () => page.navigate("settings"));
+    assert.equal(page.container.textContent, "settings", "the page changes within the window");
+
+    await act(async () => wait(60));
+    assert.ok(answer, "the window ended, and the action was called");
+    assert.deepEqual(page.api.state, ["Eggs", "-Milk"]);
+    await act(async () => answer({}));
+    assert.equal((await run).status, "success");
+    assert.deepEqual(page.looks, ["Milk Eggs", "Eggs -Milk", "Eggs"]);
+    await page.unmount();
+  });
+
+  test(`undo window${outbox ? " with an outbox" : ""}: an undone run takes its update back, calls no action and does not refresh`, async () => {
+    const calls = [];
+    const page = await undoPage({ outbox, action: async (input) => calls.push(input), refresh: () => calls.push("refresh") });
+
+    let run;
+    await act(async () => {
+      run = page.api.run({ item: "Milk" });
+    });
+    await act(async () => page.api.cancel());
+    assert.equal((await run).status, "cancelled");
+    await act(async () => wait(60));
+    assert.deepEqual(page.looks, ["Milk Eggs", "Eggs -Milk", "Milk Eggs"]);
+    assert.deepEqual(calls, []);
+    if (outbox) assert.deepEqual(page.outbox.getSnapshot(), []);
+    await page.unmount();
+  });
+}
+
+test("hidden by <Activity>: a run in flight goes on, and its result is there when the page shows again", async () => {
+  let release;
+  const save = createFlow({
+    name: "hiddenSave",
+    action: () => new Promise((resolve) => (release = resolve)),
+    optimistic: { apply: (state) => state + 1 },
+  });
+  let api;
+  let setMode;
+  function Editor() {
+    api = useOptimisticFlow(save, 0);
+    return h("i", null, api.stage);
+  }
+  function Page() {
+    const [mode, set] = useState("visible");
+    setMode = set;
+    return h(Activity, { mode }, h(Editor));
+  }
+  const page = await renderStrict(h(Page));
+
+  let run;
+  await act(async () => {
+    run = api.run({});
+  });
+  await act(async () => setMode("hidden"));
+  await act(async () => release({}));
+  assert.equal((await run).status, "success");
+  await act(async () => setMode("visible"));
+  assert.equal(page.container.textContent, "success");
+  assert.equal(api.pending, false);
+
+  // Shown again, it runs as before.
+  await act(async () => {
+    run = api.run({});
+  });
+  assert.equal(api.state, 1);
+  await act(async () => release({}));
+  assert.equal((await run).status, "success");
+  await page.unmount();
 });
 
 test("StrictMode: useOptimisticFlow shows the optimistic item once, and drops it when the run fails", async () => {

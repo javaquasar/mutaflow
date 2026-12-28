@@ -49,6 +49,7 @@ export function useFlowController<TInput, TResult, TMeta extends FlowMeta = Flow
   const mountedRef = useRef(false);
   // The callbacks of the latest render, so a run that ends later calls the current ones.
   const callbacksRef = useRef<FlowRunCallbacks<TInput, TResult, TMeta>>(options);
+  const cancelOnUnmountRef = useRef(options.cancelOnUnmount);
   // Bumped by reset() so that runs started before the reset cannot write state afterwards.
   const generationRef = useRef(0);
   const currentFlowIdRef = useRef<string | null>(null);
@@ -60,6 +61,7 @@ export function useFlowController<TInput, TResult, TMeta extends FlowMeta = Flow
 
   useEffect(() => {
     callbacksRef.current = options;
+    cancelOnUnmountRef.current = options.cancelOnUnmount;
   });
 
   useEffect(() => {
@@ -68,12 +70,14 @@ export function useFlowController<TInput, TResult, TMeta extends FlowMeta = Flow
 
     return () => {
       mountedRef.current = false;
-      // Abort in-flight runs on unmount: their optimistic state is rolled back
-      // and they no longer try to update this component.
-      for (const controller of controllers.values()) {
-        controller.abort();
+      // The user made the change and went on: the runs in flight finish without
+      // the component, with their retries and invalidations.
+      if (cancelOnUnmountRef.current) {
+        for (const controller of controllers.values()) {
+          controller.abort();
+        }
+        controllers.clear();
       }
-      controllers.clear();
     };
   }, []);
 

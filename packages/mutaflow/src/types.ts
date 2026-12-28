@@ -508,6 +508,8 @@ export type FlowRunInternalOptions<TMeta extends FlowMeta = FlowMeta> = FlowRunO
   applyOptimistic?: (input: unknown) => void;
   /** Replaces `undo.delayMs` of the flow for this run; the outbox sends queued runs with `0`. */
   undoDelayMs?: number;
+  /** Called when the undo window ended and the run goes on. */
+  onUndoEnd?: () => void;
   /** The outbox sends a run it kept: a rate limit does not end it. */
   resent?: boolean;
 };
@@ -590,7 +592,9 @@ export type UseFlowRunOptions<TMeta extends FlowMeta = FlowMeta> = {
  *   outbox queued it: `result.queued`), and `onSettled` after either, and
  *   after a cancelled run.
  * - Not called after the component unmounted or `reset()`, nor when `run`
- *   rejects (a run that could not start).
+ *   rejects (a run that could not start). A run goes on after the component
+ *   unmounted: use the hooks of the flow (`createFlow({ onError })`) or its
+ *   events for what must happen then too.
  * - A callback that throws is logged; it does not change the result.
  */
 export type FlowRunCallbacks<TInput, TResult, TMeta extends FlowMeta = FlowMeta> = {
@@ -613,6 +617,13 @@ export type UseFlowOptions<TMeta extends FlowMeta = FlowMeta> = {
   outbox?: FlowRunJournal;
   /** Injects faults for development; see `createFaultInjector`. */
   faults?: FaultInjector;
+  /**
+   * Cancels the runs in flight when the component unmounts. Default: `false`,
+   * so a change is saved also when the user goes to another page right after
+   * it, with its retries, undo window and invalidations. Set it for work that
+   * is of no use without the component, such as a preview.
+   */
+  cancelOnUnmount?: boolean;
 };
 
 /** Options for `useOptimisticFlow`: the optimistic state lives in React, so there is no `store`. */

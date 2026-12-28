@@ -512,6 +512,7 @@ type UseFlowOptions<TMeta extends FlowMeta = FlowMeta> = {
     meta?: Partial<TMeta> & FlowMeta;
     outbox?: FlowRunJournal;
     faults?: FaultInjector;
+    cancelOnUnmount?: boolean;
 };
 type UseFlowResult<TInput, TResult, TMeta extends FlowMeta = FlowMeta> = {
     run: (input: TInput, options?: UseFlowRunOptions<TMeta> & FlowRunCallbacks<TInput, TResult, TMeta>) => Promise<FlowRunResult<TResult, TMeta>>;

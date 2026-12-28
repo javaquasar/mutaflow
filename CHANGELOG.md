@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Changed
+
+- **A change is saved also when the user leaves the page right after it.** `useFlow`, `useOptimisticFlow` and `useFlowForm` cancelled their runs in flight when the component unmounted. A request over HTTP was aborted, a run that lost its connection was not retried, a change waiting in an undo window or for typing to pause was never sent, and the outbox dropped its entry, all without an error. A run now goes on without the component, with its retries and invalidations. The callbacks of the hook are still not called after the component unmounted. Pass `cancelOnUnmount: true` to a hook for the old behavior, e.g. for a preview or a search.
+
+### Fixed
+
+- `useOptimisticFlow`: a navigation waited until the undo window of a run ended, because React holds other transitions back during an async one. In the Next.js example, a link clicked right after a delete took over 3 seconds. The transition now starts when the window ends.
+- `useOptimisticFlow`: a run in flight does not hold back the next navigations once its component is gone. React keeps other transitions waiting for an async one, so a router could stay on a page until the server answered.
+
 ## 1.6.3
 
 A fix for `mutaflow/query` and `mutaflow/swr`, found by a new example app. All four packages are released at 1.6.3, as they move together; only `mutaflow` changed.

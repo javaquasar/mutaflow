@@ -1,4 +1,4 @@
-import { startTransition, useLayoutEffect, useMemo, useOptimistic, useRef, useSyncExternalStore } from "react";
+import { startTransition, useEffect, useLayoutEffect, useMemo, useOptimistic, useRef, useState, useSyncExternalStore } from "react";
 
 import { getFlowName, runFlow } from "../core/runFlow.js";
 import type { FlowJournalEntry } from "../types.js";
@@ -30,51 +30,132 @@ async function refreshQuietly(refresh: Refresh, flowName: string) {
 }
 
 /**
- * Runs a flow inside one async transition, so React keeps optimistic state until
- * the action and the revalidated server data have settled. Shared with `useFlowForm`.
+ * Whether the component is mounted, and how to end its transitions when it goes away.
+ * React holds back the other transitions, such as a navigation, until an async one
+ * ends. Without the component there is nothing left to show, so the run goes on without it.
  */
-export function createTransitionExecutor<TInput, TResult, TMeta extends FlowMeta>(
-  flow: FlowDefinition<TInput, TResult, TMeta, any>,
-  addOptimistic: ((input: TInput) => void) | undefined,
-  markRunning?: (flowId: string) => void,
-  refresh?: Refresh,
-): FlowExecutor<TInput, TResult, TMeta> {
-  return (input, runOptions) =>
-    new Promise<FlowRunResult<TResult, TMeta>>((resolve, reject) => {
-      startTransition(async () => {
-        if (markRunning && runOptions.flowId) {
-          markRunning(runOptions.flowId);
-        }
-        try {
-          const options: FlowRunInternalOptions<TMeta> = {
-            ...runOptions,
-            store: undefined,
-            applyOptimistic: addOptimistic
-              ? // Wrapped again because it may run after an `await` (in `beforeRun`),
-                // where React no longer knows it belongs to this transition.
-                (value) => startTransition(() => addOptimistic(value as TInput))
-              : undefined,
-          };
-          const result = await runFlow(flow, input, options);
+type Mount = { gone: boolean; endTransitions: Set<() => void> };
 
-          // `invalid_output`: saved as well, only its result could not be sent.
-          if (refresh && (result.status === "success" || (result.error as { code?: unknown } | undefined)?.code === "invalid_output")) {
-            // Within the transition: the update and the new data change places in one render.
-            await refreshQuietly(refresh, getFlowName(flow));
-          }
+function useMount(): Mount {
+  const [mount] = useState<Mount>(() => ({ gone: false, endTransitions: new Set() }));
 
-          resolve(result);
-        } catch (error) {
-          reject(error);
-        }
-      });
-    });
+  useEffect(() => {
+    mount.gone = false;
+
+    return () => {
+      mount.gone = true;
+      for (const end of mount.endTransitions) {
+        end();
+      }
+      mount.endTransitions.clear();
+    };
+  }, [mount]);
+
+  return mount;
 }
+
+/** Runs `work` in an async transition, until it settles or the component unmounts. */
+function runInTransition(mount: Mount, work: () => Promise<unknown>) {
+  startTransition(
+    () =>
+      new Promise<void>((resolve) => {
+        const end = () => {
+          mount.endTransitions.delete(end);
+          resolve();
+        };
+        mount.endTransitions.add(end);
+        work().then(end, end);
+      }),
+  );
+}
+
+type TransitionHooks<TInput> = {
+  /** Shows the update until the transition ends (React's `useOptimistic`). */
+  addOptimistic: ((input: TInput) => void) | undefined;
+  /** Marks the run as shown by `addOptimistic`. */
+  markRunning: (flowId: string) => void;
+  /** Shows the update while the run waits in its undo window, outside a transition. */
+  hold: (flowId: string, input: TInput) => void;
+  release: (flowId: string) => void;
+  refresh: Refresh | undefined;
+  mount: Mount;
+};
+
+/**
+ * Runs a flow inside one async transition, so React keeps optimistic state until
+ * the action and the revalidated server data have settled. An undo window comes
+ * before the transition, so that the user can navigate meanwhile.
+ */
+function createTransitionExecutor<TInput, TResult, TMeta extends FlowMeta>(
+  flow: FlowDefinition<TInput, TResult, TMeta, any>,
+  { addOptimistic, markRunning, hold, release, refresh, mount }: TransitionHooks<TInput>,
+): FlowExecutor<TInput, TResult, TMeta> {
+  async function run(input: TInput, options: FlowRunInternalOptions<TMeta>) {
+    const result = await runFlow(flow, input, { ...options, store: undefined } as FlowRunInternalOptions<TMeta>);
+
+    // `invalid_output`: saved as well, only its result could not be sent.
+    if (refresh && (result.status === "success" || (result.error as { code?: unknown } | undefined)?.code === "invalid_output")) {
+      // Within the transition: the update and the new data change places in one render.
+      await refreshQuietly(refresh, getFlowName(flow));
+    }
+
+    return result;
+  }
+
+  return (input, runOptions) => {
+    const flowId = runOptions.flowId!;
+
+    if (!((flow.config.undo?.delayMs ?? 0) > 0)) {
+      return new Promise<FlowRunResult<TResult, TMeta>>((resolve, reject) => {
+        runInTransition(mount, () => {
+          markRunning(flowId);
+          const settled = run(input, {
+            ...runOptions,
+            // Wrapped again because it may run after an `await` (in `beforeRun`),
+            // where React no longer knows it belongs to this transition.
+            applyOptimistic: addOptimistic && ((value) => startTransition(() => addOptimistic(value as TInput))),
+          });
+          settled.then(resolve, reject);
+          return settled;
+        });
+      });
+    }
+
+    let held: { input: TInput } | undefined;
+    const settled = run(input, {
+      ...runOptions,
+      applyOptimistic:
+        addOptimistic &&
+        ((value) => {
+          held = { input: value as TInput };
+          hold(flowId, held.input);
+        }),
+      onUndoEnd: () => {
+        if (!mount.gone) {
+          runInTransition(mount, () => {
+            markRunning(flowId);
+            if (held) {
+              addOptimistic?.(held.input);
+            }
+            return settled;
+          });
+        }
+        release(flowId);
+      },
+    });
+
+    return settled.finally(() => release(flowId));
+  };
+}
+
 type OutboxSource = {
   getSnapshot(): readonly FlowJournalEntry[];
   subscribe(listener: () => void): () => void;
 };
 
+type HeldRun<TInput> = { flowId: string; input: TInput };
+
+const noHeldRuns: readonly HeldRun<any>[] = [];
 const noEntries: readonly FlowJournalEntry[] = [];
 const noRuns: ReadonlySet<string> = new Set();
 const subscribeNothing = () => () => {};
@@ -106,6 +187,8 @@ export function useOptimisticWithOutbox<TInput, TResult, TState, TMeta extends F
   const entries = useSyncExternalStore(source?.subscribe ?? subscribeNothing, source?.getSnapshot ?? getNoEntries, getNoEntries);
   // Ends with the transition of each run, in the same render that drops its optimistic update.
   const [running, markRunning] = useOptimistic(noRuns, (current: ReadonlySet<string>, flowId: string) => new Set(current).add(flowId));
+  // Runs in their undo window: shown here, and by `useOptimistic` once they are sent.
+  const [held, setHeld] = useState<readonly HeldRun<TInput>[]>(noHeldRuns);
   const flowName = getFlowName(flow);
 
   const base = useMemo(() => {
@@ -115,8 +198,10 @@ export function useOptimisticWithOutbox<TInput, TResult, TState, TMeta extends F
 
     let current = state;
 
-    for (const entry of entries) {
-      if (entry.flowName !== flowName || running.has(entry.flowId)) {
+    const queued = entries.filter((entry) => entry.flowName === flowName && !held.some((run) => run.flowId === entry.flowId));
+
+    for (const entry of [...queued, ...held]) {
+      if (running.has(entry.flowId)) {
         continue;
       }
 
@@ -128,7 +213,7 @@ export function useOptimisticWithOutbox<TInput, TResult, TState, TMeta extends F
     }
 
     return current;
-  }, [apply, state, entries, flowName, running]);
+  }, [apply, state, entries, held, flowName, running]);
 
   const [optimisticState, addOptimistic] = useOptimistic(base, (current: TState, input: TInput): TState =>
     apply ? apply(current, input) : current,
@@ -137,17 +222,23 @@ export function useOptimisticWithOutbox<TInput, TResult, TState, TMeta extends F
   // An entry that left the outbox without a run of this hook was sent by the
   // outbox: keep its update until the new data is here, as for a run.
   const shownEntries = useRef(entries);
+  const shownHeld = useRef(held);
 
   useLayoutEffect(() => {
     const previous = shownEntries.current;
     shownEntries.current = entries;
+    // An entry of a run that was undone was not sent.
+    const ownRuns = new Set([...shownHeld.current, ...held].map((run) => run.flowId));
+    shownHeld.current = held;
 
     if (!refresh || previous === entries) {
       return;
     }
 
     const waiting = new Set(entries.map((entry) => entry.mutationId));
-    const sent = previous.filter((entry) => entry.flowName === flowName && !waiting.has(entry.mutationId) && !running.has(entry.flowId));
+    const sent = previous.filter(
+      (entry) => entry.flowName === flowName && !waiting.has(entry.mutationId) && !running.has(entry.flowId) && !ownRuns.has(entry.flowId),
+    );
 
     if (sent.length > 0) {
       startTransition(async () => {
@@ -157,9 +248,18 @@ export function useOptimisticWithOutbox<TInput, TResult, TState, TMeta extends F
         await refreshQuietly(refresh, flowName);
       });
     }
-  }, [entries, refresh, flowName, running, addOptimistic]);
+  }, [entries, held, refresh, flowName, running, addOptimistic]);
 
-  const execute = createTransitionExecutor(flow, enabled && apply ? addOptimistic : undefined, source ? markRunning : undefined, refresh);
+  const mount = useMount();
+  const execute = createTransitionExecutor(flow, {
+    addOptimistic: enabled && apply ? addOptimistic : undefined,
+    markRunning: enabled && apply ? markRunning : () => {},
+    hold: (flowId, input) => setHeld((current) => [...current, { flowId, input }]),
+    release: (flowId) =>
+      setHeld((current) => (current.some((run) => run.flowId === flowId) ? current.filter((run) => run.flowId !== flowId) : current)),
+    refresh,
+    mount,
+  });
   return [optimisticState, execute];
 }
 
