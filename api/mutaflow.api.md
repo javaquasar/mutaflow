@@ -218,7 +218,10 @@ type FlowRunCallbacks<TInput, TResult, TMeta extends FlowMeta = FlowMeta> = {
 type FlowRunJournal = {
     begin(entry: FlowJournalEntry): void | Promise<void>;
     finish(mutationId: string): void | Promise<void>;
-    defer(mutationId: string, error: unknown): void | Promise<void>;
+    defer(mutationId: string, error: unknown, layers?: readonly {
+        target: string;
+        id: string;
+    }[]): void | Promise<void>;
     keepsOptimistic?(store: ResourceStore): boolean;
 };
 type FlowRunOptions<TMeta extends FlowMeta = FlowMeta> = {
@@ -414,11 +417,17 @@ type MutationStateFilter<TInput> = {
 type MutationVersion = string | number;
 type OptimisticConfig<TInput, TResult, TState = any> = {
     target?: ResourceKey<TState>;
-    apply?(current: TState, input: TInput): TState;
+    apply?(current: TState, input: TInput, target?: string): TState;
     rollback?(current: TState, input: TInput, error: unknown): TState;
     onSuccess?(current: TState, result: TResult, input: TInput): TState;
+    also?(input: TInput): readonly OptimisticUpdate<TInput>[];
 };
 type OptimisticPatch<TInput, TState> = Pick<OptimisticConfig<TInput, unknown, TState>, "target" | "apply" | "rollback">;
+type OptimisticUpdate<TInput = any> = {
+    target?: ResourceKey<any>;
+    apply?(current: any, input: TInput, target?: string): unknown;
+    onSuccess?(current: any, result: any, input: TInput): unknown;
+};
 const PROTOCOL_VERSION = 1;
 type ReconcileConfig<TResult, TState = any> = {
     target?: ResourceKey<TState>;
@@ -442,7 +451,7 @@ type ResourceStore = {
     snapshot(): Record<string, unknown>;
     getConfirmed?<TValue>(target: ResourceKey<TValue>): TValue | undefined;
     pendingLayers?(target: string): number;
-    addLayer?<TValue>(target: ResourceKey<TValue>, id: string, apply: (current: TValue | undefined) => TValue): void;
+    addLayer?<TValue>(target: ResourceKey<TValue>, id: string, apply: (current: TValue | undefined, target?: string) => TValue): void;
     removeLayer?(target: string, id: string): boolean;
     commitLayer?<TValue>(target: ResourceKey<TValue>, id: string, then?: (confirmed: TValue | undefined) => TValue): boolean;
 };
@@ -584,6 +593,9 @@ const mergeStrategies: {
 };
 function mergeText(base: string, mine: string, theirs: string): string | undefined;
 const optimistic: {
+    patch<TState>(target: ResourceKey<TState>, apply: (current: TState, target: string) => TState): OptimisticUpdate & {
+        target: ResourceKey<TState>;
+    };
     insert<TInput, TItem>(config: InsertConfig<TInput, TItem>): OptimisticPatch<TInput, TItem[]>;
     update<TInput, TItem>(config: UpdateConfig<TInput, TItem>): OptimisticPatch<TInput, TItem[]>;
     remove<TInput, TItem>(config: RemoveConfig<TInput, TItem>): OptimisticPatch<TInput, TItem[]>;
@@ -1074,7 +1086,10 @@ type FlowJournalEntry = {
 type FlowRunJournal = {
     begin(entry: FlowJournalEntry): void | Promise<void>;
     finish(mutationId: string): void | Promise<void>;
-    defer(mutationId: string, error: unknown): void | Promise<void>;
+    defer(mutationId: string, error: unknown, layers?: readonly {
+        target: string;
+        id: string;
+    }[]): void | Promise<void>;
     keepsOptimistic?(store: ResourceStore): boolean;
 };
 type LockManagerLike = {
@@ -1559,7 +1574,9 @@ type InvalidateQueriesOptions = {
 };
 type QueryClientLike = {
     getQueryData(queryKey: QueryKeyLike): unknown;
-    setQueryData(queryKey: QueryKeyLike, updater: unknown): unknown;
+    setQueryData(queryKey: QueryKeyLike, updater: unknown, options?: {
+        updatedAt?: number;
+    }): unknown;
     invalidateQueries(filters?: {
         queryKey?: QueryKeyLike;
         exact?: boolean;
@@ -1570,6 +1587,9 @@ type QueryClientLike = {
             queryKey: QueryKeyLike;
             exact?: boolean;
         }): QueryLike | undefined;
+        findAll(filters: {
+            queryKey: QueryKeyLike;
+        }): QueryLike[];
     };
 };
 type QueryKeyLike = readonly unknown[];
@@ -1577,6 +1597,7 @@ function createQueryCacheStore(queryClient: QueryClientLike): LayeredResourceSto
     dispose(): void;
 };
 function invalidateQueriesOnSuccess(events: MutationEventStore, queryClient: Pick<QueryClientLike, "invalidateQueries">, options?: InvalidateQueriesOptions): () => void;
+function queriesTarget<TValue = unknown>(queryKey: QueryKeyLike): ResourceKey<TValue>;
 function queryKeyOf(target: string): QueryKeyLike;
 function queryTarget<TValue = unknown>(queryKey: QueryKeyLike): ResourceKey<TValue>;
 function tagQueryKey(entry: InvalidateEntry): QueryKeyLike | undefined;

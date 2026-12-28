@@ -6,6 +6,7 @@ import { resolveFlowContract } from "./contract.js";
 import { defaultIdRegistry, idRegistryInternals, isDependencyError } from "./tempIds.js";
 import { joinCoalesced, settleCoalesced, waitForQuiet, type CoalescedOutcome, type CoalesceJoin } from "./coalesce.js";
 import { acquireLock, type LockHandle } from "./locks.js";
+import { commitOtherLayers, removeLayers, replaceLayers, type AppliedLayer } from "./optimisticLayers.js";
 import type {
   ConsistencyPreset,
   FlowBaseContext,
@@ -238,6 +239,8 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
   const externalOptimistic = Boolean(options.applyOptimistic && optimistic?.apply);
 
   let optimisticApplied = false;
+  // The resources that show this run's update as a layer.
+  let shownLayers: AppliedLayer[] = [];
   // The optimistic update is a layer of the store (see createResourceStore).
   // A custom `rollback` keeps the older way: snapshot and write back.
   const layered = Boolean(store?.addLayer && store.removeLayer && store.commitLayer && !optimistic?.rollback);
@@ -329,7 +332,7 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
    * on screen until the outbox sends it (and removes it if it never does).
    */
   function keepsQueuedLayer(): boolean {
-    return Boolean(layered && store && optimisticTarget && optimisticApplied && outbox?.keepsOptimistic?.(store));
+    return Boolean(store && !optimistic?.rollback && shownLayers.length > 0 && outbox?.keepsOptimistic?.(store));
   }
 
   function rollbackOptimistic(error: unknown, cancelled: boolean, attempt: number): boolean {
@@ -351,12 +354,15 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
       return true;
     }
 
-    if (!store || !optimisticTarget) {
+    if (!store) {
       return false;
     }
 
-    if (layered) {
-      if (!optimisticApplied || !store.removeLayer!(optimisticTarget, flowId)) {
+    const layersRemoved = removeLayers(store, shownLayers);
+    shownLayers = [];
+
+    if (layered || !optimisticTarget) {
+      if (!layersRemoved) {
         return false;
       }
     } else if (optimistic?.rollback) {
@@ -516,30 +522,33 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
           stage: "optimistic",
           target: optimisticTarget,
         });
-      } else if (store && optimisticTarget && optimistic?.apply && layered) {
+      } else if (store && optimistic) {
         // The input as it is now: temporary ids stay as shown.
-        const shownInput = input;
-        store.addLayer!(optimisticTarget, flowId, (current) => optimistic.apply!(current, shownInput));
-        optimisticApplied = true;
+        shownLayers = replaceLayers(optimistic, store, flowId, input, options.shownLayers ?? []);
 
-        emit({
-          type: "flow:optimistic-applied",
-          attempt: 1,
-          stage: "optimistic",
-          target: optimisticTarget,
-        });
-      } else if (store && optimisticTarget && optimistic?.apply) {
-        optimisticSnapshot = store.get(optimisticTarget);
-        optimisticValue = optimistic.apply(optimisticSnapshot, input);
-        store.set(optimisticTarget, optimisticValue);
-        optimisticApplied = true;
+        if (optimisticTarget && optimistic.apply && !layered) {
+          try {
+            optimisticSnapshot = store.get(optimisticTarget);
+            optimisticValue = optimistic.apply(optimisticSnapshot, input, optimisticTarget);
+            store.set(optimisticTarget, optimisticValue);
+          } catch (error) {
+            removeLayers(store, shownLayers);
+            shownLayers = [];
+            throw error;
+          }
+          optimisticApplied = true;
+        }
 
-        emit({
-          type: "flow:optimistic-applied",
-          attempt: 1,
-          stage: "optimistic",
-          target: optimisticTarget,
-        });
+        if (optimisticApplied || shownLayers.length > 0) {
+          optimisticApplied = true;
+
+          emit({
+            type: "flow:optimistic-applied",
+            attempt: 1,
+            stage: "optimistic",
+            target: optimisticTarget,
+          });
+        }
       }
     } catch (error) {
       return await settleWithError(error, {
@@ -614,13 +623,14 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
         const cancelled = controller.signal.aborted || isAbortError(error);
         // The run that creates the id is in the outbox: this one waits there too.
         const queued = Boolean(outbox) && !cancelled && isDependencyError(error) && error.reason === "queued";
-        await journal(() => (queued ? outbox?.defer(mutationId, error) : outbox?.finish(mutationId)));
+        const keep = queued && keepsQueuedLayer();
+        await journal(() => (queued ? outbox?.defer(mutationId, error, keep ? shownLayers : undefined) : outbox?.finish(mutationId)));
 
         if (queued) {
           emit({ type: "flow:queued", attempt: 1, stage: "error", error, target: optimisticTarget });
         }
 
-        const rolledBack = queued && keepsQueuedLayer() ? false : rollbackOptimistic(error, cancelled, 1);
+        const rolledBack = keep ? false : rollbackOptimistic(error, cancelled, 1);
         const settled = await settleWithError(error, { attempt: 1, attempts: 0, cancelled, rolledBack });
         return queued ? { ...settled, queued: true } : settled;
       }
@@ -772,7 +782,15 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
             // the run and sends it again later with the same mutation id.
             // An answer (a failure) or a cancellation ends it for good.
             const queued = Boolean(outbox) && !cancelled && isUndecided(error, options.resent === true);
-            await journal(() => (queued ? outbox?.defer(mutationId, error) : outbox?.finish(mutationId)));
+            const keep = queued && keepsQueuedLayer();
+
+            if (keep && hostBatch) {
+              // Coalesced: the outbox sends the merged input, and the runs merged
+              // into this one roll back, so this run's update shows all of it.
+              shownLayers = replaceLayers(optimistic!, store!, flowId, input, shownLayers);
+            }
+
+            await journal(() => (queued ? outbox?.defer(mutationId, error, keep ? shownLayers : undefined) : outbox?.finish(mutationId)));
 
             if (createdTempId && queued) {
               // Runs that use the id wait in the outbox for this one.
@@ -792,13 +810,6 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
               });
             }
 
-            const keep = queued && keepsQueuedLayer();
-            if (keep && hostBatch) {
-              // Coalesced: the outbox sends the merged input, and the runs merged
-              // into this one roll back, so this run's layer shows all of it.
-              const mergedInput = input;
-              store!.addLayer!(optimisticTarget!, flowId, (current) => optimistic!.apply!(current, mergedInput));
-            }
             const rolledBack = keep ? false : rollbackOptimistic(error, cancelled, attempt);
             const settled = await settleWithError(error, {
               attempt,
@@ -852,17 +863,24 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
       redirectTo = resolveRedirect(flow, input, data);
 
       // The server has the change: its layer becomes part of the confirmed value.
-      const committed = layered && optimisticApplied && optimisticTarget ? { target: optimisticTarget, done: false } : undefined;
+      const committed =
+        layered && shownLayers.some(({ id }) => id === flowId) && optimisticTarget ? { target: optimisticTarget, done: false } : undefined;
 
-      if (committed && store) {
-        if (reconcileTarget === committed.target && reconcile?.onSuccess) {
-          store.commitLayer!(committed.target, flowId, (confirmed) => reconcile.onSuccess!(confirmed, data));
-          committed.done = true;
-        } else if (!(reconcileTarget && reconcile?.onSuccess) && optimistic?.onSuccess) {
-          store.commitLayer!(committed.target, flowId, (confirmed) => optimistic.onSuccess!(confirmed, data, input));
-          committed.done = true;
-        } else {
-          store.commitLayer!(committed.target, flowId);
+      try {
+        if (committed && store) {
+          if (reconcileTarget === committed.target && reconcile?.onSuccess) {
+            store.commitLayer!(committed.target, flowId, (confirmed) => reconcile.onSuccess!(confirmed, data));
+            committed.done = true;
+          } else if (!(reconcileTarget && reconcile?.onSuccess) && optimistic?.onSuccess) {
+            store.commitLayer!(committed.target, flowId, (confirmed) => optimistic.onSuccess!(confirmed, data, input));
+            committed.done = true;
+          } else {
+            store.commitLayer!(committed.target, flowId);
+          }
+        }
+      } finally {
+        if (store) {
+          commitOtherLayers(store, shownLayers, flowId, data);
         }
       }
 

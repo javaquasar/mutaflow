@@ -107,6 +107,32 @@ test("infinite list: a change shows on the page that holds the item and survives
   store.dispose();
 });
 
+test("several queries: a tick shows in every list, on the item's page and in the counter, and a refusal takes it back", async () => {
+  const { createTodoFlows, keys } = await loadExample("recipes/several-queries.ts");
+  const queryClient = new QueryClient();
+  const milk = { id: "1", title: "Milk", done: false };
+  const eggs = { id: "2", title: "Eggs", done: false };
+  queryClient.setQueryData(keys.list({}), [milk, eggs]);
+  queryClient.setQueryData(keys.list({ done: false }), [milk, eggs]);
+  queryClient.setQueryData(keys.item("1"), milk);
+  queryClient.setQueryData(keys.openCount, 2);
+  const server = deferred();
+  const { store, setDone } = createTodoFlows(queryClient, { setDone: () => server.promise });
+  const looks = () => [
+    queryClient.getQueryData(keys.list({})).map((todo) => todo.done),
+    queryClient.getQueryData(keys.list({ done: false })).map((todo) => todo.title),
+    queryClient.getQueryData(keys.item("1")).done,
+    queryClient.getQueryData(keys.openCount),
+  ];
+
+  const run = runFlow(setDone, { id: "1", done: true }, { store });
+  assert.deepEqual(looks(), [[true, false], ["Eggs"], true, 1]);
+  server.reject(new Error("500"));
+  assert.equal((await run).status, "error");
+  assert.deepEqual(looks(), [[false, false], ["Milk", "Eggs"], false, 2]);
+  store.dispose();
+});
+
 test("autosave: many keystrokes are one request; offline they are one outbox entry", async () => {
   const { createSaveDraft, store, events } = await loadExample("recipes/autosave.ts");
   const saved = [];

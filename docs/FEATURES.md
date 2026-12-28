@@ -679,6 +679,28 @@ store.pendingLayers("todos"); // 1
 - A flow with a custom `optimistic.rollback` keeps the older way: the store value is written and its rollback writes it back.
 - With React's `useOptimistic` (`useOptimisticFlow`), React applies the pending updates over new server data itself.
 
+### One change on several resources
+
+A todo may be in a list, on its own page and in a counter. `also` lists the other resources a change shows on. They are confirmed together, and a run that fails is taken back from all of them:
+
+```ts
+const setDoneFlow = setDone.client(setDoneAction, {
+  optimistic: {
+    target: todosKey, // defineResource<Todo[]>("todos")
+    apply: (todos, input) => todos.map((todo) => (todo.id === input.id ? { ...todo, done: input.done } : todo)),
+    also: (input) => [
+      optimistic.patch(defineResource<Todo>(`todos:${input.id}`), (todo) => ({ ...todo, done: input.done })),
+      optimistic.patch(openCountKey, (count) => count + (input.done ? -1 : 1)),
+    ],
+  },
+});
+```
+
+- `also` gets the input, so a target can depend on it. `optimistic.patch(target, apply)` types the value by the target; helpers such as `optimistic.remove({ target, match })` and plain `{ target, apply, onSuccess }` objects work too.
+- A resource that is not loaded is left alone.
+- With TanStack Query, [`queriesTarget`](#tanstack-query-and-swr) stands for every query under a key, such as a list with each of its filters.
+- `also` is for a store (`useFlow` with `store`), with or without an outbox. `useOptimisticFlow` shows only the `state` it is given.
+
 ## Temporary Ids
 
 A todo created optimistically shows at once, and the user may tick it before the server has answered. The toggle then needs the id the server is about to give the todo. Give the new item a temporary id with `createTempId()`, and tell the create flow where the temporary id and the real id are:
@@ -1269,6 +1291,7 @@ function Todos() {
 ```
 
 - `queryTarget(queryKey)` is the resource key of a query: `"todos"` for `["todos"]`, JSON for longer keys (`queryTarget(["todos", id])`). SWR keys must be strings.
+- `queriesTarget(queryKey)` (TanStack Query) is every query whose key starts with `queryKey`, as one optimistic target: a list under each filter and page, those opened while the change is on its way included. `apply` runs for each, and gets its resource key as the third argument. For queries that hold something else, such as the page of the item, use [`also`](#one-change-on-several-resources). The recipe [One Change, Several Queries](recipes/several-queries.md) has both.
 - By default a tag refreshes the query key it splits into at dots (`"todos.byId.t1"` → `["todos", "byId", "t1"]`), which TanStack Query matches as a prefix; SWR revalidates the key equal to the tag. Pass `queryKey(entry)` or `key(entry)` to map them yourself. Paths are skipped.
 - An update for a query that has no data yet waits, and shows when the data lands. After an offline reload, the queued changes appear with the list, not as the list.
 - An added item whose answer was lost can show twice until the retry: once from a refetch, once from its optimistic update. To avoid it, make the id in the browser, send it as part of the input, and skip the insert in `apply` when the list already has it.
@@ -1282,14 +1305,14 @@ The packages are ESM with `sideEffects: false`, and each feature is its own modu
 <!-- size-table:start (npm run size -- --readme) -->
 | Import | gzip |
 |---|---|
-| `createFlow`, `runFlow` | 6.1 kB |
-| `useFlow`, `createResourceStore`, `useResource` | 7.6 kB |
-| `useOptimisticFlow` | 7.9 kB |
+| `createFlow`, `runFlow` | 6.6 kB |
+| `useFlow`, `createResourceStore`, `useResource` | 8.0 kB |
+| `useOptimisticFlow` | 8.4 kB |
 | `defineMutation`, `createServerActionAdapter` (`mutaflow/next`) | 1.7 kB |
-| `createMutationOutbox`, IndexedDB storage | 8.2 kB |
-| `createQueryCacheStore` (`mutaflow/query`) | 1.6 kB |
+| `createMutationOutbox`, IndexedDB storage | 8.6 kB |
+| `createQueryCacheStore` (`mutaflow/query`) | 2.1 kB |
 | `MutaflowDevtools` overlay (`@mutaflow/devtools`) | 6.5 kB |
-| everything in `mutaflow` | 10.7 kB |
+| everything in `mutaflow` | 11.2 kB |
 <!-- size-table:end -->
 
 The table is generated (`npm run size -- --readme`), and CI fails when it is out of date. CI also fails when an import grows past its budget (`scripts/bundle-budget.json`), or pulls in a module it does not import, such as record and replay or three-way merge, with esbuild or with Rollup. Run `npm run size` to see the numbers.

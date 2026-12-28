@@ -1,4 +1,4 @@
-import type { OptimisticConfig, ResourceKey } from "./types.js";
+import type { OptimisticConfig, OptimisticUpdate, ResourceKey } from "./types.js";
 
 /**
  * What the helpers return: an optimistic config without `onSuccess`.
@@ -42,6 +42,17 @@ function toArray<TItem>(current: TItem[] | undefined): TItem[] {
 }
 
 export const optimistic = {
+  /**
+   * An update of one more resource, for `optimistic.also`. `apply` gets the
+   * value of the target, typed by it, and the resource it is called for.
+   */
+  patch<TState>(
+    target: ResourceKey<TState>,
+    apply: (current: TState, target: string) => TState,
+  ): OptimisticUpdate & { target: ResourceKey<TState> } {
+    return { target, apply: (current, _input, resource) => apply(current, resource ?? target) };
+  },
+
   insert<TInput, TItem>(config: InsertConfig<TInput, TItem>): OptimisticPatch<TInput, TItem[]> {
     return {
       target: config.target,

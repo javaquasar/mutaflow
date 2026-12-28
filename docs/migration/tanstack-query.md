@@ -6,6 +6,7 @@ Keep your queries. Each `useMutation` with `onMutate` / `onError` / `onSettled` 
 |---|---|
 | `mutationFn` | `action` |
 | `onMutate`: cancel queries, snapshot, `setQueryData` | `optimistic: { target: queryTarget(key), apply }` |
+| `setQueriesData`, or several `setQueryData` calls | `target: queriesTarget(prefix)`, and `optimistic.also` for other queries ([recipe](../recipes/several-queries.md)) |
 | `onError`: restore the snapshot | automatic: only this change is removed |
 | `onSuccess`: `setQueryData` with the result | `optimistic.onSuccess` or `reconcile` |
 | `onSettled`: `invalidateQueries` | `invalidate: [...]` with `invalidateQueriesOnSuccess(events, queryClient)` |

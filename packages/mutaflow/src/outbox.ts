@@ -1,5 +1,6 @@
 import { isFlowActionError } from "./core/actionFailure.js";
 import { acquireLock, defaultLockManager } from "./core/locks.js";
+import { addLayers, removeLayers, type AppliedLayer } from "./core/optimisticLayers.js";
 import { getFlowName, runFlow } from "./core/runFlow.js";
 import { defaultIdRegistry, idRegistryInternals, type IdRegistry } from "./core/tempIds.js";
 import type {
@@ -237,7 +238,7 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
   const ids = options.ids ? idRegistryInternals(options.ids) : defaultIdRegistry;
   const keepOptimistic = Boolean(store?.addLayer && store.removeLayer) && options.keepOptimistic !== false;
   // Optimistic updates of queued entries this outbox keeps in `store`, by mutation id.
-  const kept = new Map<string, { flowId: string; target: string }>();
+  const kept = new Map<string, AppliedLayer[]>();
   // `upgrade` threw for these: reported once.
   const notUpgraded = new Set<string>();
   let restored = false;
@@ -311,19 +312,12 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
     notifyListeners(listeners, [], "outbox");
   }
 
-  /** Where a flow shows its optimistic update as a store layer, if it does. */
-  function layerTarget(flowName: string): string | undefined {
-    const optimistic = flows.get(flowName)?.config.optimistic;
-    // A custom `rollback` makes `runFlow` write the store directly, without layers.
-    return optimistic?.apply && optimistic.target && !optimistic.rollback ? optimistic.target : undefined;
-  }
-
   function dropLayer(mutationId: string) {
-    const layer = kept.get(mutationId);
+    const layers = kept.get(mutationId);
 
-    if (layer) {
+    if (layers && store) {
       kept.delete(mutationId);
-      store?.removeLayer?.(layer.target, layer.flowId);
+      removeLayers(store, layers);
     }
   }
 
@@ -345,16 +339,18 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
       restoredFor = owner;
 
       for (const entry of entries) {
-        const target = layerTarget(entry.flowName);
-        const apply = flows.get(entry.flowName)?.config.optimistic?.apply;
+        const optimistic = flows.get(entry.flowName)?.config.optimistic;
 
-        if (!target || !apply || !isReadable(entry) || kept.has(entry.mutationId) || inFlight.has(entry.mutationId)) {
+        // A custom `rollback` makes `runFlow` write the store directly, without layers.
+        if (!optimistic || optimistic.rollback || !isReadable(entry) || kept.has(entry.mutationId) || inFlight.has(entry.mutationId)) {
           continue;
         }
 
         try {
-          store.addLayer!(target, entry.flowId, (current) => apply(current, entry.input));
-          kept.set(entry.mutationId, { flowId: entry.flowId, target });
+          const layers = addLayers(optimistic, store, entry.flowId, entry.input);
+          if (layers.length > 0) {
+            kept.set(entry.mutationId, layers);
+          }
         } catch (error) {
           console.error(`[mutaflow] outbox could not show the queued change of ${entry.flowName} again`, error);
         }
@@ -448,6 +444,7 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
           ids,
           undoDelayMs: 0,
           resent: true,
+          shownLayers: kept.get(entry.mutationId),
           meta: { outbox: true },
         };
         runs.push(
@@ -510,7 +507,7 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
       await refresh();
     },
 
-    async defer(mutationId, error) {
+    async defer(mutationId, error, layers) {
       inFlight.delete(mutationId);
       const entry = await find(mutationId);
 
@@ -520,10 +517,9 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
         // A rate limit says when to come back.
         const delayMs = Math.max(retryDelayMs(attempts), (isFlowActionError(error) && error.retryAfterMs) || 0);
         await storage.put({ ...waiting, attempts, nextAttemptAt: now() + delayMs, lastError: errorMessage(error) });
-        const target = keepOptimistic ? layerTarget(entry.flowName) : undefined;
 
-        if (target) {
-          kept.set(mutationId, { flowId: entry.flowId, target });
+        if (keepOptimistic && layers) {
+          kept.set(mutationId, [...layers]);
         }
       }
 
