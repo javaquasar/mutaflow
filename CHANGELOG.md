@@ -2,7 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 1.8.0
+
+One change shows at once everywhere the item is: in every list, on its page, in a counter. All four packages are released at 1.8.0, as they move together; only `mutaflow` changed.
 
 ### Added
 
