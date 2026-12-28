@@ -191,6 +191,27 @@ test("a delete that is not undone reaches the server when the window ends", asyn
   await expect(page.getByRole("listitem").filter({ hasText: title })).toHaveCount(0);
 });
 
+test("a delete is saved when the user leaves right after it, and the next page does not wait for the undo window", async ({ page }) => {
+  const title = uniqueTitle("Leave");
+  await page.goto("/");
+  await page.getByPlaceholder("Create a todo through a real server action").fill(title);
+  await page.getByRole("button", { name: "Create todo" }).click();
+  const row = page.getByRole("listitem").filter({ hasText: title });
+  await expectSaved(page, title, row);
+
+  let calls = 0;
+  page.on("request", (request) => (calls += request.method() === "POST" && request.headers()["next-action"] ? 1 : 0));
+  await row.getByRole("button", { name: `Delete: ${title}` }).click();
+  await expect(page.getByRole("status").filter({ hasText: `Deleted “${title}”.` })).toBeVisible();
+  await page.getByRole("link", { name: "Note editor" }).click();
+  await expect(page.getByLabel("Title")).toBeVisible({ timeout: 2_000 });
+  expect(calls).toBe(0);
+  await expect.poll(() => calls, { timeout: 8_000 }).toBe(1);
+
+  await page.goto("/");
+  await expect(page.getByRole("listitem").filter({ hasText: title })).toHaveCount(0);
+});
+
 test.describe("before JavaScript has loaded", () => {
   test.use({ javaScriptEnabled: false });
 

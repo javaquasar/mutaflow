@@ -601,6 +601,8 @@ export async function runFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta
           rolledBack,
         });
       }
+
+      options.onUndoEnd?.();
     }
 
     // Temporary ids in the input: wait for the runs that create them, and

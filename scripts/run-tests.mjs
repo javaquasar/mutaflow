@@ -2168,7 +2168,7 @@ const tests = [
     },
   },
   {
-    name: "useFlow aborts in-flight runs on unmount and rolls back optimistic state",
+    name: "useFlow with cancelOnUnmount aborts in-flight runs on unmount and rolls back optimistic state",
     run: async () => {
       const store = createResourceStore({ "todos:list": [] });
       const deferred = createDeferred();
@@ -2184,7 +2184,7 @@ const tests = [
       });
       let mutation;
       function Component() {
-        mutation = useFlow(flow, { store });
+        mutation = useFlow(flow, { store, cancelOnUnmount: true });
         return React.createElement("div", null, mutation.stage);
       }
       const rendered = await renderWithRoot(Component);
