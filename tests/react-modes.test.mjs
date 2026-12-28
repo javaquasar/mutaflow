@@ -518,46 +518,51 @@ for (const outbox of [false, true]) {
   });
 }
 
-test("hidden by <Activity>: a run in flight goes on, and its result is there when the page shows again", async () => {
-  let release;
-  const save = createFlow({
-    name: "hiddenSave",
-    action: () => new Promise((resolve) => (release = resolve)),
-    optimistic: { apply: (state) => state + 1 },
-  });
-  let api;
-  let setMode;
-  function Editor() {
-    api = useOptimisticFlow(save, 0);
-    return h("i", null, api.stage);
-  }
-  function Page() {
-    const [mode, set] = useState("visible");
-    setMode = set;
-    return h(Activity, { mode }, h(Editor));
-  }
-  const page = await renderStrict(h(Page));
+// React has <Activity> from 19.2.
+test(
+  "hidden by <Activity>: a run in flight goes on, and its result is there when the page shows again",
+  { skip: !Activity && "needs React 19.2" },
+  async () => {
+    let release;
+    const save = createFlow({
+      name: "hiddenSave",
+      action: () => new Promise((resolve) => (release = resolve)),
+      optimistic: { apply: (state) => state + 1 },
+    });
+    let api;
+    let setMode;
+    function Editor() {
+      api = useOptimisticFlow(save, 0);
+      return h("i", null, api.stage);
+    }
+    function Page() {
+      const [mode, set] = useState("visible");
+      setMode = set;
+      return h(Activity, { mode }, h(Editor));
+    }
+    const page = await renderStrict(h(Page));
 
-  let run;
-  await act(async () => {
-    run = api.run({});
-  });
-  await act(async () => setMode("hidden"));
-  await act(async () => release({}));
-  assert.equal((await run).status, "success");
-  await act(async () => setMode("visible"));
-  assert.equal(page.container.textContent, "success");
-  assert.equal(api.pending, false);
+    let run;
+    await act(async () => {
+      run = api.run({});
+    });
+    await act(async () => setMode("hidden"));
+    await act(async () => release({}));
+    assert.equal((await run).status, "success");
+    await act(async () => setMode("visible"));
+    assert.equal(page.container.textContent, "success");
+    assert.equal(api.pending, false);
 
-  // Shown again, it runs as before.
-  await act(async () => {
-    run = api.run({});
-  });
-  assert.equal(api.state, 1);
-  await act(async () => release({}));
-  assert.equal((await run).status, "success");
-  await page.unmount();
-});
+    // Shown again, it runs as before.
+    await act(async () => {
+      run = api.run({});
+    });
+    assert.equal(api.state, 1);
+    await act(async () => release({}));
+    assert.equal((await run).status, "success");
+    await page.unmount();
+  },
+);
 
 test("StrictMode: useOptimisticFlow shows the optimistic item once, and drops it when the run fails", async () => {
   let fail;
