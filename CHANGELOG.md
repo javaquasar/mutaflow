@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Added
+
+- **One change on several resources.** `optimistic.also: (input) => [...]` lists the other resources of the store a change shows on, such as the page of an item next to its list. They are confirmed and rolled back together, and an outbox keeps and restores them together. `optimistic.patch(target, apply)` writes one such update, typed by its target.
+- `mutaflow/query`: `queriesTarget(queryKey)`, every query whose key starts with `queryKey` as one optimistic target, e.g. a list under each of its filters. A query that is added while the change is on its way shows it too.
+- `optimistic.apply` gets the resource it is called for as a third argument when the run has a store.
+- A recipe, [One Change, Several Queries](docs/recipes/several-queries.md).
+
+### Fixed
+
+- `mutaflow/query`: showing an optimistic update, or taking it back, made the query look freshly loaded. With a `staleTime`, a query that had been invalidated could then stay out of date. Its age and its invalidation now stay as they were.
+- `mutaflow/query`: a run that ended after `queryClient.clear()`, e.g. at sign-out, put the data it had changed back into the cache.
+
 ## 1.7.0
 
 A change survives the page it was made on. The default of the React hooks changed: read the first entry if you relied on a run being cancelled when its component unmounts. All four packages are released at 1.7.0, as they move together; only `mutaflow` changed.

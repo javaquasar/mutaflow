@@ -95,7 +95,7 @@ export function useFlowController<TInput, TResult, TMeta extends FlowMeta = Flow
     setError(null);
     setActiveFlowIds((current) => [...current, flowId]);
     setCurrentFlowId(flowId);
-    const startsOptimistic = config.optimistic ?? Boolean(options.store && flow.config.optimistic?.apply);
+    const startsOptimistic = config.optimistic ?? Boolean(options.store && (flow.config.optimistic?.apply || flow.config.optimistic?.also));
     setStage(startsOptimistic ? "optimistic" : "running");
 
     let result: FlowRunResult<TResult, TMeta>;

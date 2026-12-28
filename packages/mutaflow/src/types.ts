@@ -60,9 +60,11 @@ export type ResourceStore = {
   /**
    * Adds the optimistic update of a run as a layer over the confirmed value.
    * A run that already has a layer gets it replaced in place. Throws if
-   * `apply` throws, and then changes nothing.
+   * `apply` throws, and then changes nothing. For a target that stands for
+   * several resources (`queriesTarget` of `mutaflow/query`), `apply` also gets
+   * the resource it is called for.
    */
-  addLayer?<TValue>(target: ResourceKey<TValue>, id: string, apply: (current: TValue | undefined) => TValue): void;
+  addLayer?<TValue>(target: ResourceKey<TValue>, id: string, apply: (current: TValue | undefined, target?: string) => TValue): void;
   /** Takes a run's layer away (rollback). Other layers stay. */
   removeLayer?(target: string, id: string): boolean;
   /** Folds a run's layer into the confirmed value (success), then applies `then` to it (reconcile). */
@@ -206,9 +208,34 @@ export type NextSafeActionAdapterOptions = {
  */
 export type OptimisticConfig<TInput, TResult, TState = any> = {
   target?: ResourceKey<TState>;
-  apply?(current: TState, input: TInput): TState;
+  /**
+   * The state with the change of `input`. With a store, `target` is the
+   * resource it is called for: one of several, when `target` of the config
+   * is `queriesTarget(...)` of `mutaflow/query`.
+   */
+  apply?(current: TState, input: TInput, target?: string): TState;
   rollback?(current: TState, input: TInput, error: unknown): TState;
   onSuccess?(current: TState, result: TResult, input: TInput): TState;
+  /**
+   * The other resources of the store that show this change, e.g. the page of
+   * the item next to its list. They are confirmed and rolled back together
+   * with `target`. A resource that is not loaded is left alone.
+   *
+   * ```ts
+   * also: (input) => [optimistic.patch(queryTarget<Todo>(["todos", input.id]), (todo) => ({ ...todo, done: input.done }))]
+   * ```
+   *
+   * It needs a store with layers: `useOptimisticFlow` shows only its `state`.
+   */
+  also?(input: TInput): readonly OptimisticUpdate<TInput>[];
+};
+
+/** One update of `optimistic.also`: `optimistic.patch(...)`, a helper such as `optimistic.remove(...)`, or an object. */
+export type OptimisticUpdate<TInput = any> = {
+  target?: ResourceKey<any>;
+  apply?(current: any, input: TInput, target?: string): unknown;
+  /** Applied to the confirmed value after a success, e.g. to replace a temporary item. */
+  onSuccess?(current: any, result: any, input: TInput): unknown;
 };
 
 export type ReconcileConfig<TResult, TState = any> = {
@@ -432,8 +459,11 @@ export type FlowRunJournal = {
   begin(entry: FlowJournalEntry): void | Promise<void>;
   /** The run is settled: the server answered, or the run was cancelled. Forget it. */
   finish(mutationId: string): void | Promise<void>;
-  /** The action failed without an answer from the server (e.g. offline). Keep it for later. */
-  defer(mutationId: string, error: unknown): void | Promise<void>;
+  /**
+   * The action failed without an answer from the server (e.g. offline). Keep it
+   * for later. `layers` is where its optimistic update stays, with `keepsOptimistic`.
+   */
+  defer(mutationId: string, error: unknown, layers?: readonly { target: string; id: string }[]): void | Promise<void>;
   /**
    * Whether a run this journal keeps for later also keeps its optimistic
    * update in `store` until it is sent, instead of rolling it back. The
@@ -512,6 +542,8 @@ export type FlowRunInternalOptions<TMeta extends FlowMeta = FlowMeta> = FlowRunO
   onUndoEnd?: () => void;
   /** The outbox sends a run it kept: a rate limit does not end it. */
   resent?: boolean;
+  /** Where the outbox shows the update of a run it sends again. */
+  shownLayers?: readonly { target: string; id: string }[];
 };
 
 export type FlowRunStatus = "success" | "error" | "cancelled";

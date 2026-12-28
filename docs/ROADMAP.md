@@ -25,5 +25,6 @@ Where Mutaflow goes next. 1.0 is out, and everything planned up to it has shippe
 | 1.5 | `mutaflow/saga` and the stores of `mutaflow/postgres` are stable; `since` for WebSockets, Pusher and Ably |
 | 1.6 | the outbox on a shared browser and across deployments: `owner`, `version` and `upgrade`, `onFailure` |
 | 1.7 | a change is saved also when the user leaves the page right after it; an undo window does not hold a navigation back |
+| 1.8 | one optimistic change on several resources: `optimistic.also`, and `queriesTarget` for every query under a key |
 
 The [changelog](../CHANGELOG.md) has the details of each release.
