@@ -34,6 +34,7 @@ Or try it without installing anything:
 | `lib/flows.ts` | the client flow: the same definition plus the optimistic update |
 | `lib/data.ts` | the data, in memory, read under the tag the mutation refreshes |
 | `app/_components/TodoShowcase.tsx` | the form and the list, on `useFlowForm` |
+| `app/_components/Providers.tsx` | the settings every hook shares, here the event store that the devtools read |
 | `app/_components/DevtoolsPane.tsx` | the devtools panel |
 
 ## Make It Yours
@@ -54,7 +55,7 @@ To try unpublished packages, build and pack them from the repository root, then 
 ```powershell
 npm run build
 npm pack --workspace mutaflow --workspace @mutaflow/devtools --pack-destination $env:TEMP
-npm install --no-save "$env:TEMP\mutaflow-1.6.1.tgz" "$env:TEMP\mutaflow-devtools-1.6.1.tgz"
+npm install --no-save "$env:TEMP\mutaflow-1.9.0.tgz" "$env:TEMP\mutaflow-devtools-1.9.0.tgz"
 ```
 
 On CodeSandbox it runs in a Devbox, a Linux VM: `.codesandbox/tasks.json` installs from npm and starts `npm run dev`, and the app is on port 3000. The Next.js issue badge there may show that `csb-sw.js` could not be registered: that is CodeSandbox's own service worker, not the app.
