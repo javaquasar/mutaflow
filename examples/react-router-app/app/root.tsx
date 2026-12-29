@@ -1,7 +1,9 @@
+import { MutaflowProvider } from "mutaflow/react";
 import type { ReactNode } from "react";
-import { Links, Meta, Outlet, Scripts, ScrollRestoration } from "react-router";
+import { Links, Meta, Outlet, Scripts, ScrollRestoration, useRevalidator } from "react-router";
 
 import "./app.css";
+import { events, outbox } from "./lib/flows";
 
 export function Layout({ children }: { children: ReactNode }) {
   return (
@@ -24,5 +26,13 @@ export function Layout({ children }: { children: ReactNode }) {
 }
 
 export default function App() {
-  return <Outlet />;
+  // The flows post with fetch, which React Router does not see: `refresh`
+  // loads the page's data again, and each optimistic update stays until it is here.
+  const { revalidate } = useRevalidator();
+
+  return (
+    <MutaflowProvider events={events} outbox={outbox} refresh={revalidate} retries={1}>
+      <Outlet />
+    </MutaflowProvider>
+  );
 }

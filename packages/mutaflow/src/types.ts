@@ -470,6 +470,11 @@ export type FlowRunJournal = {
    * journal then removes the update if the run is never sent.
    */
   keepsOptimistic?(store: ResourceStore): boolean;
+  /**
+   * Whether this journal can run the flow with this name again. A journal that
+   * `MutaflowProvider` gives to all flows is left out for the others.
+   */
+  accepts?(flowName: string): boolean;
 };
 
 /** What a journal keeps of a run. `input` must survive structured cloning (or JSON, for some storages). */

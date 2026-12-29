@@ -12,6 +12,7 @@ import type {
   UseFlowResult,
   UseFlowRunOptions,
 } from "../types.js";
+import { useFlowSettings } from "./MutaflowProvider.js";
 
 function defaultFlowId() {
   return `flow_${Math.random().toString(36).slice(2, 10)}`;
@@ -33,7 +34,7 @@ export function useFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(
   flow: FlowDefinition<TInput, TResult, TMeta>,
   options: UseFlowOptions<TMeta> & FlowRunCallbacks<TInput, TResult, TMeta> = {},
 ): UseFlowResult<TInput, TResult, TMeta> {
-  return useFlowController(flow, options);
+  return useFlowController(flow, useFlowSettings(flow, options));
 }
 
 /**

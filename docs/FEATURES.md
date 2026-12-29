@@ -165,6 +165,41 @@ A user who clicks "Save" and goes to the next page expects the change to be save
 - React holds back a navigation while a form or `useOptimistic` waits for the server, so with `useOptimisticFlow` and `useFlowForm` the next page can wait for the answer. It does not wait for an undo window of `useOptimisticFlow`. `useFlow` never holds a navigation back.
 - This is about moving within the app. A closed tab or a reload ends everything on the page: the [offline outbox](#offline-outbox) keeps changes through that.
 
+### Settings for the whole app
+
+`store`, `events`, `outbox` and the rest are usually the same everywhere. `<MutaflowProvider>` gives them to every hook below it. The store and the outbox cannot be passed from a Server Component, so in Next.js the provider goes in a client component of its own:
+
+```tsx
+// app/providers.tsx
+"use client";
+import { MutaflowProvider } from "mutaflow/react";
+import { events, outbox, store } from "@/lib/client";
+
+export function Providers({ children }: { children: React.ReactNode }) {
+  return (
+    <MutaflowProvider store={store} events={events} outbox={outbox} retries={1}>
+      {children}
+    </MutaflowProvider>
+  );
+}
+```
+
+Render it in the layout, and the hooks need only what is their own:
+
+```tsx
+const toggle = useFlow(toggleTodoFlow);
+const todos = useResource(todosKey);
+const { pending } = useMutationState(toggleTodoFlow);
+const stage = useFlowState("toggleTodo");
+const waiting = useOutbox();
+```
+
+- An option passed to a hook wins, `retries: 0` included; `undefined` means the provider's. A provider inside another one changes only the settings it names, for a part of the app with its own events, say.
+- **`outbox`** is used by the flows in its `flows`. The others run without it, because it could not send them again: a failure without a connection ends their run, and the update is taken back. An outbox passed to a hook directly is used as it is.
+- **`retries`** is for all flows, those that insert or pay too. Make a repeated call safe with [`idempotency`](#idempotent-retries), or set `retries` only where it is.
+- **`refresh`** is for `useOptimisticFlow` and `useFlowForm` when the data comes from the loaders of a router ([more](#other-frameworks-http)). In a Next.js app with Server Actions, leave it out.
+- `faults` and `cancelOnUnmount` can be set there too. `runFlow` outside React, `subscribeToInvalidations` and the devtools still take theirs directly.
+
 ## One Definition per Mutation
 
 `defineMutation` declares what the server action and the client flow share: the name, the input schema (any Standard Schema: zod, valibot, arktype) and the cache contract. Each side builds its part from it, so the two cannot drift apart.
@@ -540,7 +575,7 @@ It returns:
 - `pendingRuns`: those runs, oldest first, each with its `flowId`, `input` and `startedAt`, and for a flow with `undo`, `undoUntil` and `undoable`;
 - `latest`: the run that ended last, with its `status` (`"success"`, `"error"` or `"cancelled"`), `result` or `error`, and `settledAt`. Runs skipped by `concurrency` are left out: they never reached the server.
 
-Filter with `key` (needs `concurrency: { mode, key }` on the flow) or with `match: (input) => boolean`. Pass the same `events` store the flow runs with (`useFlow`, `useOptimisticFlow` and `useFlowForm` take it as `events`). Runs are told apart by the flow name, so give flows that share a store distinct names. Outside React, `getMutationState(events.getEvents(), flow, { key })` computes the same summary.
+Filter with `key` (needs `concurrency: { mode, key }` on the flow) or with `match: (input) => boolean`. Pass the same `events` store the flow runs with (`useFlow`, `useOptimisticFlow` and `useFlowForm` take it as `events`), or leave it out below a [`MutaflowProvider`](#settings-for-the-whole-app). Runs are told apart by the flow name, so give flows that share a store distinct names. Outside React, `getMutationState(events.getEvents(), flow, { key })` computes the same summary.
 
 ## Offline Outbox
 
@@ -562,6 +597,8 @@ if (typeof window !== "undefined") outbox.start(); // now, when back online, and
 const create = useFlow(createTodoFlow, { store, outbox });
 const { pending, flush } = useOutbox(outbox); // "3 changes not saved yet. Retry"
 ```
+
+[`MutaflowProvider`](#settings-for-the-whole-app) passes the store and the outbox to every hook.
 
 - With `store`, a queued run keeps its optimistic update on screen until the outbox sends it: the list shows the change made offline, under a "not saved yet" badge if you like (`store.pendingLayers(target)`). After a reload the outbox shows the updates of its entries again. The update goes away only when the server answers with a failure, or the entry is discarded or dropped. Runs must use the outbox's `store`; `keepOptimistic: false` rolls queued runs back instead.
 - With `useOptimisticFlow(flow, state, { outbox })`, or `useFlowForm` with `state` and `outbox`, a queued run keeps its update too: the hook shows the outbox entries of the flow over `state`, also after a reload. When an entry is sent, the revalidated `state` has the change; if the action does not revalidate it, pass [`refresh`](#other-frameworks-http).
@@ -1228,7 +1265,7 @@ const router = useRouter();
 const rename = useOptimisticFlow(renameTodoFlow, todos, { refresh: () => router.invalidate({ sync: true }) });
 ```
 
-- `useOptimisticFlow` and `useFlowForm` take it. It is called after each successful run, and after an outbox sent a queued one. The optimistic update stays, and the run is `pending`, until its promise resolves.
+- `useOptimisticFlow` and `useFlowForm` take it, from their options or from a [`MutaflowProvider`](#settings-for-the-whole-app) in the root route. It is called after each successful run, and after an outbox sent a queued one. The optimistic update stays, and the run is `pending`, until its promise resolves.
 - TanStack Router needs `sync: true`: without it, `invalidate()` resolves before the loaders have run, and the page shows the old data in between.
 - TanStack Router also shows new loader data at once, a moment before React drops the optimistic update. An `apply` that adds an item should skip it when the data already has it, or the item shows twice for that moment.
 - Calling `revalidate()` in `onSuccess` is not the same: the run has ended by then, so the page shows the old data until the new data is there.
@@ -1306,12 +1343,12 @@ The packages are ESM with `sideEffects: false`, and each feature is its own modu
 | Import | gzip |
 |---|---|
 | `createFlow`, `runFlow` | 6.6 kB |
-| `useFlow`, `createResourceStore`, `useResource` | 8.0 kB |
-| `useOptimisticFlow` | 8.4 kB |
+| `useFlow`, `createResourceStore`, `useResource` | 8.2 kB |
+| `useOptimisticFlow` | 8.5 kB |
 | `defineMutation`, `createServerActionAdapter` (`mutaflow/next`) | 1.7 kB |
 | `createMutationOutbox`, IndexedDB storage | 8.6 kB |
 | `createQueryCacheStore` (`mutaflow/query`) | 2.1 kB |
-| `MutaflowDevtools` overlay (`@mutaflow/devtools`) | 6.5 kB |
+| `MutaflowDevtools` overlay (`@mutaflow/devtools`) | 6.7 kB |
 | everything in `mutaflow` | 11.2 kB |
 <!-- size-table:end -->
 

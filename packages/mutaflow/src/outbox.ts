@@ -526,6 +526,10 @@ export function createMutationOutbox(options: MutationOutboxOptions): MutationOu
       await refresh();
     },
 
+    accepts(flowName) {
+      return flows.has(flowName);
+    },
+
     getSnapshot() {
       return snapshot;
     },

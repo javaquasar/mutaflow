@@ -223,6 +223,7 @@ type FlowRunJournal = {
         id: string;
     }[]): void | Promise<void>;
     keepsOptimistic?(store: ResourceStore): boolean;
+    accepts?(flowName: string): boolean;
 };
 type FlowRunOptions<TMeta extends FlowMeta = FlowMeta> = {
     store?: ResourceStore;
@@ -614,8 +615,16 @@ function withActionFailures<TArgs extends unknown[], TResult>(action: (...args: 
 ## mutaflow/react
 
 ```ts
+function MutaflowProvider({ children, ...own }: MutaflowProviderProps): ReactElement;
+type MutaflowProviderProps = MutaflowSettings & {
+    children?: ReactNode;
+};
+type MutaflowSettings = Pick<UseFlowOptions, "store" | "events" | "retries" | "faults" | "cancelOnUnmount"> & {
+    outbox?: MutationOutbox;
+    refresh?: () => unknown;
+};
 type UseMutationStateOptions<TInput> = MutationStateFilter<TInput> & {
-    events: MutationEventStore;
+    events?: MutationEventStore;
 };
 type UseOutboxResult = {
     entries: readonly OutboxEntry[];
@@ -625,13 +634,14 @@ type UseOutboxResult = {
 function useFlow<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(flow: FlowDefinition<TInput, TResult, TMeta>, options?: UseFlowOptions<TMeta> & FlowRunCallbacks<TInput, TResult, TMeta>): UseFlowResult<TInput, TResult, TMeta>;
 function useFlowForm<TInput, TResult, TState = undefined, TMeta extends FlowMeta = FlowMeta>(flow: FormFlowDefinition<TInput, TResult, TMeta, FlowStateFor<TState>>, options?: UseFlowFormOptions<TInput, TState, TMeta> & FlowRunCallbacks<TInput, TResult, TMeta>): UseFlowFormResult<TInput, TResult, TState, TMeta>;
 function useFlowForm<TInput, TResult, TState = undefined, TMeta extends FlowMeta = FlowMeta>(flow: FlowDefinition<TInput, TResult, TMeta, FlowStateFor<TState>>, options: UseFlowFormOptions<TInput, TState, TMeta> & Required<Pick<UseFlowFormOptions<TInput, TState, TMeta>, "parse">> & FlowRunCallbacks<TInput, TResult, TMeta>): UseFlowFormResult<TInput, TResult, TState, TMeta>;
+function useFlowState(flowName?: string): FlowStage;
 function useFlowState(store: MutationEventStore, flowName?: string): FlowStage;
-function useMutationEvents(store: MutationEventStore): MutationEvent[];
-function useMutationState<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(flow: FlowDefinition<TInput, TResult, TMeta, any>, options: UseMutationStateOptions<TInput>): MutationState<TInput, TResult>;
+function useMutationEvents(store?: MutationEventStore): MutationEvent[];
+function useMutationState<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(flow: FlowDefinition<TInput, TResult, TMeta, any>, options?: UseMutationStateOptions<TInput>): MutationState<TInput, TResult>;
 function useOptimisticFlow<TInput, TResult, TState, TMeta extends FlowMeta = FlowMeta>(flow: FlowDefinition<TInput, TResult, TMeta, NoInferState<TState>>, state: TState, options?: UseOptimisticFlowOptions<TMeta> & FlowRunCallbacks<TInput, TResult, TMeta>): UseOptimisticFlowResult<TInput, TResult, TState, TMeta>;
-function useOutbox(outbox: MutationOutbox): UseOutboxResult;
+function useOutbox(outbox?: MutationOutbox): UseOutboxResult;
 function useResolvedId(id: string, ids?: IdRegistry): string;
-function useResource<TValue>(target: ResourceKey<TValue>, store: ResourceStore): TValue | undefined;
+function useResource<TValue>(target: ResourceKey<TValue>, store?: ResourceStore): TValue | undefined;
 ```
 
 ## mutaflow/next
@@ -1091,6 +1101,7 @@ type FlowRunJournal = {
         id: string;
     }[]): void | Promise<void>;
     keepsOptimistic?(store: ResourceStore): boolean;
+    accepts?(flowName: string): boolean;
 };
 type LockManagerLike = {
     request(name: string, options: {

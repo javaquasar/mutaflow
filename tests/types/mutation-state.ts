@@ -28,8 +28,8 @@ export function useWrongMatch() {
   return useMutationState(saveFlow, { events, match: (input) => input.missing });
 }
 
-export function useNoStore() {
-  // @ts-expect-error the event store is required
+// The event store comes from <MutaflowProvider>.
+export function useSharedStore() {
   return useMutationState(saveFlow, { key: "a" });
 }
 

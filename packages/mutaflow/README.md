@@ -150,6 +150,8 @@ It works with Server Actions, [next-safe-action](https://javaquasar.github.io/mu
 
 ## More
 
+- Settings such as `events`, `retries` and the offline outbox are passed once, with [`<MutaflowProvider>`](https://javaquasar.github.io/mutaflow/features/quick-start#settings-for-the-whole-app)
+- For AI assistants: [llms.txt](https://javaquasar.github.io/mutaflow/llms.txt), a short guide to the API, and [llms-full.txt](https://javaquasar.github.io/mutaflow/llms-full.txt), all of the documentation in one file
 - [All features](https://github.com/javaquasar/mutaflow/blob/main/docs/FEATURES.md) on one page, and the [entry points](https://javaquasar.github.io/mutaflow/features/entry-points)
 - [Production checklist](https://javaquasar.github.io/mutaflow/guide/production) and [recipes](https://github.com/javaquasar/mutaflow/tree/main/docs/recipes): file upload, infinite list, one change in several queries, autosave, payment, form libraries
 - Example apps: [Next.js](https://github.com/javaquasar/mutaflow/tree/main/examples/published-next-app), [React Router](https://github.com/javaquasar/mutaflow/tree/main/examples/react-router-app), [TanStack Start](https://github.com/javaquasar/mutaflow/tree/main/examples/tanstack-start-app), [TanStack Query, next to `useMutation`](https://github.com/javaquasar/mutaflow/tree/main/examples/tanstack-query-app), [several servers and one Postgres](https://github.com/javaquasar/mutaflow/tree/main/examples/postgres-app)

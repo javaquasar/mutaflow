@@ -3,11 +3,11 @@ import { createServerFn } from "@tanstack/react-start";
 import { getConflict, getFormErrors, type ActionFailure } from "mutaflow";
 import type { MutationResponseBody } from "mutaflow/http";
 import { useFlowForm, useOptimisticFlow, useOutbox } from "mutaflow/react";
-import { useCallback, useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 import { handleCreateTodo } from "../lib/create-todo.server";
 import { listTodos } from "../lib/data.server";
-import { createTodoFlow, events, outbox, renameTodoFlow, toggleTodoFlow, type ShownTodo } from "../lib/flows";
+import { createTodoFlow, renameTodoFlow, toggleTodoFlow, type ShownTodo } from "../lib/flows";
 import type { RenameTodoInput, Todo } from "../lib/todos.mutation";
 
 const getTodos = createServerFn().handler((): Promise<ShownTodo[]> => listTodos());
@@ -39,14 +39,11 @@ const subscribeNever = () => () => {};
 function Home() {
   const { todos, postedErrors } = Route.useLoaderData();
   const router = useRouter();
-  // The flows post with fetch, which the router does not see: `refresh`
-  // loads the todos again, and each optimistic update stays until they are here.
-  // `sync` matters: without it, `invalidate` resolves before the loaders have run.
-  const refresh = useCallback(() => router.invalidate({ sync: true }), [router]);
-  const form = useFlowForm(createTodoFlow, { state: todos, events, refresh, retries: 1 });
-  const toggle = useOptimisticFlow(toggleTodoFlow, form.state, { events, refresh, onError: reportFailure });
-  const rename = useOptimisticFlow(renameTodoFlow, toggle.state, { events, refresh, outbox });
-  const waiting = useOutbox(outbox);
+  // The events, the outbox and `refresh` of these hooks come from <MutaflowProvider> in __root.tsx.
+  const form = useFlowForm(createTodoFlow, { state: todos });
+  const toggle = useOptimisticFlow(toggleTodoFlow, form.state, { onError: reportFailure });
+  const rename = useOptimisticFlow(renameTodoFlow, toggle.state);
+  const waiting = useOutbox();
 
   const [listError, setListError] = useState<string>();
   const [conflict, setConflict] = useState<{ mine: RenameTodoInput; theirs: Todo }>();
@@ -59,7 +56,7 @@ function Home() {
   function reportFailure(error: unknown) {
     setListError(getFormErrors(error)?.formErrors[0] ?? "Could not save the change. Try again.");
     // The failure may mean the list is out of date, e.g. the todo is gone.
-    void refresh();
+    void router.invalidate();
   }
 
   async function save(input: RenameTodoInput) {
