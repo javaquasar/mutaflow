@@ -4,7 +4,7 @@ import { useState } from "react";
 
 import { useFlowForm, useFlowState, useMutationEvents } from "mutaflow/react";
 
-import { events, type ClientTodo } from "../../lib/client-store";
+import type { ClientTodo } from "../../lib/client-store";
 import { createTodoFlow } from "../../lib/flows";
 import type { DemoMode } from "../../lib/todos.mutation";
 
@@ -25,12 +25,11 @@ export function TodoShowcase({ todos: serverTodos }: { todos: ClientTodo[] }) {
   // with the mutation's schema, so an empty title never reaches the server.
   const form = useFlowForm(createTodoFlow, {
     state: serverTodos,
-    events,
     retries: 1,
   });
   const todos = form.state;
-  const flowState = useFlowState(events, "createTodo");
-  const mutationEvents = useMutationEvents(events);
+  const flowState = useFlowState("createTodo");
+  const mutationEvents = useMutationEvents();
   const latestEvent = mutationEvents[mutationEvents.length - 1];
   const titleError = form.fieldErrors.title?.[0];
   // Anything that is not an expected failure: a network error, or an unexpected
