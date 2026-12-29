@@ -2,7 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 1.9.0
+
+The settings that every hook of an app shares are written once. All four packages are released at 1.9.0, as they move together; only `mutaflow` changed.
 
 ### Added
 
