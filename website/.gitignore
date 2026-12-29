@@ -6,6 +6,8 @@ recipes/
 migration/
 guide/concepts.md
 .vitepress/generated.json
+public/llms.txt
+public/llms-full.txt
 .vitepress/cache/
 .vitepress/dist/
 

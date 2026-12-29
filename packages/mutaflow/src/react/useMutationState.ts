@@ -2,11 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 
 import { getMutationState, type MutationState, type MutationStateFilter } from "../core/mutationState.js";
 import type { FlowDefinition, FlowMeta, MutationEventStore } from "../types.js";
-import { useMutationEvents } from "./useMutationEvents.js";
+import { required, useSettings } from "./MutaflowProvider.js";
+import { useEvents } from "./useMutationEvents.js";
 
 export type UseMutationStateOptions<TInput> = MutationStateFilter<TInput> & {
-  /** The event store the flow reports to, the same one passed to `useFlow` or `useOptimisticFlow`. */
-  events: MutationEventStore;
+  /** The event store the flow reports to, the same one passed to `useFlow` or `useOptimisticFlow`. Default: the one of the `MutaflowProvider`. */
+  events?: MutationEventStore;
 };
 
 /**
@@ -17,9 +18,10 @@ export type UseMutationStateOptions<TInput> = MutationStateFilter<TInput> & {
  */
 export function useMutationState<TInput, TResult, TMeta extends FlowMeta = FlowMeta>(
   flow: FlowDefinition<TInput, TResult, TMeta, any>,
-  options: UseMutationStateOptions<TInput>,
+  options: UseMutationStateOptions<TInput> = {},
 ): MutationState<TInput, TResult> {
-  const events = useMutationEvents(options.events);
+  const shared = useSettings().events;
+  const events = useEvents(required(options.events ?? shared, "useMutationState", "events"));
   const { key, match } = options;
   // Bumped when an undo window ends, which no event reports.
   const [clock, setClock] = useState(0);

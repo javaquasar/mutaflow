@@ -5,7 +5,6 @@ import { useState } from "react";
 import { getFormErrors, isMutationSkippedError } from "mutaflow";
 import { useFlow } from "mutaflow/react";
 
-import { events } from "../../../lib/client-store";
 import { placeOrderFlow } from "../../../lib/checkout-flows";
 import { checkoutScenarios, type PlaceOrderInput } from "../../../lib/checkout.mutation";
 import { checkoutStatusAction } from "../../checkout-actions";
@@ -24,7 +23,7 @@ export function CheckoutForm({ checkoutId, price }: { checkoutId: string; price:
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   // One retry for a request whose response was lost: same mutation id, so
   // the saga goes on where it stopped and the card is not charged twice.
-  const checkout = useFlow(placeOrderFlow, { events, retries: 1 });
+  const checkout = useFlow(placeOrderFlow, { retries: 1 });
 
   async function placeOrder() {
     setMessage(null);

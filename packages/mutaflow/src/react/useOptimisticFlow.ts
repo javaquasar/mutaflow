@@ -11,6 +11,7 @@ import type {
   UseOptimisticFlowOptions,
   UseOptimisticFlowResult,
 } from "../types.js";
+import { useFlowSettings } from "./MutaflowProvider.js";
 import { useFlowController, type FlowExecutor } from "./useFlow.js";
 
 // Keeps `state` the only inference source for TState, so a flow with an
@@ -304,9 +305,10 @@ export function useOptimisticFlow<TInput, TResult, TState, TMeta extends FlowMet
   options: UseOptimisticFlowOptions<TMeta> & FlowRunCallbacks<TInput, TResult, TMeta> = {},
 ): UseOptimisticFlowResult<TInput, TResult, TState, TMeta> {
   const apply = flow.config.optimistic?.apply;
-  const [optimisticState, execute] = useOptimisticWithOutbox(flow, state, options.outbox, true, options.refresh);
+  const settings = useFlowSettings(flow, options);
+  const [optimisticState, execute] = useOptimisticWithOutbox(flow, state, settings.outbox, true, settings.refresh);
 
-  const mutation = useFlowController(flow, options, {
+  const mutation = useFlowController(flow, settings, {
     optimistic: Boolean(apply),
     execute,
   });

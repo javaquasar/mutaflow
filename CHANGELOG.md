@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Added
+
+- **`<MutaflowProvider>`** in `mutaflow/react`: the `store`, `events`, `outbox`, `retries`, `refresh`, `faults` and `cancelOnUnmount` of every hook below it, in one place. An option passed to a hook wins. An outbox given this way is used only by the flows it was created with.
+- `useResource(target)`, `useMutationState(flow)`, `useFlowState("name")`, `useMutationEvents()` and `useOutbox()` work without a store below a provider.
+- `FlowRunJournal.accepts(flowName)` (optional): whether a journal can run a flow again. `createMutationOutbox` has it.
+- The documentation site has [llms.txt](https://javaquasar.github.io/mutaflow/llms.txt), a short guide to the API for AI assistants, and [llms-full.txt](https://javaquasar.github.io/mutaflow/llms-full.txt), all of the documentation in one file.
+
 ## 1.8.0
 
 One change shows at once everywhere the item is: in every list, on its page, in a counter. All four packages are released at 1.8.0, as they move together; only `mutaflow` changed.

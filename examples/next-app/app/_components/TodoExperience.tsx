@@ -5,7 +5,7 @@ import { useState } from "react";
 import { getFormErrors } from "mutaflow";
 import { useFlowForm, useFlowState, useMutationEvents, useOptimisticFlow } from "mutaflow/react";
 
-import { events, type ClientTodo } from "../../lib/client-store";
+import type { ClientTodo } from "../../lib/client-store";
 import { createTodoFormAction } from "../actions";
 import { createTodoFlow, deleteTodoFlow, toggleTodoFlow } from "../../lib/flows";
 import { SavingSummary, TodoSaveStatus } from "./SaveStatus";
@@ -25,23 +25,21 @@ export function TodoExperience({ todos: serverTodos }: { todos: ClientTodo[] }) 
   // schema before the flow runs, so an empty title never reaches the server.
   // Until the page is hydrated, the form posts to createTodoFormAction, so it
   // works before JavaScript has loaded; after that, it runs the flow.
-  const form = useFlowForm(createTodoFlow, { state: serverTodos, events, retries: 1, formAction: createTodoFormAction });
+  const form = useFlowForm(createTodoFlow, { state: serverTodos, retries: 1, formAction: createTodoFormAction });
   // The toggle's optimistic state sits on top of the form's: a new todo and a
   // checked box both show at once.
   const toggle = useOptimisticFlow(toggleTodoFlow, form.state, {
-    events,
     onSuccess: () => setListError(null),
     onError: (error) => setListError(failureMessage(error)),
   });
   // Deletes hide the todo at once and reach the server after the undo window.
   const remove = useOptimisticFlow(deleteTodoFlow, toggle.state, {
-    events,
     onSuccess: () => setListError(null),
     onError: (error) => setListError(failureMessage(error)),
   });
   const todos = remove.state;
-  const flowState = useFlowState(events, "createTodoAction");
-  const mutationEvents = useMutationEvents(events);
+  const flowState = useFlowState("createTodoAction");
+  const mutationEvents = useMutationEvents();
   const titleError = form.fieldErrors.title?.[0];
 
   return (

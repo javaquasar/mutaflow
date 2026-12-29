@@ -2,7 +2,7 @@
 
 import { useMutationState } from "mutaflow/react";
 
-import { events, type ClientTodo } from "../../lib/client-store";
+import type { ClientTodo } from "../../lib/client-store";
 import { deleteTodoFlow } from "../../lib/flows";
 
 /**
@@ -10,7 +10,7 @@ import { deleteTodoFlow } from "../../lib/flows";
  * re-renders when a window ends, so the toast goes away on its own.
  */
 export function UndoToast({ todos, undo }: { todos: ClientTodo[]; undo: (flowId: string) => void }) {
-  const { pendingRuns } = useMutationState(deleteTodoFlow, { events });
+  const { pendingRuns } = useMutationState(deleteTodoFlow);
   const undoable = pendingRuns.filter((run) => run.undoable);
 
   if (undoable.length === 0) {

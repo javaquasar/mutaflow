@@ -31,6 +31,43 @@ test("every section of docs/FEATURES.md is on a feature page", () => {
   }
 });
 
+test("llms.txt starts with what an assistant needs, and links to every page of the site; llms-full.txt has all of it", () => {
+  const site = generate();
+
+  try {
+    const index = readFileSync(join(site.out, "public/llms.txt"), "utf8");
+    assert.match(index, /^# Mutaflow\n\n> /);
+    const manifest = JSON.parse(readFileSync(join(site.out, ".vitepress/generated.json"), "utf8"));
+    for (const { link } of [...manifest.features, ...manifest.recipes, ...manifest.migration, ...manifest.packages]) {
+      assert.ok(index.includes(`](https://javaquasar.github.io/mutaflow${link})`), link);
+    }
+
+    const full = readFileSync(join(site.out, "public/llms-full.txt"), "utf8");
+    for (const heading of ["## Offline Outbox", "# Mutaflow Concepts", "# Recipe: Payment", "# @mutaflow/testkit"]) {
+      assert.ok(full.includes(`\n${heading}`), heading);
+    }
+    for (const text of [index, full]) {
+      assert.ok(text.includes("defineMutation({"));
+      assert.deepEqual(
+        splitOutsideCode(text).filter((line) => /\]\((?!https:|#)/.test(line.replace(/`[^`]*`/g, ""))),
+        [],
+        "links work outside the site",
+      );
+    }
+  } finally {
+    site.cleanup();
+  }
+});
+
+/** The lines of markdown that are not in a code block. */
+function splitOutsideCode(markdown) {
+  let fence = false;
+  return markdown.split("\n").filter((line) => {
+    if (/^(```|~~~)/.test(line)) fence = !fence;
+    return !fence;
+  });
+}
+
 test("the sync writes feature, package, API and concept pages, and a sidebar manifest", () => {
   const site = generate();
 

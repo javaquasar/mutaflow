@@ -3,13 +3,12 @@
 import { isFlowActionError, isMutationSkippedError } from "mutaflow";
 import { useFlow } from "mutaflow/react";
 
-import { events } from "../../../lib/client-store";
 import { payOrderFlow } from "../../../lib/payment-flows";
 
 export function PayButton({ orderId, total, paid }: { orderId: string; total: number; paid: boolean }) {
   // One retry for a request that failed on the way (a lost response): the
   // retry carries the same mutation id, so the server does not charge again.
-  const pay = useFlow(payOrderFlow, { events, retries: 1 });
+  const pay = useFlow(payOrderFlow, { retries: 1 });
   const failure = isFlowActionError(pay.error)
     ? pay.error.formErrors[0]
     : pay.error && !isMutationSkippedError(pay.error)

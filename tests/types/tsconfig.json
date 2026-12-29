@@ -8,6 +8,7 @@
   },
   "include": [
     "./**/*.ts",
+    "./**/*.tsx",
     "../../examples/basic/src/**/*.ts",
     "../../examples/basic/src/**/*.tsx"
   ]

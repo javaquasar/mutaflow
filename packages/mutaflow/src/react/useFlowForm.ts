@@ -12,6 +12,7 @@ import type {
   UseFlowFormOptions,
   UseFlowFormResult,
 } from "../types.js";
+import { useFlowSettings } from "./MutaflowProvider.js";
 import { useFlowController } from "./useFlow.js";
 import { useOptimisticWithOutbox } from "./useOptimisticFlow.js";
 
@@ -78,9 +79,10 @@ export function useFlowForm<TInput, TResult, TState = undefined, TMeta extends F
 
   const apply = flow.config.optimistic?.apply;
   const optimistic = Boolean(apply) && options.state !== undefined;
-  const [optimisticState, execute] = useOptimisticWithOutbox(flow, options.state as TState, options.outbox, optimistic, options.refresh);
+  const settings = useFlowSettings(flow, options);
+  const [optimisticState, execute] = useOptimisticWithOutbox(flow, options.state as TState, settings.outbox, optimistic, settings.refresh);
 
-  const mutation = useFlowController(flow, options, {
+  const mutation = useFlowController(flow, settings, {
     optimistic,
     execute,
   });

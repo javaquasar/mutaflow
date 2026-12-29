@@ -6,7 +6,7 @@ import { redirect, useRevalidator } from "react-router";
 
 import { handleCreateTodo } from "../lib/create-todo.server";
 import { listTodos } from "../lib/data.server";
-import { createTodoFlow, events, outbox, renameTodoFlow, toggleTodoFlow, type ShownTodo } from "../lib/flows";
+import { createTodoFlow, renameTodoFlow, toggleTodoFlow, type ShownTodo } from "../lib/flows";
 import type { RenameTodoInput, Todo } from "../lib/todos.mutation";
 import type { Route } from "./+types/home";
 
@@ -27,14 +27,13 @@ export async function action(args: Route.ActionArgs) {
 const subscribeNever = () => () => {};
 
 export default function Home({ loaderData, actionData }: Route.ComponentProps) {
-  // The flows post with fetch, which React Router does not see: `refresh`
-  // loads the todos again, and each optimistic update stays until they are here.
-  const { revalidate: refresh } = useRevalidator();
-  const form = useFlowForm(createTodoFlow, { state: loaderData.todos, events, refresh, retries: 1 });
-  const toggle = useOptimisticFlow(toggleTodoFlow, form.state, { events, refresh, onError: reportFailure });
-  const rename = useOptimisticFlow(renameTodoFlow, toggle.state, { events, refresh, outbox });
-  const waiting = useOutbox(outbox);
+  // The events, the outbox and `refresh` of these hooks come from <MutaflowProvider> in root.tsx.
+  const form = useFlowForm(createTodoFlow, { state: loaderData.todos });
+  const toggle = useOptimisticFlow(toggleTodoFlow, form.state, { onError: reportFailure });
+  const rename = useOptimisticFlow(renameTodoFlow, toggle.state);
+  const waiting = useOutbox();
 
+  const { revalidate } = useRevalidator();
   const [listError, setListError] = useState<string>();
   const [conflict, setConflict] = useState<{ mine: RenameTodoInput; theirs: Todo }>();
   const hydrated = useSyncExternalStore(
@@ -46,7 +45,7 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
   function reportFailure(error: unknown) {
     setListError(getFormErrors(error)?.formErrors[0] ?? "Could not save the change. Try again.");
     // The failure may mean the list is out of date, e.g. the todo is gone.
-    void refresh();
+    void revalidate();
   }
 
   async function save(input: RenameTodoInput) {

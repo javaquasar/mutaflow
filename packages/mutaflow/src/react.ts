@@ -1,3 +1,4 @@
+export { MutaflowProvider, type MutaflowProviderProps, type MutaflowSettings } from "./react/MutaflowProvider.js";
 export { useFlow } from "./react/useFlow.js";
 export { useFlowState } from "./react/useFlowState.js";
 export { useMutationEvents } from "./react/useMutationEvents.js";

@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const REPO_URL = "https://github.com/javaquasar/mutaflow";
+const SITE_URL = "https://javaquasar.github.io/mutaflow";
 
 /** The source of the feature pages. */
 const FEATURES_FILE = "docs/FEATURES.md";
@@ -270,6 +271,48 @@ ${text}`
           .replace(/`/g, ""),
       });
     }
+  }
+
+  writeLlmsFiles();
+
+  /** llms.txt (https://llmstxt.org): what AI assistants should know first, and where the rest is. */
+  function writeLlmsFiles() {
+    // Outside the site, a link needs its full address.
+    const absolute = (markdown) => markdown.replace(/\]\(\/(?!\/)/g, `](${SITE_URL}/`);
+    const read = (source) =>
+      absolute(
+        rewriteLinks(readFileSync(join(root, source), "utf8").replace(/^\uFEFF/, ""), { anchors, sourceDir: dirname(source) }),
+      ).trim();
+    const list = (pages) => pages.map(({ text, link }) => `- [${text}](${SITE_URL}${link})`).join("\n");
+    const groups = [...new Set(FEATURE_PAGES.map((page) => page.group))];
+    const featureLists = groups.map((group) => {
+      const pages = FEATURE_PAGES.filter((page) => page.group === group);
+      return `## ${group}\n\n${list(pages.map(({ slug, title }) => ({ text: title, link: `/features/${slug}` })))}`;
+    });
+
+    const intro = read("docs/LLMS.md");
+    const index = [
+      intro,
+      `## Documentation\n\n- [All of it in one file](${SITE_URL}/llms-full.txt)\n${list([
+        { text: "Tutorial", link: "/guide/tutorial" },
+        { text: "Concepts", link: "/guide/concepts" },
+        { text: "Production checklist", link: "/guide/production" },
+        { text: "API reference: every export with its type", link: "/api/mutaflow" },
+      ])}`,
+      ...featureLists,
+      `## Recipes\n\n${list(guides.recipes)}`,
+      `## Migration\n\n${list(guides.migration)}`,
+      `## Packages\n\n${list(PACKAGE_PAGES.map(({ slug, title }) => ({ text: title, link: `/packages/${slug}` })))}`,
+    ];
+    write("public/llms.txt", `${index.join("\n\n")}\n`);
+
+    const sources = [
+      FEATURES_FILE,
+      "docs/CONCEPTS.md",
+      ...guides.recipes.map(({ link }) => `docs${link}.md`),
+      ...PACKAGE_PAGES.map((page) => page.source),
+    ];
+    write("public/llms-full.txt", `${[intro, ...sources.map(read)].join("\n\n---\n\n")}\n`);
   }
 
   const generated = {
